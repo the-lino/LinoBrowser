@@ -8,6 +8,7 @@ struct SpaceEnvironmentEditorView: View {
     @State private var connectionResult: ProxyConnectionTestResult?
     @State private var connectionError: String?
     @State private var showProxyManager = false
+    @State private var manualProxyKind: ManualProxyConfiguration.Kind?
     @State private var connectionTestTask: Task<Void, Never>?
 
     @Environment(\.theme) private var theme
@@ -54,6 +55,14 @@ struct SpaceEnvironmentEditorView: View {
                         Text("System Proxy").tag(ProxyModeTag.system)
                         Text("Direct (Normal)").tag(ProxyModeTag.directNormal)
                         Text("Direct (Bypass System & TUN)").tag(ProxyModeTag.directBypass)
+                        Text("SOCKS5").tag(ProxyModeTag.manual(.socks5))
+                        Text("HTTP").tag(ProxyModeTag.manual(.http))
+                        if case .node(let node) = settings.proxyBinding,
+                           !ManualProxyConfiguration.Kind.allCases.contains(where: { $0.proxyProtocol == node.protocolType }),
+                           !allSubscriptionNodes.contains(where: { $0.id == node.id })
+                        {
+                            Text(L10n.format("Node: %@", node.name)).tag(ProxyModeTag.node(node))
+                        }
                         let chainProfiles = store.savedProxies.filter { profile in
                             if profile.preHop != nil {
                                 return true
@@ -78,6 +87,16 @@ struct SpaceEnvironmentEditorView: View {
                     .labelsHidden()
                     .truncationMode(.tail)
                     .layoutPriority(-1)
+
+                    if case .manual(let kind) = proxyModeSelection.wrappedValue {
+                        SettingsInlineIconButton(
+                            systemName: "pencil",
+                            helpText: kind == .socks5 ? "Edit SOCKS5 Proxy" : "Edit HTTP Proxy"
+                        ) {
+                            manualProxyKind = kind
+                        }
+                        .fixedSize()
+                    }
 
                     if isTestingConnection {
                         ProgressView()
@@ -156,12 +175,24 @@ struct SpaceEnvironmentEditorView: View {
         .sheet(isPresented: $showProxyManager) {
             ProxyManagementSheet()
         }
+        .sheet(item: $manualProxyKind) { kind in
+            ManualProxyEditorSheet(kind: kind, node: currentManualProxyNode(for: kind)) { node in
+                var standaloneNode = node
+                if allSubscriptionNodes.contains(where: { $0.id == node.id }) {
+                    // Manual edits must not keep the identity of an unchanged subscription entry.
+                    standaloneNode.id = UUID()
+                }
+                settings.proxyBinding = .node(standaloneNode)
+            }
+        }
         .onAppear {
             if settings.isIsolationEnabled && settings.resolvedProxyTimezone == nil && connectionResult == nil && !isTestingConnection {
                 runConnectionTest()
             }
         }
         .onChange(of: settings.proxyBinding) { _, _ in
+            connectionTestTask?.cancel()
+            isTestingConnection = false
             settings.resolvedProxyTimezone = nil
             settings.resolvedProxyCountryCode = nil
             connectionResult = nil
@@ -171,9 +202,20 @@ struct SpaceEnvironmentEditorView: View {
             }
         }
         .onChange(of: settings.isIsolationEnabled) { _, enabled in
+            guard enabled else {
+                connectionTestTask?.cancel()
+                connectionTestTask = nil
+                isTestingConnection = false
+                return
+            }
             if enabled && settings.resolvedProxyTimezone == nil && connectionResult == nil && !isTestingConnection {
                 runConnectionTest()
             }
+        }
+        .onDisappear {
+            connectionTestTask?.cancel()
+            connectionTestTask = nil
+            isTestingConnection = false
         }
     }
 
@@ -181,6 +223,13 @@ struct SpaceEnvironmentEditorView: View {
 
     private var allSubscriptionNodes: [ProxyNode] {
         store.proxySubscriptions.flatMap(\.nodes)
+    }
+
+    private func currentManualProxyNode(for kind: ManualProxyConfiguration.Kind) -> ProxyNode? {
+        guard case .node(let node) = settings.proxyBinding, node.protocolType == kind.proxyProtocol else {
+            return nil
+        }
+        return node
     }
 
     private func proxyProfileMenuTitle(_ profile: SavedProxyProfile) -> String {
@@ -194,6 +243,7 @@ struct SpaceEnvironmentEditorView: View {
         case system
         case directNormal
         case directBypass
+        case manual(ManualProxyConfiguration.Kind)
         case saved(UUID)
         case node(ProxyNode)
     }
@@ -205,16 +255,28 @@ struct SpaceEnvironmentEditorView: View {
                 case .system: return .system
                 case .direct(let bypass): return bypass ? .directBypass : .directNormal
                 case .savedProxy(let id): return .saved(id)
-                case .node(let node): return .node(node)
+                case .node(let node):
+                    if let kind = ManualProxyConfiguration.Kind.allCases.first(where: { $0.proxyProtocol == node.protocolType }),
+                       !allSubscriptionNodes.contains(where: { $0.id == node.id })
+                    {
+                        return .manual(kind)
+                    }
+                    return .node(node)
                 }
             },
             set: { tag in
+                // Keep the previous route until the manual proxy form is explicitly saved.
+                if case .manual(let kind) = tag {
+                    manualProxyKind = kind
+                    return
+                }
                 connectionResult = nil
                 connectionError = nil
                 switch tag {
                 case .system: settings.proxyBinding = .system
                 case .directNormal: settings.proxyBinding = .direct(bypassSystemProxy: false)
                 case .directBypass: settings.proxyBinding = .direct(bypassSystemProxy: true)
+                case .manual: break
                 case .saved(let id): settings.proxyBinding = .savedProxy(id)
                 case .node(let node): settings.proxyBinding = .node(node)
                 }
@@ -286,7 +348,7 @@ struct SpaceEnvironmentEditorView: View {
                 savedProxies: saved
             )
             await MainActor.run {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, settings.isIsolationEnabled, settings.proxyBinding == binding else { return }
                 isTestingConnection = false
                 if let result {
                     connectionResult = result

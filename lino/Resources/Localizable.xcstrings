@@ -4255,6 +4255,22 @@
         }
       }
     },
+    "Edit HTTP Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit HTTP Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑 HTTP 代理"
+          }
+        }
+      }
+    },
     "Edit Password": {
       "localizations": {
         "en": {
@@ -4267,6 +4283,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "编辑密码"
+          }
+        }
+      }
+    },
+    "Edit SOCKS5 Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit SOCKS5 Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑 SOCKS5 代理"
           }
         }
       }
@@ -4427,6 +4459,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "英语（美国）"
+          }
+        }
+      }
+    },
+    "Enter a username when using a proxy password": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a username when using a proxy password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用代理密码时，请同时填写用户名"
+          }
+        }
+      }
+    },
+    "Enter a valid proxy hostname or IP address": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid proxy hostname or IP address"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的代理主机名或 IP 地址"
+          }
+        }
+      }
+    },
+    "Enter a valid proxy link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid proxy link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的代理链接"
+          }
+        }
+      }
+    },
+    "Enter the server details or import a proxy link. Leave credentials empty if authentication is not required.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the server details or import a proxy link. Leave credentials empty if authentication is not required."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写服务器信息或导入代理链接；无需认证时，用户名和密码留空。"
           }
         }
       }
@@ -5104,6 +5200,22 @@
         }
       }
     },
+    "HTTP Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP 代理"
+          }
+        }
+      }
+    },
     "HTTPS Latency ↑": {
       "localizations": {
         "en": {
@@ -5438,6 +5550,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入 HTML 书签文件..."
+          }
+        }
+      }
+    },
+    "Import Link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入链接"
           }
         }
       }
@@ -8961,6 +9089,22 @@
         }
       }
     },
+    "Proxy Link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy Link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理链接"
+          }
+        }
+      }
+    },
     "Proxy Mode": {
       "localizations": {
         "en": {
@@ -8973,6 +9117,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "代理模式"
+          }
+        }
+      }
+    },
+    "Proxy Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理服务器"
+          }
+        }
+      }
+    },
+    "Proxy credentials contain unsupported characters": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy credentials contain unsupported characters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理用户名或密码包含不支持的字符"
+          }
+        }
+      }
+    },
+    "Proxy credentials exceed the protocol size limit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy credentials exceed the protocol size limit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理用户名或密码超过协议长度限制"
+          }
+        }
+      }
+    },
+    "Proxy links cannot contain a path or query": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy links cannot contain a path or query"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理链接不能包含路径或查询参数"
+          }
+        }
+      }
+    },
+    "Proxy port must be a number from 1 to 65535": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy port must be a number from 1 to 65535"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理端口必须是 1 到 65535 之间的整数"
           }
         }
       }
@@ -9640,6 +9864,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "运行 \"%@\" setup 为你自己安装 Lino 浏览器控制能力，完成后告诉我即可。"
+          }
+        }
+      }
+    },
+    "SOCKS5 Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOCKS5 Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOCKS5 代理"
           }
         }
       }
@@ -12450,6 +12690,38 @@
         }
       }
     },
+    "Use HTTP": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use HTTP"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 HTTP"
+          }
+        }
+      }
+    },
+    "Use SOCKS5": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use SOCKS5"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 SOCKS5"
+          }
+        }
+      }
+    },
     "Use Strong Password": {
       "localizations": {
         "en": {
@@ -12462,6 +12734,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用强密码"
+          }
+        }
+      }
+    },
+    "Use TLS (HTTPS)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use TLS (HTTPS)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 TLS（HTTPS）"
           }
         }
       }
@@ -12990,6 +13278,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS 原生 WebKit 浏览器"
+          }
+        }
+      }
+    },
+    "proxy.example.com or 127.0.0.1": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "proxy.example.com or 127.0.0.1"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "proxy.example.com 或 127.0.0.1"
           }
         }
       }
