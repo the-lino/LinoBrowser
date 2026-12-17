@@ -3438,6 +3438,22 @@
         }
       }
     },
+    "Custom HTTP...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom HTTP..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 HTTP..."
+          }
+        }
+      }
+    },
     "Custom Lists": {
       "localizations": {
         "en": {
@@ -3450,6 +3466,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义规则列表"
+          }
+        }
+      }
+    },
+    "Custom SOCKS5...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom SOCKS5..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 SOCKS5..."
           }
         }
       }
@@ -8179,6 +8211,22 @@
         }
       }
     },
+    "Optional": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选"
+          }
+        }
+      }
+    },
     "Optional notes": {
       "localizations": {
         "en": {
@@ -8763,6 +8811,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请输入有效的网站地址（例如 https://example.com）。"
+          }
+        }
+      }
+    },
+    "Port": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端口"
           }
         }
       }

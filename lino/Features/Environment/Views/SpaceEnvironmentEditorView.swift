@@ -55,8 +55,9 @@ struct SpaceEnvironmentEditorView: View {
                         Text("System Proxy").tag(ProxyModeTag.system)
                         Text("Direct (Normal)").tag(ProxyModeTag.directNormal)
                         Text("Direct (Bypass System & TUN)").tag(ProxyModeTag.directBypass)
-                        Text("SOCKS5").tag(ProxyModeTag.manual(.socks5))
-                        Text("HTTP").tag(ProxyModeTag.manual(.http))
+                        Divider()
+                        Text(manualProxyMenuTitle(for: .socks5)).tag(ProxyModeTag.manual(.socks5))
+                        Text(manualProxyMenuTitle(for: .http)).tag(ProxyModeTag.manual(.http))
                         if case .node(let node) = settings.proxyBinding,
                            !ManualProxyConfiguration.Kind.allCases.contains(where: { $0.proxyProtocol == node.protocolType }),
                            !allSubscriptionNodes.contains(where: { $0.id == node.id })
@@ -95,7 +96,12 @@ struct SpaceEnvironmentEditorView: View {
                         ) {
                             manualProxyKind = kind
                         }
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(theme.mutedBackground.opacity(0.45))
+                        )
                         .fixedSize()
+                        .layoutPriority(1)
                     }
 
                     if isTestingConnection {
@@ -230,6 +236,16 @@ struct SpaceEnvironmentEditorView: View {
             return nil
         }
         return node
+    }
+
+    private func manualProxyMenuTitle(for kind: ManualProxyConfiguration.Kind) -> String {
+        if case .manual(kind) = proxyModeSelection.wrappedValue,
+           case .node(let node) = settings.proxyBinding
+        {
+            let scheme = kind == .http ? (node.tlsEnabled ? "HTTPS" : "HTTP") : "SOCKS5"
+            return "\(scheme): \(node.name)"
+        }
+        return L10n.string(kind == .socks5 ? "Custom SOCKS5..." : "Custom HTTP...")
     }
 
     private func proxyProfileMenuTitle(_ profile: SavedProxyProfile) -> String {
