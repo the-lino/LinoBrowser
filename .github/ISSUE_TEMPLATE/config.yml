@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Releases & Downloads / 下载最新版本
+    url: https://github.com/the-lino/LinoBrowser/releases/latest
+    about: Check if your issue is already fixed in the latest release before opening a new issue. / 提交前请先确认最新版本是否已修复该问题。

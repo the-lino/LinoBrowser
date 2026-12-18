@@ -1,0 +1,79 @@
+name: Bug Report / 问题反馈
+description: Report a crash, bug, or unexpected behavior in Lino Browser / 反馈闪退、异常或功能缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Lino Browser! Please fill out the required fields below so we can reproduce and fix the issue quickly.
+        感谢反馈！请完整填写以下必填信息，便于快速定位和复现问题。
+
+  - type: input
+    id: lino_version
+    attributes:
+      label: Lino Version / Lino 版本号
+      description: Found in "Lino → About Lino" (e.g. 1.1.1 (115)) / 可在菜单栏「Lino → 关于 Lino」查看
+      placeholder: "1.1.1 (115)"
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS Version / macOS 版本
+      description: Found in "Apple Menu → About This Mac" / 可在「关于本机」查看
+      placeholder: "macOS 15.4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Mac Chip / 芯片架构
+      options:
+        - Apple Silicon (M1 / M2 / M3 / M4)
+        - Intel (x86_64)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述
+      description: Clearly describe the issue and what you expected to happen. / 请清晰描述实际现象与预期行为。
+      placeholder: Clicking "Continue" on the search engine onboarding step causes Lino to quit unexpectedly...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      description: Minimal step-by-step instructions to trigger the issue. / 请提供尽量精简的复现步骤。
+      placeholder: |
+        1. Open Lino Browser
+        2. Go to ...
+        3. Click ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash Report, Logs, or Screenshots / 崩溃报告、日志或截图
+      description: |
+        If Lino crashed, please attach or paste the latest `.ips` file from `~/Library/Logs/DiagnosticReports/Lino*.ips`. Screenshots or screen recordings are also very helpful.
+        如果发生闪退，请附上 `~/Library/Logs/DiagnosticReports/Lino*.ips` 崩溃日志，或直接拖拽截图/录屏到此处。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist / 提交前确认
+      options:
+        - label: I have checked that this issue still happens on the latest release. / 我已确认该问题在最新版本中仍可复现。
+          required: true
+        - label: I have searched existing issues to avoid duplicates. / 我已搜索现有 Issue，确认未重复提交。
+          required: true

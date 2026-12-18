@@ -1,0 +1,42 @@
+name: Feature Request / 功能建议
+description: Suggest a new feature or improvement for Lino Browser / 提出新功能或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lino Browser aims for a fast, native, low-friction macOS browsing experience. Tell us about the problem you want to solve!
+        Lino Browser 追求原生、轻量的 macOS 浏览体验，欢迎分享你想解决的问题或场景！
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case / 痛点或使用场景
+      description: What problem are you running into or what workflow are you trying to improve? / 你遇到了什么问题，或希望改善什么使用场景？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 期望的方案
+      description: Describe how you envision this feature working. / 描述你期望的交互或实现方式。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / 补充说明或参考截图
+      description: Optional screenshots, mockups, or examples from other browsers. / 可选：截图、草图或其他浏览器的参考案例。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist / 提交前确认
+      options:
+        - label: I have searched existing issues to make sure this hasn't been requested yet. / 我已搜索现有 Issue，确认尚未有人提出相同建议。
+          required: true
