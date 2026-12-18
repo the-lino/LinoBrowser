@@ -181,8 +181,8 @@ targets:
         SWIFT_VERSION: 5.9
         ARCHS: arm64
         CODE_SIGN_STYLE: Automatic
-        MARKETING_VERSION: 1.1.0
-        CURRENT_PROJECT_VERSION: 114
+        MARKETING_VERSION: 1.1.1
+        CURRENT_PROJECT_VERSION: 115
         PRODUCT_NAME: Lino
         PRODUCT_BUNDLE_IDENTIFIER: com.linobrowser.app
         GENERATE_INFOPLIST_FILE: YES

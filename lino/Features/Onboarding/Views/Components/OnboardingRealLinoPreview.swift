@@ -174,16 +174,16 @@ final class OnboardingDemoSandbox: ObservableObject {
         mergedEmoji: String
     ) {
         let ordered = ImportBrowserSource.allCases.filter { selectedSources.contains($0) }
+        guard !ordered.isEmpty else {
+            restoreDefaultSpacesIfNeeded()
+            return
+        }
+
         let signature = ordered.map(\.rawValue).joined(separator: ",")
             + "|" + destination.rawValue
             + "|" + mergedName + "|" + mergedEmoji
         guard signature != lastImportSignature else { return }
         lastImportSignature = signature
-
-        guard !ordered.isEmpty else {
-            seedDefaultSpaces()
-            return
-        }
 
         clearAllContainers()
 
@@ -318,8 +318,28 @@ final class OnboardingDemoSandbox: ObservableObject {
     private func clearAllContainers() {
         tabManager.activeTab = nil
         tabManager.activeContainer = nil
+        containers = []
+        workSpace = nil
+        personalSpace = nil
+        devSpace = nil
+
         let existing = (try? modelContext.fetch(FetchDescriptor<TabContainer>())) ?? []
+        guard !existing.isEmpty else { return }
+
+        // Save child deletions before deleting parent containers so SwiftData never
+        // dereferences an invalidated non-optional Tab.container inverse on macOS 15.
         for container in existing {
+            for tab in Array(container.tabs) {
+                modelContext.delete(tab)
+            }
+            for folder in Array(container.folders) {
+                modelContext.delete(folder)
+            }
+        }
+        try? modelContext.save()
+
+        let remaining = (try? modelContext.fetch(FetchDescriptor<TabContainer>())) ?? []
+        for container in remaining {
             modelContext.delete(container)
         }
         try? modelContext.save()
@@ -583,6 +603,7 @@ struct OnboardingRealLinoPreview: View {
                     selectedContainer: activeContainer.name,
                     containers: sandbox.containers
                 )
+                .id(activeContainer.id)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .opacity(viewModel.currentStep == .spaces ? 0.62 : 1.0)

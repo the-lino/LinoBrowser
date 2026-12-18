@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 @testable import Lino
 import SwiftData
+import SwiftUI
 import Testing
 
 @Suite(.serialized)
@@ -208,6 +210,114 @@ struct OnboardingManagerTests {
         #expect(sandbox.tabManager.activeContainer?.id == sandbox.containers[1].id)
         #expect(sandbox.tabManager.activeTab != nil)
         #expect(sandbox.tabManager.activeTab?.browserPage == nil)
+    }
+
+    @MainActor
+    @Test func onboardingDemoSandboxSyncImportPreviewReplacesContainersSafely() {
+        let sandbox = OnboardingDemoSandbox()
+        let initialIDs = Set(sandbox.containers.map(\.id))
+
+        // Empty selection on initial entry keeps default spaces intact without churning SwiftData.
+        sandbox.syncImportPreview(
+            selectedSources: [],
+            destination: .separateSpaces,
+            mergedName: "Imported",
+            mergedEmoji: "📦"
+        )
+        #expect(Set(sandbox.containers.map(\.id)) == initialIDs)
+
+        sandbox.syncImportPreview(
+            selectedSources: [.chrome],
+            destination: .separateSpaces,
+            mergedName: "Imported",
+            mergedEmoji: "📦"
+        )
+        #expect(sandbox.containers.count == 1)
+        #expect(sandbox.tabManager.activeContainer?.id == sandbox.containers.first?.id)
+
+        sandbox.syncImportPreview(
+            selectedSources: [.chrome, .safari],
+            destination: .mergedNewSpace,
+            mergedName: "Imported",
+            mergedEmoji: "📦"
+        )
+        #expect(sandbox.containers.count == 1)
+
+        sandbox.syncImportPreview(
+            selectedSources: [],
+            destination: .separateSpaces,
+            mergedName: "Imported",
+            mergedEmoji: "📦"
+        )
+        #expect(sandbox.containers.count == 3)
+    }
+
+    @MainActor
+    @Test func onboardingTransitionFromSearchEngineToImportDataDoesNotCrash() async throws {
+        let vm = OnboardingViewModel { _ in }
+        let rootView = LocalizedEnvironmentWrapper {
+            OnboardingRootView(viewModel: vm)
+        }
+        .environmentObject(AppearanceManager.shared)
+        .environmentObject(DefaultBrowserManager.shared)
+        .environmentObject(ToastManager.shared)
+        .withTheme()
+
+        let size = NSSize(width: 920, height: 620)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.frame = NSRect(origin: .zero, size: size)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostingView
+        window.makeKeyAndOrderFront(nil)
+        window.displayIfNeeded()
+        defer { window.orderOut(nil) }
+
+        func pump(_ seconds: TimeInterval = 0.25) async {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                await Task.yield()
+            }
+        }
+
+        // Cover -> Language -> Appearance -> Search Engine -> Import Data -> ... -> Ready
+        vm.goNext() // .language
+        await pump(0.2)
+        vm.goNext() // .appearance
+        await pump(0.2)
+        vm.goNext() // .searchEngine
+        await pump(0.4)
+        vm.goNext() // .importData
+        await pump(1.0)
+
+        // Also simulate toggling selected sources and destination options
+        vm.selectedSources = [.chrome]
+        await pump(0.3)
+        vm.selectedSources = [.chrome, .safari]
+        await pump(0.3)
+        vm.destinationOption = .mergedNewSpace
+        await pump(0.3)
+        vm.destinationOption = .existingSpace
+        await pump(0.3)
+        vm.selectedSources = []
+        await pump(0.3)
+
+        vm.goNext() // .privacyAndAgent
+        await pump(0.3)
+        vm.goNext() // .spaces
+        await pump(0.3)
+        vm.goNext() // .mediaAndShortcuts
+        await pump(0.3)
+        vm.goNext() // .ready
+        await pump(0.3)
+
+        #expect(vm.currentStep == .ready)
     }
 
     @Test func autoCheckForUpdatesDefaultsToEnabled() {

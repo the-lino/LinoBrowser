@@ -57,6 +57,11 @@ enum OnboardingSpacesGuideFocus: Equatable {
     case createNew
 }
 
+struct OnboardingExistingSpace: Identifiable, Hashable {
+    let id: UUID
+    let name: String
+}
+
 struct OnboardingInitializationTiming: Sendable {
     var minimumDuration: TimeInterval = 2.8
     var completionRampDuration: TimeInterval = 0.35
@@ -80,7 +85,7 @@ final class OnboardingViewModel: ObservableObject {
     @Published var mergedSpaceName: String = "Imported"
     @Published var mergedSpaceEmoji: String = "📦"
     @Published var selectedExistingContainerID: UUID?
-    @Published var existingContainers: [TabContainer] = []
+    @Published var existingContainers: [OnboardingExistingSpace] = []
     @Published var isDetectingBrowsers: Bool = false
     @Published var isImporting: Bool = false
     @Published var importProgress: Double = 0
@@ -216,9 +221,10 @@ final class OnboardingViewModel: ObservableObject {
             let fetched = (try? context.fetch(
                 FetchDescriptor<TabContainer>(sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)])
             )) ?? []
-            existingContainers = fetched
-            if selectedExistingContainerID == nil || !fetched.contains(where: { $0.id == selectedExistingContainerID }) {
-                selectedExistingContainerID = fetched.first?.id
+            let snapshots = fetched.map { OnboardingExistingSpace(id: $0.id, name: $0.name) }
+            existingContainers = snapshots
+            if selectedExistingContainerID == nil || !snapshots.contains(where: { $0.id == selectedExistingContainerID }) {
+                selectedExistingContainerID = snapshots.first?.id
             }
         }
     }

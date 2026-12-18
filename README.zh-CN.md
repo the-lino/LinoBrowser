@@ -10,7 +10,7 @@
 </div>
 <br/>
 <p align="center">
-  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.1.0/brightgreen" alt="Release v1.1.0"></a>
+  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.1.1/brightgreen" alt="Release v1.1.1"></a>
   <a href="https://www.apple.com/macos/"><img src="https://badgen.net/badge/macOS/15+/blue" alt="macOS 15+"></a>
   <a href="https://developer.apple.com/xcode/"><img src="https://badgen.net/badge/Xcode/26+/blue" alt="Xcode 26+"></a>
   <a href="https://swift.org"><img src="https://badgen.net/badge/Swift/5.9/orange" alt="Swift 5.9"></a>
@@ -24,7 +24,7 @@ Lino Browser 是一款使用 SwiftUI、AppKit 和 WebKit 构建的 macOS 浏览�
 - 下载：[最新正式版（DMG）](https://github.com/the-lino/LinoBrowser/releases/latest)
 - 仓库：[the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
 - 组织：[the-lino](https://github.com/the-lino)
-- 当前版本：`1.1.0`
+- 当前版本：`1.1.1`
 - 平台：macOS 15 及以上（支持 Apple Silicon 与 Intel）
 
 ## 下载与安装
