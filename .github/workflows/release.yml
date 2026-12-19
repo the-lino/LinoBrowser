@@ -239,19 +239,18 @@ jobs:
 
           for appcast_path in appcast_paths:
               xml = open(appcast_path, encoding="utf-8").read()
-              replaced = False
+              replaced = [False]
 
               def patch_item(match):
-                  nonlocal replaced
                   block = match.group(0)
                   if not ver_re.search(block):
                       return block
-                  replaced = True
+                  replaced[0] = True
                   block = existing_desc_re.sub("", block)
                   return block.replace("</item>", f"\n{desc_block}        </item>", 1)
 
               updated = item_re.sub(patch_item, xml)
-              if not replaced:
+              if not replaced[0]:
                   sys.exit(f"Failed to locate <item> for sparkle:version={build_num} in {appcast_path}")
               open(appcast_path, "w", encoding="utf-8").write(updated)
               print(f"Injected {len(descriptions)} localized release note(s) into {appcast_path}", file=sys.stderr)
