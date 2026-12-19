@@ -10,6 +10,7 @@ struct LauncherMain: View {
     @ObservedObject var viewModel: LauncherViewModel
 
     @Environment(\.theme) private var theme
+    @State private var isDeletingInput = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -64,13 +65,21 @@ struct LauncherMain: View {
                         if focused, !isFocused.wrappedValue {
                             isFocused.wrappedValue = true
                         }
+                    },
+                    inlineCompletion: match == nil ? viewModel.inlineCompletion : nil,
+                    onDeletingChange: { isDeleting in
+                        isDeletingInput = isDeleting
+                    },
+                    onClearInlineCompletion: {
+                        viewModel.clearInlineCompletion()
                     }
                 )
                 .onChange(of: text) { _, newValue in
                     viewModel.currentText = newValue
                     // Avoid refill-on-clear while collapsing (unfocused).
                     guard isFocused.wrappedValue else { return }
-                    viewModel.searchHandler(newValue)
+                    viewModel.searchHandler(newValue, isDeleting: isDeletingInput)
+                    isDeletingInput = false
                 }
                 .textFieldStyle(PlainTextFieldStyle())
                 .focused(isFocused)
@@ -131,6 +140,6 @@ struct LauncherMain: View {
         if match != nil {
             return "magnifyingglass"
         }
-        return isValidURL(text) ? "globe" : "magnifyingglass"
+        return (isValidURL(text) || viewModel.inlineCompletion != nil) ? "globe" : "magnifyingglass"
     }
 }

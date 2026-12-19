@@ -116,13 +116,82 @@ final class FaviconService: ObservableObject {
     }
 
     private func normalizeDomain(_ domain: String) -> String {
-        let lowercased = domain.lowercased()
+        Self.normalizedDomain(from: domain)
+    }
+
+    static func normalizedDomain(from host: String) -> String {
+        let lowercased = host.lowercased()
         return lowercased.hasPrefix("www.") ? String(lowercased.dropFirst(4)) : lowercased
+    }
+
+    static func sanitizeFaviconDomain(_ domain: String) -> String {
+        var result = String()
+        result.reserveCapacity(domain.count)
+        for scalar in domain.unicodeScalars {
+            let v = scalar.value
+            let isAllowed = (v >= 0x30 && v <= 0x39)
+                || (v >= 0x41 && v <= 0x5A)
+                || (v >= 0x61 && v <= 0x7A)
+                || v == 0x2E || v == 0x5F || v == 0x2D
+            result.append(isAllowed ? Character(scalar) : "_")
+        }
+        return result
+    }
+
+    static func faviconSaveURL(
+        forDomain domain: String,
+        in directory: URL = FileManager.default.faviconDirectory
+    ) -> URL {
+        let normalized = normalizedDomain(from: domain)
+        let safeDomain = sanitizeFaviconDomain(normalized)
+        return directory.appendingPathComponent("\(safeDomain).png")
+    }
+
+    func cachedFaviconFileURL(for url: URL) -> URL? {
+        guard let host = url.host, !host.isEmpty else { return nil }
+        return cachedFaviconFileURL(forHost: host)
+    }
+
+    func cachedFaviconFileURL(forHost host: String) -> URL? {
+        let domain = Self.normalizedDomain(from: host)
+        guard !domain.isEmpty else { return nil }
+        let dir = FileManager.default.faviconDirectory
+        let saveURL = Self.faviconSaveURL(forDomain: domain, in: dir)
+        return isSavedFaviconKnownOnDisk(filename: saveURL.lastPathComponent, in: dir) ? saveURL : nil
     }
 
     private func canonicalURL(for domain: String) -> URL? {
         guard !domain.isEmpty else { return nil }
         return URL(string: "https://\(domain)")
+    }
+
+    static func siteCandidateOrigins(for domain: String, pageURL: URL?) -> [URL] {
+        var origins: [URL] = []
+        var seen = Set<String>()
+
+        func appendOrigin(_ url: URL?) {
+            guard let url,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = url.host?.lowercased(),
+                  !host.isEmpty
+            else { return }
+            var comps = URLComponents()
+            comps.scheme = scheme
+            comps.host = host
+            comps.port = url.port
+            guard let origin = comps.url else { return }
+            if seen.insert(origin.absoluteString).inserted {
+                origins.append(origin)
+            }
+        }
+
+        appendOrigin(pageURL)
+        appendOrigin(URL(string: "https://\(domain)"))
+        if !domain.hasPrefix("www.") {
+            appendOrigin(URL(string: "https://www.\(domain)"))
+        }
+        return origins
     }
 
     func fetchFaviconSync(for searchURL: String, completion: @escaping (NSImage?) -> Void) {
@@ -192,13 +261,17 @@ final class FaviconService: ObservableObject {
 
     private func deduplicatedFetchTask(
         for domain: String,
+        pageURL: URL? = nil,
         preferredIconURL: URL?,
         isPrivate: Bool = false,
         socks5Port: Int? = nil
     ) -> Task<FetchedPayload?, Never> {
-        let taskKey = (isPrivate || socks5Port != nil)
+        var taskKey = (isPrivate || socks5Port != nil)
             ? "\(domain)|priv:\(isPrivate)|socks:\(socks5Port ?? 0)"
             : domain
+        if let preferredIconURL, Self.isLikelyDirectIconURL(preferredIconURL) {
+            taskKey += "|icon:\(preferredIconURL.absoluteString)"
+        }
 
         stateLock.lock()
         if let existing = inFlightTasks[taskKey] {
@@ -216,6 +289,7 @@ final class FaviconService: ObservableObject {
             }
             let payload = await self.fetchFaviconPayload(
                 for: domain,
+                pageURL: pageURL,
                 preferredIconURL: preferredIconURL,
                 session: fetchSession
             )
@@ -230,7 +304,7 @@ final class FaviconService: ObservableObject {
         return task
     }
 
-    /// Non-blocking disk-cache check backed by an asynchronously populated filename set.
+    /// Disk-cache check backed by an asynchronously populated filename set, with a single-file fallback before warm-up completes.
     func isSavedFaviconKnownOnDisk(filename: String, in directory: URL) -> Bool {
         stateLock.lock()
         if let savedFaviconFilenames {
@@ -259,7 +333,7 @@ final class FaviconService: ObservableObject {
                 self.stateLock.unlock()
             }
         }
-        return false
+        return FileManager.default.fileExists(atPath: directory.appendingPathComponent(filename).path)
     }
 
     func markSavedFaviconOnDisk(filename: String) {
@@ -282,11 +356,10 @@ final class FaviconService: ObservableObject {
 
     private func fetchFaviconPayload(
         for domain: String,
+        pageURL: URL?,
         preferredIconURL: URL?,
         session fetchSession: URLSession
     ) async -> FetchedPayload? {
-        guard let siteURL = canonicalURL(for: domain) else { return nil }
-
         // 1) Fast path: download exact DOM-reported icon URL directly (zero HTML re-fetch)
         if let preferredIconURL,
            Self.isLikelyDirectIconURL(preferredIconURL),
@@ -295,25 +368,33 @@ final class FaviconService: ObservableObject {
             return direct
         }
 
-        // 2) Lightweight HTML <head> scan (at most 64 KB) to pick the single best <link rel="...icon...">
-        if let discoveredURL = await discoverBestIconURL(from: siteURL, session: fetchSession),
-           let discovered = await downloadImage(from: discoveredURL, session: fetchSession)
-        {
-            return discovered
-        }
+        // 2) Try actual page origin first (preserving www. / custom ports to avoid HTTP redirects & apex 404s)
+        let candidateOrigins = Self.siteCandidateOrigins(for: domain, pageURL: pageURL)
+        for origin in candidateOrigins {
+            if let discoveredURL = await discoverBestIconURL(from: origin, session: fetchSession),
+               let discovered = await downloadImage(from: discoveredURL, session: fetchSession)
+            {
+                return discovered
+            }
 
-        // 3) Fallback to standard /favicon.ico
-        if let rootIconURL = URL(string: "/favicon.ico", relativeTo: siteURL)?.absoluteURL,
-           let fallback = await downloadImage(from: rootIconURL, session: fetchSession)
-        {
-            return fallback
+            if let rootIconURL = URL(string: "/favicon.ico", relativeTo: origin)?.absoluteURL,
+               let fallback = await downloadImage(from: rootIconURL, session: fetchSession)
+            {
+                return fallback
+            }
         }
 
         return nil
     }
 
-    private static func isLikelyDirectIconURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+    static func isLikelyDirectIconURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else {
+            return false
+        }
+        if scheme == "data" {
+            return url.absoluteString.lowercased().hasPrefix("data:image/")
+        }
+        guard scheme == "http" || scheme == "https" else {
             return false
         }
         let path = url.path
@@ -322,7 +403,6 @@ final class FaviconService: ObservableObject {
 
     private func discoverBestIconURL(from siteURL: URL, session fetchSession: URLSession) async -> URL? {
         var request = URLRequest(url: siteURL)
-        request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
         request.setValue(MacDevicePreset.defaultSafariUA, forHTTPHeaderField: "User-Agent")
 
         guard let (bytes, response) = try? await fetchSession.bytes(for: request),
@@ -400,36 +480,53 @@ final class FaviconService: ObservableObject {
                 }
             }
 
+            let relTokens = Set(rel.split(whereSeparator: \.isWhitespace).map(String.init))
+            let isRegularIcon = relTokens.contains("icon") && !relTokens.contains("mask-icon")
+            let isAppleTouchIcon = !isRegularIcon && (
+                relTokens.contains("apple-touch-icon") || relTokens.contains("apple-touch-icon-precomposed")
+            )
+
             guard !href.isEmpty,
-                  rel.contains("icon"),
-                  !rel.contains("mask-icon"),
+                  isRegularIcon || isAppleTouchIcon,
                   let resolved = URL(string: href, relativeTo: baseURL)?.absoluteURL,
                   let scheme = resolved.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https"
+                  scheme == "http" || scheme == "https" || (scheme == "data" && resolved.absoluteString.lowercased().hasPrefix("data:image/"))
             else {
                 continue
             }
 
-            var score = rel.contains("apple-touch-icon") ? 60 : 50
             let ext = resolved.pathExtension.lowercased()
-            let isSVG = ext == "svg" || typeAttr.contains("svg")
+            let isSVG = ext == "svg"
+                || typeAttr.contains("svg")
+                || resolved.absoluteString.lowercased().hasPrefix("data:image/svg")
+
+            let score: Int
             if isSVG {
-                // NSImage(data:) on macOS cannot reliably decode SVG; keep as lowest-priority candidate
-                score = 5
-            } else if let xIdx = sizes.firstIndex(of: "x"),
-                      let dim = Int(sizes[..<xIdx].filter(\.isNumber))
-            {
-                if dim >= 32, dim <= 128 {
-                    score = 200 + dim
-                } else if dim > 128 {
-                    score = 150 - min(dim - 128, 100)
+                // Prefer raster icons over SVG; keep SVG as fallback when no raster icon is present.
+                score = isRegularIcon ? 10 : 5
+            } else {
+                // Always prefer standard browser icons over apple-touch-icon (sites like Bilibili put video thumbnails in apple-touch-icon).
+                let tierBase = isRegularIcon ? 1000 : 500
+                let quality: Int
+                if let xIdx = sizes.firstIndex(of: "x"),
+                   let dim = Int(sizes[..<xIdx].filter(\.isNumber)),
+                   dim > 0
+                {
+                    if dim >= 32, dim <= 128 {
+                        quality = 200 + dim
+                    } else if dim > 128 {
+                        quality = 150 - min(dim - 128, 100)
+                    } else {
+                        quality = dim
+                    }
+                } else if ext == "png" || ext == "webp" {
+                    quality = 70
+                } else if ext == "ico" || ext == "jpg" || ext == "jpeg" {
+                    quality = 60
                 } else {
-                    score = dim
+                    quality = 50
                 }
-            } else if ext == "png" || ext == "webp" {
-                score += 20
-            } else if ext == "ico" || ext == "jpg" || ext == "jpeg" {
-                score += 10
+                score = tierBase + quality
             }
 
             if score > bestScore {
@@ -442,15 +539,34 @@ final class FaviconService: ObservableObject {
     }
 
     private func downloadImage(from url: URL, session fetchSession: URLSession) async -> FetchedPayload? {
-        var request = URLRequest(url: url)
-        request.setValue(MacDevicePreset.defaultSafariUA, forHTTPHeaderField: "User-Agent")
+        let data: Data
+        let finalURL: URL
+        if url.scheme?.lowercased() == "data" {
+            guard let decoded = try? Data(contentsOf: url),
+                  !decoded.isEmpty,
+                  decoded.count <= 2 * 1024 * 1024
+            else {
+                return nil
+            }
+            data = decoded
+            finalURL = url
+        } else {
+            var request = URLRequest(url: url)
+            request.setValue(MacDevicePreset.defaultSafariUA, forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await fetchSession.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200 ... 299).contains(http.statusCode),
-              !data.isEmpty,
-              data.count <= 2 * 1024 * 1024,
-              let image = NSImage(data: data),
+            guard let (downloaded, response) = try? await fetchSession.data(for: request),
+                  let http = response as? HTTPURLResponse,
+                  (200 ... 299).contains(http.statusCode),
+                  !downloaded.isEmpty,
+                  downloaded.count <= 2 * 1024 * 1024
+            else {
+                return nil
+            }
+            data = downloaded
+            finalURL = response.url ?? url
+        }
+
+        guard let image = NSImage(data: data),
               image.size.width > 0,
               image.size.height > 0
         else {
@@ -466,12 +582,13 @@ final class FaviconService: ObservableObject {
         return FetchedPayload(
             image: image,
             data: pngBytes,
-            sourceURL: response.url ?? url
+            sourceURL: finalURL
         )
     }
 
     func downloadAndSaveFavicon(
         for domain: String,
+        pageURL: URL? = nil,
         faviconURL: URL,
         to saveURL: URL,
         isPrivate: Bool = false,
@@ -479,7 +596,12 @@ final class FaviconService: ObservableObject {
         completion: @escaping (URL?, Bool) -> Void
     ) {
         let normalizedDomain = normalizeDomain(domain)
-        if let cachedFavicon = cache.object(forKey: normalizedDomain as NSString) {
+        stateLock.lock()
+        let cachedSourceURL = sourceURLCache[normalizedDomain]
+        stateLock.unlock()
+        let wantsUpdatedDirectIcon = Self.isLikelyDirectIconURL(faviconURL) && cachedSourceURL != faviconURL
+
+        if !wantsUpdatedDirectIcon, let cachedFavicon = cache.object(forKey: normalizedDomain as NSString) {
             let sourceURL = self.faviconURL(for: normalizedDomain)
             if isPrivate {
                 DispatchQueue.main.async { completion(sourceURL, false) }
@@ -503,6 +625,7 @@ final class FaviconService: ObservableObject {
 
         let task = deduplicatedFetchTask(
             for: normalizedDomain,
+            pageURL: pageURL,
             preferredIconURL: faviconURL,
             isPrivate: isPrivate,
             socks5Port: socks5Port

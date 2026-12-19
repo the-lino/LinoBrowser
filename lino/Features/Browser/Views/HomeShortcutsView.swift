@@ -270,6 +270,7 @@ private struct HomeShortcutTile: View {
 
     @Environment(\.theme) private var theme
     @State private var isHovered = false
+    @State private var localFaviconFile: URL?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -283,7 +284,7 @@ private struct HomeShortcutTile: View {
                         FavIcon(
                             isWebViewReady: true,
                             favicon: FaviconService.shared.faviconURL(for: host),
-                            faviconLocalFile: nil,
+                            faviconLocalFile: localFaviconFile ?? FaviconService.shared.cachedFaviconFileURL(forHost: host),
                             textColor: theme.foreground.opacity(0.7)
                         )
                         .scaleEffect(1.35)
@@ -329,5 +330,25 @@ private struct HomeShortcutTile: View {
             Button("Remove Shortcut", role: .destructive, action: onRemove)
         }
         .onHover { isHovered = $0 }
+        .onAppear {
+            guard let host = item.host else { return }
+            if let existing = FaviconService.shared.cachedFaviconFileURL(forHost: host) {
+                localFaviconFile = existing
+                return
+            }
+            let domain = FaviconService.normalizedDomain(from: host)
+            let saveURL = FaviconService.faviconSaveURL(forDomain: domain)
+            guard let fallbackURL = FaviconService.shared.faviconURL(for: domain) else { return }
+            FaviconService.shared.downloadAndSaveFavicon(
+                for: domain,
+                pageURL: item.url,
+                faviconURL: fallbackURL,
+                to: saveURL
+            ) { _, success in
+                guard success else { return }
+                LocalFavIconCache.notifyUpdated(saveURL)
+                localFaviconFile = saveURL
+            }
+        }
     }
 }

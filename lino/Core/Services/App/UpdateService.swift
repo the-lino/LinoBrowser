@@ -45,7 +45,12 @@ class UpdateService: NSObject, ObservableObject {
         // Start the updater
         do {
             try updater.start()
-            updater.automaticallyChecksForUpdates = SettingsStore.shared.autoUpdateEnabled
+            #if DEBUG
+                // Avoid nagging Debug builds with Release appcast prompts or overwriting local dev builds.
+                updater.automaticallyChecksForUpdates = false
+            #else
+                updater.automaticallyChecksForUpdates = SettingsStore.shared.autoUpdateEnabled
+            #endif
             // Keep downloads/installs user-confirmed via Sparkle's update prompt.
             updater.automaticallyDownloadsUpdates = false
             self.canCheckForUpdates = true
@@ -58,7 +63,12 @@ class UpdateService: NSObject, ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak updater] enabled in
-                updater?.automaticallyChecksForUpdates = enabled
+                #if DEBUG
+                    _ = enabled
+                    updater?.automaticallyChecksForUpdates = false
+                #else
+                    updater?.automaticallyChecksForUpdates = enabled
+                #endif
             }
             .store(in: &cancellables)
     }
@@ -96,9 +106,13 @@ class UpdateService: NSObject, ObservableObject {
     }
 
     func checkForUpdatesOnLaunchIfNeeded() {
-        guard !hasPerformedLaunchCheck, SettingsStore.shared.autoUpdateEnabled else { return }
-        hasPerformedLaunchCheck = true
-        checkForUpdatesInBackground()
+        #if DEBUG
+            return
+        #else
+            guard !hasPerformedLaunchCheck, SettingsStore.shared.autoUpdateEnabled else { return }
+            hasPerformedLaunchCheck = true
+            checkForUpdatesInBackground()
+        #endif
     }
 
     func checkForUpdatesInBackground() {

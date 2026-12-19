@@ -210,6 +210,53 @@ jobs:
             fi
           done
 
+          # Inject localized Sparkle release notes (<description xml:lang="...">) when docs/release-notes/<tag>.<lang>.html exist
+          python3 - "$TAG" "$BUILD_NUMBER" staging-arm64/appcast.xml staging-intel/appcast-intel.xml <<'PY'
+          import glob, os, re, sys
+
+          tag, build_num = sys.argv[1], sys.argv[2]
+          appcast_paths = sys.argv[3:]
+          note_files = sorted(glob.glob(f"docs/release-notes/{tag}.*.html"))
+          if not note_files:
+              print(f"No localized release notes found for {tag}; keeping default appcast descriptions.", file=sys.stderr)
+              sys.exit(0)
+
+          # Keep English first so macOS/Sparkle treats it as the default fallback for other locales.
+          def sort_key(path):
+              lang = os.path.basename(path)[len(tag) + 1 : -len(".html")]
+              return (0 if lang == "en" else 1, lang)
+
+          descriptions = []
+          for path in sorted(note_files, key=sort_key):
+              lang = os.path.basename(path)[len(tag) + 1 : -len(".html")]
+              html = open(path, encoding="utf-8").read().strip().replace("]]>", "]]]]><![CDATA[>")
+              descriptions.append(f'            <description xml:lang="{lang}"><![CDATA[\n{html}\n            ]]></description>')
+          desc_block = "\n".join(descriptions) + "\n"
+
+          item_re = re.compile(r"<item\b[^>]*>.*?</item>", re.DOTALL)
+          ver_re = re.compile(rf"<sparkle:version>\s*{re.escape(build_num)}\s*</sparkle:version>")
+          existing_desc_re = re.compile(r"\s*<description\b[^>]*>.*?</description>", re.DOTALL)
+
+          for appcast_path in appcast_paths:
+              xml = open(appcast_path, encoding="utf-8").read()
+              replaced = False
+
+              def patch_item(match):
+                  nonlocal replaced
+                  block = match.group(0)
+                  if not ver_re.search(block):
+                      return block
+                  replaced = True
+                  block = existing_desc_re.sub("", block)
+                  return block.replace("</item>", f"\n{desc_block}        </item>", 1)
+
+              updated = item_re.sub(patch_item, xml)
+              if not replaced:
+                  sys.exit(f"Failed to locate <item> for sparkle:version={build_num} in {appcast_path}")
+              open(appcast_path, "w", encoding="utf-8").write(updated)
+              print(f"Injected {len(descriptions)} localized release note(s) into {appcast_path}", file=sys.stderr)
+          PY
+
           # Validate both appcasts and emit exact release asset paths
           python3 - "$BUILD_NUMBER" "$TAG" "$DMG_NAME" "$INTEL_DMG_NAME" > staging/.release_assets <<'PY'
           import os, sys, urllib.parse, xml.etree.ElementTree as ET

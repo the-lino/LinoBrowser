@@ -86,6 +86,9 @@ actor HistoryStoreActor {
             if !title.isEmpty, existing.title != title {
                 existing.title = title
             }
+            if FaviconService.isLikelyDirectIconURL(faviconURL), existing.faviconURL != faviconURL {
+                existing.faviconURL = faviconURL
+            }
             if let faviconLocalFile, existing.faviconLocalFile != faviconLocalFile {
                 existing.faviconLocalFile = faviconLocalFile
             }
@@ -143,29 +146,24 @@ actor HistoryStoreActor {
         if trimmedText.isEmpty {
             return Array(cached.items.prefix(limit))
         }
-        let lowerQuery = trimmedText.lowercased()
-        var memoryMatches: [HistoryMatch] = []
-        memoryMatches.reserveCapacity(min(limit, 16))
-        for item in cached.items {
-            if item.searchableURL.contains(lowerQuery) || item.searchableTitle.contains(lowerQuery) {
-                memoryMatches.append(item)
-                if memoryMatches.count >= limit {
-                    return memoryMatches
-                }
+        let now = Date()
+        var candidates = LauncherSuggestionRanker.matchHistory(
+            cached.items,
+            query: trimmedText
+        )
+        if cached.mayHaveMoreInDB, candidates.count < limit {
+            let dbMatches = search(trimmedText, containerID: containerID, limit: max(limit * 3, 24))
+            var seenIDs = Set(candidates.map(\.id))
+            for item in dbMatches where seenIDs.insert(item.id).inserted {
+                candidates.append(item)
             }
         }
-        if !cached.mayHaveMoreInDB {
-            return memoryMatches
-        }
-
-        let dbMatches = search(trimmedText, containerID: containerID, limit: limit)
-        var seenIDs = Set<UUID>()
-        var combined: [HistoryMatch] = []
-        for item in memoryMatches + dbMatches where seenIDs.insert(item.id).inserted {
-            combined.append(item)
-        }
-        combined.sort { $0.lastAccessedAt > $1.lastAccessedAt }
-        return Array(combined.prefix(limit))
+        return LauncherSuggestionRanker.rankAndDeduplicateHistory(
+            candidates,
+            query: trimmedText,
+            limit: limit,
+            now: now
+        )
     }
 
     func fetchRecent(for containerID: UUID, limit: Int = HistoryStoreActor.recentCacheLimit) -> [HistoryMatch] {

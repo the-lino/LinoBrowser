@@ -74,6 +74,7 @@ GitHub Actions (macos-26, arm64) [.github/workflows/release.yml]
 1. 修改 `project.yml` 中的两个字段（**两者都必须更新**）：
    - `MARKETING_VERSION`：对外语义版本号，例如 `1.0.1`
    - `CURRENT_PROJECT_VERSION`：**必须严格单调递增**（例如 `106` → `107`）。Sparkle 2 靠 `CFBundleVersion`（即此字段）判断新旧版本；若未递增，CI 会在构建前直接报错拦截。
+   - （可选）新增 `docs/release-notes/v<MARKETING_VERSION>.en.html` 与 `docs/release-notes/v<MARKETING_VERSION>.zh-Hans.html`，CI 会自动将其注入 `appcast.xml` / `appcast-intel.xml` 的 `<description xml:lang="...">`，在 Sparkle 更新弹窗中按系统语言展示中英文更新概要。
 2. 同步 Xcode 工程与 `Info.plist`：
    ```bash
    xcodegen

@@ -288,23 +288,29 @@ class SearchEngineService: ObservableObject {
         return nil
     }
 
+    private static let queryValueAllowedCharacters: CharacterSet = {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+#")
+        return allowed
+    }()
+
     func createSearchURL(for engine: SearchEngine, query: String) -> URL? {
         let encodedQuery =
-            query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowedCharacters) ?? ""
         let urlString = engine.searchURL.replacingOccurrences(of: "{query}", with: encodedQuery)
         return URL(string: urlString)
     }
 
     func createSearchURL(for match: LauncherMatch, query: String) -> URL? {
         let encodedQuery =
-            query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowedCharacters) ?? ""
         let urlString = match.searchURL.replacingOccurrences(of: "{query}", with: encodedQuery)
         return URL(string: urlString)
     }
 
     func createSuggestionsURL(urlString: String, query: String) -> URL? {
         let encodedQuery =
-            query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            query.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowedCharacters) ?? ""
         let urlString = urlString.replacingOccurrences(of: "{query}", with: encodedQuery)
         return URL(string: urlString)
     }
@@ -322,8 +328,11 @@ class SearchEngineService: ObservableObject {
 
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
+            guard !Task.isCancelled else { return [] }
             let decoded = try JSONDecoder().decode(SuggestResponse.self, from: data)
             return decoded.suggestions
+        } catch is CancellationError {
+            return []
         } catch {
             logger.error("Error fetching Google suggestions: \(error.localizedDescription)")
             return []

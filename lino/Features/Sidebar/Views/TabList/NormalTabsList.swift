@@ -5,6 +5,7 @@ struct NormalTabsList: View {
     let tabs: [Tab]
     @Binding var draggedItem: UUID?
     var scrollGate: SidebarScrollGate?
+    var dragCoordinator: TabDragCoordinator?
     let onDrag: (UUID) -> NSItemProvider
     let onSelect: (Tab) -> Void
     let onPinToggle: (Tab) -> Void
@@ -59,7 +60,9 @@ struct NormalTabsList: View {
                     delegate: TabDropDelegate(
                         item: tab,
                         draggedItem: $draggedItem,
-                        targetSection: .normal
+                        targetSection: .normal,
+                        dragCoordinator: dragCoordinator,
+                        modelContext: tabManager.modelContext
                     )
                 )
             }
@@ -70,7 +73,8 @@ struct NormalTabsList: View {
                 items: tabs,
                 draggedItem: $draggedItem,
                 targetSection: .normal,
-                tabManager: tabManager
+                tabManager: tabManager,
+                dragCoordinator: dragCoordinator
             )
         )
         .onAppear {

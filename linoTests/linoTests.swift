@@ -489,6 +489,89 @@ struct LinoTests {
         #expect(best?.absoluteString == "https://example.com/icon-64.png")
     }
 
+    @Test func nativeFaviconExtractorPrefersShortcutIconOverAppleTouchThumbnail() throws {
+        // Bilibili video pages put the video thumbnail in apple-touch-icon alongside shortcut icon.
+        let html = """
+        <!doctype html>
+        <html>
+        <head>
+            <link rel="shortcut icon" href="https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico">
+            <link data-vue-meta="true" rel="apple-touch-icon" href="https://i1.hdslb.com/bfs/archive/thumb.jpg@57w_57h">
+        </head>
+        <body></body>
+        </html>
+        """
+        let baseURL = try #require(URL(string: "https://www.bilibili.com/video/BV1test/"))
+        let best = FaviconService.extractBestIconURL(fromHTML: html, baseURL: baseURL)
+        #expect(best?.absoluteString == "https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico")
+
+        // When no rel="icon" exists, apple-touch-icon-precomposed still acts as fallback (e.g. 163.com).
+        let fallbackHTML = """
+        <html><head>
+            <link rel="apple-touch-icon-precomposed" href="//static.ws.126.net/www/logo/logo-ipad-icon.png" />
+        </head></html>
+        """
+        let fallbackBase = try #require(URL(string: "https://www.163.com/"))
+        let fallback = FaviconService.extractBestIconURL(fromHTML: fallbackHTML, baseURL: fallbackBase)
+        #expect(fallback?.absoluteString == "https://static.ws.126.net/www/logo/logo-ipad-icon.png")
+    }
+
+    @Test func nativeFaviconExtractorPrefersRasterOverSVGAndSupportsSVGFallback() throws {
+        let mixedHTML = """
+        <html><head>
+            <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
+            <link rel="icon" href="/favicon.ico">
+        </head></html>
+        """
+        let baseURL = try #require(URL(string: "https://example.com/"))
+        #expect(FaviconService.extractBestIconURL(fromHTML: mixedHTML, baseURL: baseURL)?.absoluteString == "https://example.com/favicon.ico")
+
+        let svgOnlyHTML = """
+        <html><head>
+            <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+        </head></html>
+        """
+        #expect(FaviconService.extractBestIconURL(fromHTML: svgOnlyHTML, baseURL: baseURL)?.absoluteString == "https://example.com/favicon.svg")
+    }
+
+    @Test func faviconOriginCandidatesPreserveWWWAndCustomPorts() throws {
+        let camblyPage = try #require(URL(string: "https://www.cambly.com/english"))
+        let camblyOrigins = FaviconService.siteCandidateOrigins(for: "cambly.com", pageURL: camblyPage)
+        #expect(camblyOrigins.first?.absoluteString == "https://www.cambly.com")
+        #expect(camblyOrigins.map(\.absoluteString).contains("https://cambly.com"))
+
+        let localPage = try #require(URL(string: "http://localhost:3000/app"))
+        let localOrigins = FaviconService.siteCandidateOrigins(for: "localhost", pageURL: localPage)
+        #expect(localOrigins.first?.absoluteString == "http://localhost:3000")
+
+        let bareApexOrigins = FaviconService.siteCandidateOrigins(for: "cambly.com", pageURL: nil)
+        #expect(bareApexOrigins.map(\.absoluteString) == ["https://cambly.com", "https://www.cambly.com"])
+    }
+
+    @Test func navigationScriptPrioritizesRegularRasterIconsAndObservesHeadIcons() {
+        let navScript = LinoBrowserScripts.userScripts().first(where: { $0.name == "lino-navigation" })
+        let source = navScript?.source ?? ""
+        #expect(source.contains("const tierBase = isRegularIcon ? 1000 : 500;"))
+        #expect(!source.contains("score = 260;"))
+        #expect(source.contains("let cachedFaviconHref = extractFaviconHref();"))
+        #expect(source.contains("pendingForce = true;"))
+        #expect(source.contains("observeIconLink"))
+    }
+
+    @Test @MainActor func localFavIconCacheNotifyUpdatedClearsMissingAndNotifies() throws {
+        let url = try #require(URL(string: "file:///tmp/lino-favicon-cache-test-\(UUID().uuidString).png"))
+        var received: [URL] = []
+        let cancellable = LocalFavIconCache.didUpdate.sink { received.append($0) }
+        defer { cancellable.cancel() }
+
+        LocalFavIconCache.markMissing(url)
+        #expect(LocalFavIconCache.isKnownMissing(url))
+
+        LocalFavIconCache.notifyUpdated(url)
+        #expect(!LocalFavIconCache.isKnownMissing(url))
+        #expect(received == [url])
+    }
+
     @Test func bundledEmojiSetParsesCleanlyInCompactFormat() throws {
         let url = try #require(Bundle.main.url(forResource: "emoji-set", withExtension: "json"))
         let data = try Data(contentsOf: url)

@@ -92,6 +92,7 @@ class Tab: ObservableObject, Identifiable {
     @Transient var isAgentLiteMode: Bool = false
     @Transient private var headerColorWorkItem: DispatchWorkItem?
     @Transient private var lastFaviconDomain: String?
+    @Transient var faviconVersion: Int = 0
     @Transient var savedInteractionState: Any?
     @Transient var navigationState = TabNavigationState()
     @Transient var passwordCoordinator: PasswordAutofillCoordinator?
@@ -177,10 +178,10 @@ class Tab: ObservableObject, Identifiable {
     func setFavicon(preferredURL: URL? = nil, allowNetworkFetch: Bool = true) {
         guard let host = self.url.host else { return }
 
-        let lowercased = host.lowercased()
-        let domain = lowercased.hasPrefix("www.") ? String(lowercased.dropFirst(4)) : lowercased
-        let isSamePreferred = preferredURL == nil || preferredURL == self.favicon
-        if lastFaviconDomain == domain, faviconLocalFile != nil, isSamePreferred {
+        let domain = FaviconService.normalizedDomain(from: host)
+        let domainChanged = lastFaviconDomain != domain
+        let hasNewPreferredIcon = preferredURL != nil && preferredURL != self.favicon
+        if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon {
             return
         }
         lastFaviconDomain = domain
@@ -188,7 +189,13 @@ class Tab: ObservableObject, Identifiable {
         let effectivePrivate = isPrivate || container.isEphemeral
             || SettingsStore.shared.environmentSettings(for: container.id).isEphemeral
 
-        guard let faviconURL = preferredURL ?? FaviconService.shared.faviconURL(for: domain) else { return }
+        // Preserve an already-known direct icon URL for the same domain while a fetch is still in flight.
+        let existingDirectIcon: URL? = (!domainChanged && self.favicon.map(FaviconService.isLikelyDirectIconURL) == true)
+            ? self.favicon
+            : nil
+        guard let faviconURL = preferredURL ?? existingDirectIcon ?? FaviconService.shared.faviconURL(for: domain) else {
+            return
+        }
         if self.favicon != faviconURL {
             self.favicon = faviconURL
         }
@@ -201,19 +208,26 @@ class Tab: ObservableObject, Identifiable {
             return
         }
 
-        let safeDomain = Self.sanitizeFaviconDomain(domain)
         let faviconDir = FileManager.default.faviconDirectory
-        let filename = "\(safeDomain).png"
-        let saveURL = faviconDir.appendingPathComponent(filename)
-        if FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir) {
+        let saveURL = FaviconService.faviconSaveURL(forDomain: domain, in: faviconDir)
+        let filename = saveURL.lastPathComponent
+        let isKnownOnDisk = FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir)
+        if isKnownOnDisk {
             if self.faviconLocalFile != saveURL {
+                LocalFavIconCache.invalidate(saveURL)
                 self.faviconLocalFile = saveURL
             }
-            return
+            if !hasNewPreferredIcon {
+                return
+            }
+        } else if domainChanged, self.faviconLocalFile != nil {
+            // Immediately drop the previous domain's cached icon so we never display a stale icon from another site.
+            self.faviconLocalFile = nil
         }
 
         guard allowNetworkFetch else { return }
 
+        let pageURL = self.url
         let envSettings = SettingsStore.shared.environmentSettings(for: container.id)
         let proxyPort: Int? = envSettings.isIsolationEnabled && envSettings.proxyBinding.requiresSingBox
             ? SingBoxManager.shared.runningPortIfMatching(for: container.id, binding: envSettings.proxyBinding)
@@ -222,38 +236,26 @@ class Tab: ObservableObject, Identifiable {
         FaviconService.shared
             .downloadAndSaveFavicon(
                 for: domain,
+                pageURL: pageURL,
                 faviconURL: faviconURL,
                 to: saveURL,
                 isPrivate: false,
                 socks5Port: proxyPort
             ) { [weak self] sourceURL, success in
-                guard let self else { return }
                 if success {
                     Task { @MainActor in
-                        guard self.lastFaviconDomain == domain else { return }
+                        LocalFavIconCache.notifyUpdated(saveURL)
+                        guard let self, self.lastFaviconDomain == domain else { return }
                         if self.faviconLocalFile != saveURL {
                             self.faviconLocalFile = saveURL
                         }
                         if let sourceURL, self.favicon != sourceURL {
                             self.favicon = sourceURL
                         }
+                        self.faviconVersion &+= 1
                     }
                 }
             }
-    }
-
-    private static func sanitizeFaviconDomain(_ domain: String) -> String {
-        var result = String()
-        result.reserveCapacity(domain.count)
-        for scalar in domain.unicodeScalars {
-            let v = scalar.value
-            let isAllowed = (v >= 0x30 && v <= 0x39)
-                || (v >= 0x41 && v <= 0x5A)
-                || (v >= 0x61 && v <= 0x7A)
-                || v == 0x2E || v == 0x5F || v == 0x2D
-            result.append(isAllowed ? Character(scalar) : "_")
-        }
-        return result
     }
 
     func switchSections(from: Tab, to: Tab) {
@@ -519,6 +521,14 @@ class Tab: ObservableObject, Identifiable {
         // 1) Try to construct a direct URL (has scheme or valid domain+TLD/IP)
         if let directURL = constructURL(from: input) {
             browserPage?.load(URLRequest(url: directURL))
+            return
+        }
+
+        // 1b) Hand off explicit external app URL schemes (e.g. googlegemini://, vscode://, slack://)
+        if let candidateURL = URL(string: input),
+           BrowserPage.isExternalAppURL(candidateURL),
+           BrowserPage.openExternalURLIfHandled(candidateURL)
+        {
             return
         }
 

@@ -11,11 +11,18 @@ struct LauncherSuggestionsView: View {
             ForEach(suggestions) { suggestion in
                 LauncherSuggestionItem(
                     suggestion: suggestion,
-                    focusedElement: $focusedElement
+                    isFocused: focusedElement == suggestion.id,
+                    query: text,
+                    onHoverFocus: {
+                        if focusedElement != suggestion.id {
+                            focusedElement = suggestion.id
+                        }
+                    }
                 )
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 2)
+        .transaction { $0.animation = nil }
     }
 }

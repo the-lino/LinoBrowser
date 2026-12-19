@@ -59,22 +59,51 @@ enum LinoBrowserScripts {
 
         function extractFaviconHref() {
             try {
-                const links = document.querySelectorAll('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]');
+                const links = document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]');
                 let bestHref = null;
                 let bestScore = -1;
                 for (let i = 0; i < links.length; i++) {
                     const link = links[i];
                     const href = link.href;
-                    if (!href || !/^https?:/i.test(href)) continue;
-                    const rel = (link.rel || '').toLowerCase();
-                    let score = rel.includes('apple-touch-icon') ? 60 : 50;
-                    const sizes = link.getAttribute('sizes') || '';
-                    const m = sizes.match(/(\\d+)x(\\d+)/i);
-                    if (m) {
-                        const sz = parseInt(m[1], 10) || 0;
-                        score = sz >= 32 && sz <= 128 ? 200 + sz : (sz > 128 ? 150 - Math.min(sz - 128, 100) : sz);
-                    } else if (href.toLowerCase().endsWith('.svg')) {
-                        score = 260;
+                    if (!href || (!/^https?:/i.test(href) && !/^data:image\\//i.test(href))) continue;
+                    const relTokens = (link.rel || '').toLowerCase().trim().split(/\\s+/);
+                    if (relTokens.includes('mask-icon')) continue;
+                    const isRegularIcon = relTokens.includes('icon');
+                    const isAppleTouch = !isRegularIcon && (
+                        relTokens.includes('apple-touch-icon') || relTokens.includes('apple-touch-icon-precomposed')
+                    );
+                    if (!isRegularIcon && !isAppleTouch) continue;
+
+                    const typeAttr = (link.getAttribute('type') || '').toLowerCase();
+                    let ext = '';
+                    if (/^https?:/i.test(href)) {
+                        try {
+                            const pathname = new URL(href).pathname.toLowerCase();
+                            const dot = pathname.lastIndexOf('.');
+                            if (dot >= 0) ext = pathname.slice(dot + 1);
+                        } catch (_) {}
+                    }
+                    const isSVG = ext === 'svg' || typeAttr.includes('svg') || /^data:image\\/svg/i.test(href);
+
+                    let score;
+                    if (isSVG) {
+                        score = isRegularIcon ? 10 : 5;
+                    } else {
+                        const tierBase = isRegularIcon ? 1000 : 500;
+                        const sizes = link.getAttribute('sizes') || '';
+                        const m = sizes.match(/(\\d+)x(\\d+)/i);
+                        let quality;
+                        if (m) {
+                            const sz = parseInt(m[1], 10) || 0;
+                            quality = sz >= 32 && sz <= 128 ? 200 + sz : (sz > 128 ? 150 - Math.min(sz - 128, 100) : sz);
+                        } else if (ext === 'png' || ext === 'webp') {
+                            quality = 70;
+                        } else if (ext === 'ico' || ext === 'jpg' || ext === 'jpeg') {
+                            quality = 60;
+                        } else {
+                            quality = 50;
+                        }
+                        score = tierBase + quality;
                     }
                     if (score > bestScore) {
                         bestScore = score;
@@ -87,25 +116,30 @@ enum LinoBrowserScripts {
             }
         }
 
-        let cachedFaviconHref = null;
+        let cachedFaviconHref = extractFaviconHref();
         let notifyTimer = null;
         let pendingForce = false;
         let pendingNotifyDelay = 0;
 
-        setTimeout(() => {
+        function refreshFaviconIfChanged() {
             const found = extractFaviconHref();
             if (found && found !== cachedFaviconHref) {
                 cachedFaviconHref = found;
                 notifyChange(true);
             }
-        }, 0);
+        }
 
         function flushNotify() {
             notifyTimer = null;
             pendingNotifyDelay = 0;
             const force = pendingForce;
             pendingForce = false;
-            if (force || location.href !== lastHref || document.title !== lastTitle) {
+            const foundFavicon = extractFaviconHref();
+            const faviconChanged = !!(foundFavicon && foundFavicon !== cachedFaviconHref);
+            if (faviconChanged) {
+                cachedFaviconHref = foundFavicon;
+            }
+            if (force || faviconChanged || location.href !== lastHref || document.title !== lastTitle) {
                 lastHref = location.href;
                 lastTitle = document.title;
                 const payload = cachedFaviconHref
@@ -125,6 +159,14 @@ enum LinoBrowserScripts {
             notifyTimer = setTimeout(flushNotify, delayMs);
         }
 
+        const iconAttrObserver = new MutationObserver(refreshFaviconIfChanged);
+        function observeIconLink(el) {
+            if (!el || el.__linoIconObserved) return;
+            el.__linoIconObserved = true;
+            iconAttrObserver.observe(el, { attributes: true, attributeFilter: ['href', 'rel'] });
+        }
+        document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]').forEach(observeIconLink);
+
         const titleObserver = new MutationObserver(() => notifyChange());
         function observeTitleElement(el) {
             titleObserver.observe(el, { childList: true });
@@ -132,14 +174,30 @@ enum LinoBrowserScripts {
         const titleElement = document.querySelector('title');
         if (titleElement) {
             observeTitleElement(titleElement);
-        } else if (document.head) {
-            const headObserver = new MutationObserver(() => {
-                const el = document.querySelector('title');
-                if (el) {
-                    observeTitleElement(el);
-                    headObserver.disconnect();
-                    notifyChange();
+        }
+        if (document.head) {
+            let titleObserved = !!titleElement;
+            const headObserver = new MutationObserver((mutations) => {
+                let iconTouched = false;
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    for (let j = 0; j < added.length; j++) {
+                        const node = added[j];
+                        if (!node || node.nodeType !== 1) continue;
+                        if (node.tagName === 'LINK') {
+                            const rel = (node.getAttribute('rel') || '').toLowerCase();
+                            if (rel.includes('icon')) {
+                                observeIconLink(node);
+                                iconTouched = true;
+                            }
+                        } else if (!titleObserved && node.tagName === 'TITLE') {
+                            titleObserved = true;
+                            observeTitleElement(node);
+                            notifyChange();
+                        }
+                    }
                 }
+                if (iconTouched) refreshFaviconIfChanged();
             });
             headObserver.observe(document.head, { childList: true });
         }
@@ -161,6 +219,7 @@ enum LinoBrowserScripts {
             notifyChange(true, 250);
             return ret;
         };
+        pendingForce = true;
         flushNotify();
 
         let lastHoveredHref = '';

@@ -6,11 +6,20 @@ struct SectionDropDelegate: DropDelegate {
     @Binding var draggedItem: UUID?
     let targetSection: TabSection
     let tabManager: TabManager
+    var dragCoordinator: TabDragCoordinator?
+
+    private static let reorderAnimation: Animation = .interactiveSpring(
+        response: 0.24,
+        dampingFraction: 0.84
+    )
 
     func dropEntered(info: DropInfo) {
-        guard let provider = info.itemProviders(for: [.text]).first else { return }
-        performHapticFeedback(pattern: .alignment)
+        if let uuid = draggedItem {
+            applySectionDrop(draggedUUID: uuid)
+            return
+        }
 
+        guard let provider = info.itemProviders(for: [.text]).first else { return }
         provider.loadObject(ofClass: NSString.self) { object, _ in
             guard
                 let string = object as? String,
@@ -18,34 +27,21 @@ struct SectionDropDelegate: DropDelegate {
             else { return }
 
             DispatchQueue.main.async {
-                guard let container = self.items.first?.container ?? self.tabManager.activeContainer,
-                      let from = container.tabs.first(where: { $0.id == uuid })
-                else { return }
+                self.applySectionDrop(draggedUUID: uuid)
+            }
+        }
+    }
 
-                if self.items.isEmpty {
-                    // Section is empty, just change type and order
-                    let newType = tabType(for: self.targetSection)
-                    from.type = newType
-                    // Update savedURL when moving into pinned/fav; clear when moving to normal
-                    switch newType {
-                    case .pinned, .fav:
-                        from.savedURL = from.url
-                    case .normal:
-                        from.savedURL = nil
-                    }
-                    let maxOrder = container.tabs.max(by: { $0.order < $1.order })?.order ?? 0
-                    from.order = maxOrder + 1
-                    try? self.tabManager.modelContext.save()
-                }
-                // else if let to = self.items.last {
-                // if isInSameSection(from: from, to: to) {
-                // withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                //   container.reorderTabs(from: from, to: to)
-                // }
-                // } else {
-                // moveTabBetweenSections(from: from, to: to)
-                // }
-                // }
+    private func applySectionDrop(draggedUUID uuid: UUID) {
+        guard let container = items.first?.container ?? tabManager.activeContainer,
+              let from = container.tabs.first(where: { $0.id == uuid })
+        else { return }
+
+        let newType = tabType(for: targetSection)
+        if items.isEmpty || from.type != newType {
+            performHapticFeedback(pattern: .alignment)
+            withAnimation(Self.reorderAnimation) {
+                container.moveTabToEndOfSection(from, section: targetSection)
             }
         }
     }
@@ -56,6 +52,8 @@ struct SectionDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         draggedItem = nil
+        dragCoordinator?.reset()
+        try? tabManager.modelContext.save()
         return true
     }
 }

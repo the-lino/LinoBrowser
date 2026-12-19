@@ -13,6 +13,9 @@ struct LauncherTextField: NSViewRepresentable {
     var placeholder: String
     var shouldFocus: Bool = false
     var onFocusChange: ((Bool) -> Void)? = nil
+    var inlineCompletion: InlineCompletion? = nil
+    var onDeletingChange: ((Bool) -> Void)? = nil
+    var onClearInlineCompletion: (() -> Void)? = nil
 
     class CustomTextField: NSTextField {
         var cursorColor: NSColor?
@@ -77,12 +80,63 @@ struct LauncherTextField: NSViewRepresentable {
         let editor = nsView.currentEditor() as? NSTextView
         let hasMarkedText = editor?.hasMarkedText() ?? false
 
-        if !hasMarkedText, nsView.stringValue != text {
-            // Prevent the AppKit delegate callback from bouncing this write
-            // straight back into SwiftUI during the same update pass.
-            context.coordinator.isProgrammaticUpdate = true
-            nsView.stringValue = text
-            context.coordinator.isProgrammaticUpdate = false
+        if !hasMarkedText {
+            let matchingCompletion: InlineCompletion? = if let inlineCompletion,
+                                                           inlineCompletion.typedPrefix == text,
+                                                           !inlineCompletion.suffix.isEmpty
+            {
+                inlineCompletion
+            } else {
+                nil
+            }
+            let suffix = matchingCompletion?.suffix
+            let desiredDisplay = suffix.map { text + $0 } ?? text
+            let baseUTF16Length = (text as NSString).length
+
+            if let suffix {
+                // Only apply inline autocomplete when the caret is at the end of the user's text
+                // (or already selecting a previous completion suffix).
+                let canApplySelection: Bool = if let editor {
+                    if context.coordinator.appliedSuffix != nil {
+                        nsView.stringValue == text + (context.coordinator.appliedSuffix ?? "")
+                            || nsView.stringValue == text
+                    } else {
+                        editor.selectedRange.location == baseUTF16Length && editor.selectedRange.length == 0
+                    }
+                } else {
+                    false
+                }
+
+                if canApplySelection {
+                    if nsView.stringValue != desiredDisplay {
+                        context.coordinator.isProgrammaticUpdate = true
+                        nsView.stringValue = desiredDisplay
+                        context.coordinator.isProgrammaticUpdate = false
+                    }
+                    let suffixUTF16Length = (suffix as NSString).length
+                    let desiredRange = NSRange(location: baseUTF16Length, length: suffixUTF16Length)
+                    if let editor, editor.selectedRange != desiredRange {
+                        editor.selectedRange = desiredRange
+                    }
+                    context.coordinator.appliedSuffix = suffix
+                    context.coordinator.lastCommittedBaseText = text
+                }
+            } else {
+                if context.coordinator.appliedSuffix != nil {
+                    context.coordinator.appliedSuffix = nil
+                }
+                if nsView.stringValue != text {
+                    // Prevent the AppKit delegate callback from bouncing this write
+                    // straight back into SwiftUI during the same update pass.
+                    context.coordinator.isProgrammaticUpdate = true
+                    nsView.stringValue = text
+                    context.coordinator.isProgrammaticUpdate = false
+                    if let editor {
+                        editor.selectedRange = NSRange(location: baseUTF16Length, length: 0)
+                    }
+                }
+                context.coordinator.lastCommittedBaseText = text
+            }
         }
         nsView.cursorColor = NSColor(cursorColor)
         if shouldFocus, !context.coordinator.lastShouldFocus {
@@ -101,18 +155,8 @@ struct LauncherTextField: NSViewRepresentable {
             nsView.textColor = NSColor(textColor)
         }
         if let textView = editor {
-            textView.insertionPointColor = nsView.cursorColor
-            if !hasMarkedText {
-                textView.isHorizontallyResizable = true
-                textView.isVerticallyResizable = false
-                textView.textContainerInset = .zero
-                textView.textContainer?.widthTracksTextView = false
-                textView.textContainer?.containerSize = NSSize(
-                    width: .greatestFiniteMagnitude,
-                    height: nsView.bounds.height
-                )
-                textView.textContainer?.lineBreakMode = .byClipping
-                textView.textContainer?.maximumNumberOfLines = 1
+            if textView.insertionPointColor != nsView.cursorColor {
+                textView.insertionPointColor = nsView.cursorColor
             }
         }
     }
@@ -140,6 +184,8 @@ struct LauncherTextField: NSViewRepresentable {
         var isProgrammaticUpdate = false
         var lastShouldFocus = false
         var pendingFocus = false
+        var appliedSuffix: String?
+        var lastCommittedBaseText = ""
 
         init(_ parent: LauncherTextField) {
             self.parent = parent
@@ -151,11 +197,42 @@ struct LauncherTextField: NSViewRepresentable {
 
         func controlTextDidChange(_ obj: Notification) {
             guard !isProgrammaticUpdate, let textField = obj.object as? NSTextField else { return }
-            if let textView = textField.currentEditor() as? NSTextView, textView.hasMarkedText() {
+            let editor = textField.currentEditor() as? NSTextView
+            if let editor, editor.hasMarkedText() {
                 return
             }
-            if parent.text != textField.stringValue {
-                parent.text = textField.stringValue
+            let newValue = textField.stringValue
+            let isDeleting = newValue.count < lastCommittedBaseText.count
+            let previousFullCompletion = appliedSuffix.map { lastCommittedBaseText + $0 }
+
+            // Carry forward the inline completion suffix synchronously in the same AppKit
+            // keystroke event so the selected suffix glides smoothly without a 1-frame vanish/flash.
+            if !isDeleting,
+               let full = previousFullCompletion,
+               !newValue.isEmpty,
+               !newValue.contains(where: \.isWhitespace),
+               full.lowercased().hasPrefix(newValue.lowercased()),
+               full.count > newValue.count,
+               let editor,
+               editor.selectedRange.location == (newValue as NSString).length,
+               editor.selectedRange.length == 0
+            {
+                let carriedSuffix = String(full.dropFirst(newValue.count))
+                let baseLen = (newValue as NSString).length
+                let suffixLen = (carriedSuffix as NSString).length
+                isProgrammaticUpdate = true
+                textField.stringValue = newValue + carriedSuffix
+                editor.selectedRange = NSRange(location: baseLen, length: suffixLen)
+                isProgrammaticUpdate = false
+                appliedSuffix = carriedSuffix
+            } else {
+                appliedSuffix = nil
+            }
+
+            lastCommittedBaseText = newValue
+            parent.onDeletingChange?(isDeleting)
+            if parent.text != newValue {
+                parent.text = newValue
             }
         }
 
@@ -170,7 +247,36 @@ struct LauncherTextField: NSViewRepresentable {
                 parent.onSubmit()
                 return true
             } else if selector == #selector(NSResponder.deleteBackward(_:)) {
+                if let suffix = appliedSuffix, let textField = control as? NSTextField {
+                    let baseUTF16Length = (parent.text as NSString).length
+                    let suffixUTF16Length = (suffix as NSString).length
+                    let expectedRange = NSRange(location: baseUTF16Length, length: suffixUTF16Length)
+                    if textView.selectedRange() == expectedRange {
+                        isProgrammaticUpdate = true
+                        textField.stringValue = parent.text
+                        textView.selectedRange = NSRange(location: baseUTF16Length, length: 0)
+                        appliedSuffix = nil
+                        lastCommittedBaseText = parent.text
+                        isProgrammaticUpdate = false
+                        parent.onClearInlineCompletion?()
+                        return true
+                    }
+                }
                 return parent.onDelete()
+            } else if selector == #selector(NSResponder.moveRight(_:)) {
+                if appliedSuffix != nil, let textField = control as? NSTextField {
+                    let accepted = textField.stringValue
+                    let endLocation = (accepted as NSString).length
+                    appliedSuffix = nil
+                    lastCommittedBaseText = accepted
+                    textView.selectedRange = NSRange(location: endLocation, length: 0)
+                    parent.onDeletingChange?(false)
+                    if parent.text != accepted {
+                        parent.text = accepted
+                    }
+                    return true
+                }
+                return false
             } else if selector == #selector(NSResponder.moveUp(_:)) || selector ==
                 #selector(NSResponder.moveToBeginningOfParagraph(_:))
             {

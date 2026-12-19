@@ -33,27 +33,54 @@ class TabContainer: ObservableObject, Identifiable {
     }
 
     func reorderTabs(from: Tab, to: Tab) {
-        let dir = from.order - to.order > 0 ? -1 : 1
+        guard from.id != to.id else { return }
 
-        let tabOrder = self.tabs.sorted { dir == -1 ? $0.order > $1.order : $0.order < $1.order }
+        var sectionTabs = tabs
+            .filter { $0.type == to.type }
+            .sorted { $0.order > $1.order }
 
-        var started = false
-        for (index, tab) in tabOrder.enumerated() {
-            if tab.id == from.id {
-                started = true
-            }
-            if tab.id == to.id {
-                break
-            }
-            if started {
-                guard index + 1 < tabOrder.count else { break }
-                let currentTab = tab
-                let nextTab = tabOrder[index + 1]
+        guard let toIndex = sectionTabs.firstIndex(where: { $0.id == to.id }) else { return }
 
-                let tempOrder = currentTab.order
-                currentTab.order = nextTab.order
-                nextTab.order = tempOrder
+        if let fromIndex = sectionTabs.firstIndex(where: { $0.id == from.id }) {
+            guard fromIndex != toIndex else { return }
+            let moved = sectionTabs.remove(at: fromIndex)
+            sectionTabs.insert(moved, at: toIndex)
+        } else {
+            sectionTabs.insert(from, at: toIndex)
+        }
+
+        let maxOrder = max(sectionTabs.count, sectionTabs.map(\.order).max() ?? sectionTabs.count)
+        for (offset, tab) in sectionTabs.enumerated() {
+            let newOrder = maxOrder - offset
+            if tab.order != newOrder {
+                tab.order = newOrder
             }
+        }
+    }
+
+    func moveTabToEndOfSection(_ tab: Tab, section: TabSection) {
+        let newType = tabType(for: section)
+        let sectionTabs = tabs
+            .filter { $0.type == newType && $0.id != tab.id }
+            .sorted { $0.order > $1.order }
+
+        if tab.type != newType {
+            tab.type = newType
+            switch newType {
+            case .pinned, .fav:
+                tab.savedURL = tab.url
+            case .normal:
+                tab.savedURL = nil
+            }
+        }
+
+        if let minOrder = sectionTabs.last?.order {
+            if tab.order >= minOrder {
+                tab.order = minOrder - 1
+            }
+        } else {
+            let maxOrder = tabs.map(\.order).max() ?? 0
+            tab.order = maxOrder + 1
         }
     }
 }

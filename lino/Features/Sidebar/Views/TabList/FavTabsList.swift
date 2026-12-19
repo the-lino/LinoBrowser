@@ -7,6 +7,7 @@ struct FavTabsGrid: View {
     @EnvironmentObject var tabManager: TabManager
     let tabs: [Tab]
     @Binding var draggedItem: UUID?
+    var dragCoordinator: TabDragCoordinator?
     let onDrag: (UUID) -> NSItemProvider
     let selectedContainerId: String
     let onSelect: (Tab) -> Void
@@ -38,7 +39,8 @@ struct FavTabsGrid: View {
                             items: tabs,
                             draggedItem: $draggedItem,
                             targetSection: .fav,
-                            tabManager: tabManager
+                            tabManager: tabManager,
+                            dragCoordinator: dragCoordinator
                         )
                     )
             } else {
@@ -69,7 +71,9 @@ struct FavTabsGrid: View {
                         delegate: TabDropDelegate(
                             item: tab,
                             draggedItem: $draggedItem,
-                            targetSection: .fav
+                            targetSection: .fav,
+                            dragCoordinator: dragCoordinator,
+                            modelContext: tabManager.modelContext
                         )
                     )
                 }
@@ -82,7 +86,8 @@ struct FavTabsGrid: View {
                 items: tabs,
                 draggedItem: $draggedItem,
                 targetSection: .fav,
-                tabManager: tabManager
+                tabManager: tabManager,
+                dragCoordinator: dragCoordinator
             )
         )
         .onAppear {

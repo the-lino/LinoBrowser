@@ -1716,8 +1716,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         if let url = navigationAction.request.url, Self.isExternalAppURL(url) {
-            _ = Self.openExternalURLIfHandled(url)
             decisionHandler(.cancel)
+            DispatchQueue.main.async {
+                _ = Self.openExternalURLIfHandled(url)
+            }
             return
         }
 
@@ -2055,7 +2057,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url, Self.isExternalAppURL(url) {
-            _ = Self.openExternalURLIfHandled(url)
+            DispatchQueue.main.async {
+                _ = Self.openExternalURLIfHandled(url)
+            }
             return nil
         }
 

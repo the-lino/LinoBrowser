@@ -468,6 +468,9 @@ class TabManager: ObservableObject {
                 tabManager: self,
                 isPrivate: effectivePrivate
             )
+            if !effectivePrivate {
+                newTab.faviconLocalFile = FaviconService.shared.cachedFaviconFileURL(for: url)
+            }
             modelContext.insert(newTab)
             container.tabs.append(newTab)
 
@@ -528,6 +531,9 @@ class TabManager: ObservableObject {
             tabManager: self,
             isPrivate: effectivePrivate
         )
+        if !effectivePrivate {
+            newTab.faviconLocalFile = FaviconService.shared.cachedFaviconFileURL(for: url)
+        }
         newTab.isAgentControlled = isAgentControlled
         newTab.isAgentLiteMode = initialLiteMode
         modelContext.insert(newTab)
@@ -591,6 +597,9 @@ class TabManager: ObservableObject {
             tabManager: self,
             isPrivate: isPrivate
         )
+        if !isPrivate {
+            newTab.faviconLocalFile = FaviconService.shared.cachedFaviconFileURL(for: resolvedURL)
+        }
         newTab.isPopupTab = true
         newTab.openerTab = openerTab
         modelContext.insert(newTab)

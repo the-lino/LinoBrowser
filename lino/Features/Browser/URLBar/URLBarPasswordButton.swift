@@ -6,10 +6,13 @@ import SwiftUI
 struct URLBarPasswordButton: View {
     @ObservedObject var tab: Tab
     let foregroundColor: Color
+    var autoDismissDelay: TimeInterval = 6.0
 
     @State private var passwordsEnabled = SettingsStore.shared.passwordsEnabled
     @State private var isHovering = false
     @State private var isPopoverPresented = false
+    @State private var pendingPresentTask: Task<Void, Never>?
+    @State private var autoDismissTask: Task<Void, Never>?
 
     private var shouldShowButton: Bool {
         passwordsEnabled && !tab.isPrivate && tab.pendingPasswordSave != nil
@@ -26,63 +29,151 @@ struct URLBarPasswordButton: View {
     var body: some View {
         Group {
             if shouldShowButton {
-            Button {
-                isPopoverPresented.toggle()
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "key.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color.accentColor)
-                        .frame(width: 30, height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .fill(Color.accentColor.opacity(isHovering || isPopoverPresented ? 0.16 : 0.1))
-                        )
+                Button {
+                    cancelTimers()
+                    isPopoverPresented.toggle()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(Color.accentColor)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                    .fill(Color.accentColor.opacity(isHovering || isPopoverPresented ? 0.16 : 0.1))
+                            )
 
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
-                        .offset(x: -5, y: 5)
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                            .offset(x: -5, y: 5)
+                    }
                 }
-            }
-            .buttonStyle(PlainButtonStyle())
-            .help(L10n.string("Save or update password for this site"))
-            .onHover { isHovering = $0 }
-            .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
-                if let pending = tab.pendingPasswordSave {
-                    PendingPasswordSavePopover(
-                        tab: tab,
-                        pending: pending,
-                        onClose: { isPopoverPresented = false }
-                    )
-                    .environment(\.locale, LocalizationManager.shared.locale)
-                    .withTheme()
+                .buttonStyle(PlainButtonStyle())
+                .help(L10n.string("Save or update password for this site"))
+                .onHover { hovering in
+                    isHovering = hovering
+                    if hovering, isPopoverPresented {
+                        cancelAutoDismiss()
+                    }
                 }
-            }
-            .onChange(of: tab.isPasswordSavePopoverPresented) { _, presented in
-                if presented, !isPopoverPresented {
-                    isPopoverPresented = true
-                } else if !presented, isPopoverPresented {
-                    isPopoverPresented = false
+                .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+                    if let pending = tab.pendingPasswordSave {
+                        PendingPasswordSavePopover(
+                            tab: tab,
+                            pending: pending,
+                            onUserInteraction: cancelAutoDismiss,
+                            onClose: {
+                                cancelTimers()
+                                isPopoverPresented = false
+                            }
+                        )
+                        .environment(\.locale, LocalizationManager.shared.locale)
+                        .withTheme()
+                    }
                 }
-            }
-            .onChange(of: isPopoverPresented) { _, presented in
-                if tab.isPasswordSavePopoverPresented != presented {
-                    tab.isPasswordSavePopoverPresented = presented
+                .onAppear {
+                    // Button mounts after pendingPasswordSave + isPasswordSavePopoverPresented are both set;
+                    // defer one frame so AppKit finishes laying out the anchor before showing NSPopover.
+                    if tab.isPasswordSavePopoverPresented, !isPopoverPresented {
+                        scheduleAutoPresent(afterAnchorLayout: true)
+                    }
                 }
-            }
+                .onDisappear {
+                    cancelTimers()
+                    if isPopoverPresented {
+                        isPopoverPresented = false
+                    }
+                }
+                .onChange(of: tab.isPasswordSavePopoverPresented) { _, presented in
+                    if presented, !isPopoverPresented {
+                        scheduleAutoPresent(afterAnchorLayout: false)
+                    } else if !presented, isPopoverPresented {
+                        cancelTimers()
+                        isPopoverPresented = false
+                    }
+                }
+                .onChange(of: tab.pendingPasswordSave?.id) { _, newID in
+                    guard newID != nil, tab.isPasswordSavePopoverPresented else { return }
+                    if isPopoverPresented {
+                        scheduleAutoDismiss()
+                    } else {
+                        scheduleAutoPresent(afterAnchorLayout: false)
+                    }
+                }
+                .onChange(of: isPopoverPresented) { _, presented in
+                    if !presented {
+                        cancelAutoDismiss()
+                    }
+                    if tab.isPasswordSavePopoverPresented != presented {
+                        tab.isPasswordSavePopoverPresented = presented
+                    }
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .onChange(of: tab.id) { _, _ in
+            cancelTimers()
+            if isPopoverPresented {
+                isPopoverPresented = false
             }
         }
         .onReceive(SettingsStore.shared.$passwordsEnabled.removeDuplicates()) { enabled in
             passwordsEnabled = enabled
         }
     }
+
+    private func scheduleAutoPresent(afterAnchorLayout: Bool) {
+        pendingPresentTask?.cancel()
+        let expectedPendingID = tab.pendingPasswordSave?.id
+        pendingPresentTask = Task { @MainActor in
+            if afterAnchorLayout {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            guard !Task.isCancelled,
+                  shouldShowButton,
+                  tab.isPasswordSavePopoverPresented,
+                  tab.pendingPasswordSave?.id == expectedPendingID
+            else { return }
+            if !isPopoverPresented {
+                isPopoverPresented = true
+            }
+            scheduleAutoDismiss()
+        }
+    }
+
+    private func scheduleAutoDismiss() {
+        autoDismissTask?.cancel()
+        guard autoDismissDelay > 0 else { return }
+        let expectedPendingID = tab.pendingPasswordSave?.id
+        let delayNs = UInt64(autoDismissDelay * 1_000_000_000)
+        autoDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled,
+                  isPopoverPresented,
+                  tab.pendingPasswordSave?.id == expectedPendingID
+            else { return }
+            // Only collapse the popover; keep pendingPasswordSave so the URL bar key icon stays clickable.
+            isPopoverPresented = false
+        }
+    }
+
+    private func cancelAutoDismiss() {
+        autoDismissTask?.cancel()
+        autoDismissTask = nil
+    }
+
+    private func cancelTimers() {
+        pendingPresentTask?.cancel()
+        pendingPresentTask = nil
+        cancelAutoDismiss()
+    }
 }
 
 private struct PendingPasswordSavePopover: View {
     @ObservedObject var tab: Tab
     let pending: PendingPasswordSaveState
+    let onUserInteraction: () -> Void
     let onClose: () -> Void
 
     @Environment(\.theme) private var theme
@@ -174,11 +265,31 @@ private struct PendingPasswordSavePopover: View {
         }
         .padding(12)
         .frame(width: 276)
+        .onHover { hovering in
+            if hovering {
+                onUserInteraction()
+            }
+        }
         .onAppear {
             syncDraft()
         }
         .onChange(of: pending.id) { _, _ in
             syncDraft()
+        }
+        .onChange(of: draftUsername) { _, newValue in
+            if newValue != pending.username {
+                onUserInteraction()
+            }
+        }
+        .onChange(of: draftPassword) { _, newValue in
+            if newValue != pending.password {
+                onUserInteraction()
+            }
+        }
+        .onChange(of: revealDraftPassword) { _, revealed in
+            if revealed {
+                onUserInteraction()
+            }
         }
     }
 

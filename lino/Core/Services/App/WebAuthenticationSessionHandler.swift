@@ -89,6 +89,7 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
     private let onFinish: (UUID) -> Void
     private let window: NSWindow
     private let webView: WKWebView
+    private var popupEntries: [(window: NSWindow, webView: WKWebView)] = []
     private var isResolved = false
 
     init(
@@ -150,7 +151,20 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
         onFinish(request.uuid)
     }
 
+    private func closeAllPopups() {
+        let popups = popupEntries
+        popupEntries.removeAll()
+        for entry in popups {
+            entry.webView.navigationDelegate = nil
+            entry.webView.uiDelegate = nil
+            entry.webView.stopLoading()
+            entry.window.delegate = nil
+            entry.window.close()
+        }
+    }
+
     private func cleanupAndClose() {
+        closeAllPopups()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
@@ -169,6 +183,16 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        if let closingWindow = notification.object as? NSWindow, closingWindow !== window {
+            if let index = popupEntries.firstIndex(where: { $0.window === closingWindow }) {
+                let entry = popupEntries.remove(at: index)
+                entry.webView.navigationDelegate = nil
+                entry.webView.uiDelegate = nil
+                entry.webView.stopLoading()
+                entry.window.delegate = nil
+            }
+            return
+        }
         guard !isResolved else { return }
         isResolved = true
         let error = NSError(
@@ -176,6 +200,7 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
             code: ASWebAuthenticationSessionError.canceledLogin.rawValue
         )
         request.cancelWithError(error)
+        closeAllPopups()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
@@ -194,26 +219,38 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
             return
         }
 
-        if navigationAction.targetFrame?.isMainFrame != false, matchesCallback(url) {
-            complete(with: url)
+        // Match callback URLs from both main-frame redirects and hidden-iframe callbacks.
+        if matchesCallback(url) {
             decisionHandler(.cancel)
+            complete(with: url)
             return
         }
 
         if BrowserPage.isExternalAppURL(url) {
-            _ = BrowserPage.openExternalURLIfHandled(url)
             decisionHandler(.cancel)
+            DispatchQueue.main.async {
+                _ = BrowserPage.openExternalURLIfHandled(url)
+            }
             return
         }
 
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard !isResolved, let url = webView.url, matchesCallback(url) else { return }
+        complete(with: url)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let targetWindow = (webView === self.webView)
+            ? window
+            : popupEntries.first(where: { $0.webView === webView })?.window
+        guard let targetWindow else { return }
         if let title = webView.title, !title.isEmpty {
-            window.title = title
+            targetWindow.title = title
         } else if let host = webView.url?.host, !host.isEmpty {
-            window.title = host
+            targetWindow.title = host
         }
     }
 
@@ -231,13 +268,58 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
                 return nil
             }
             if BrowserPage.isExternalAppURL(url) {
-                _ = BrowserPage.openExternalURLIfHandled(url)
+                DispatchQueue.main.async {
+                    _ = BrowserPage.openExternalURLIfHandled(url)
+                }
                 return nil
             }
-            if navigationAction.targetFrame == nil {
-                webView.load(navigationAction.request)
-            }
         }
-        return nil
+
+        // Preserve window.opener for OAuth/SSO popups (e.g. "Continue with Google" postMessage flows).
+        let width = CGFloat(windowFeatures.width?.doubleValue ?? 500).clamped(to: 400...960)
+        let height = CGFloat(windowFeatures.height?.doubleValue ?? 660).clamped(to: 440...900)
+        let popupWebView = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: configuration)
+        popupWebView.customUserAgent = MacDevicePreset.defaultSafariUA
+        popupWebView.navigationDelegate = self
+        popupWebView.uiDelegate = self
+
+        let popupWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        popupWindow.title = navigationAction.request.url?.host ?? window.title
+        popupWindow.minSize = NSSize(width: 360, height: 420)
+        popupWindow.contentView = popupWebView
+        popupWindow.isReleasedWhenClosed = false
+        popupWindow.delegate = self
+        popupWindow.center()
+        popupWindow.makeKeyAndOrderFront(nil)
+
+        popupEntries.append((window: popupWindow, webView: popupWebView))
+        return popupWebView
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if let index = popupEntries.firstIndex(where: { $0.webView === webView }) {
+            let entry = popupEntries.remove(at: index)
+            entry.webView.navigationDelegate = nil
+            entry.webView.uiDelegate = nil
+            entry.webView.stopLoading()
+            entry.window.delegate = nil
+            entry.window.close()
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        if webView === self.webView {
+            window.close()
+        }
+    }
+}
+
+private extension CGFloat {
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }

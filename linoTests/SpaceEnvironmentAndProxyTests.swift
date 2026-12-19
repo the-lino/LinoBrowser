@@ -200,6 +200,37 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         let directJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: directData) as? [String: Any])
         let directDNS = try XCTUnwrap((directJSON["dns"] as? [String: Any])?["servers"] as? [[String: Any]])
         XCTAssertNil(directDNS.first?["detour"])
+
+        // Proxy routes must keep loopback OAuth callbacks (localhost, *.localhost, 127.0.0.0/8, ::1/128) local.
+        let proxyOutbounds = try XCTUnwrap(proxyJSON["outbounds"] as? [[String: Any]])
+        XCTAssertTrue(proxyOutbounds.contains(where: { ($0["tag"] as? String) == "direct" && ($0["type"] as? String) == "direct" }))
+        let proxyDNSRules = try XCTUnwrap((proxyJSON["dns"] as? [String: Any])?["rules"] as? [[String: Any]])
+        XCTAssertTrue(proxyDNSRules.contains(where: {
+            ($0["server"] as? String) == "local-dns"
+                && ($0["domain"] as? [String])?.contains("localhost") == true
+                && ($0["domain_suffix"] as? [String])?.contains(".localhost") == true
+        }))
+        let proxyRouteRules = try XCTUnwrap((proxyJSON["route"] as? [String: Any])?["rules"] as? [[String: Any]])
+        XCTAssertTrue(proxyRouteRules.contains(where: {
+            ($0["outbound"] as? String) == "direct"
+                && ($0["ip_cidr"] as? [String])?.contains("127.0.0.0/8") == true
+                && ($0["ip_cidr"] as? [String])?.contains("::1/128") == true
+        }))
+        XCTAssertTrue(proxyRouteRules.contains(where: {
+            ($0["outbound"] as? String) == "direct"
+                && ($0["domain"] as? [String])?.contains("localhost") == true
+                && ($0["domain_suffix"] as? [String])?.contains(".localhost") == true
+        }))
+
+        // Fail-closed routes must not add a direct loopback bypass.
+        let failClosedData = try SingBoxConfigBuilder.buildConfigData(
+            listenPort: 15002,
+            binding: .direct(bypassSystemProxy: true),
+            savedProxies: [],
+            physicalInterface: nil
+        )
+        let failClosedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: failClosedData) as? [String: Any])
+        XCTAssertNil((failClosedJSON["route"] as? [String: Any])?["rules"])
     }
 
     func testConnectionProbeParserSupportsAllFallbackEndpointsAndRejectsRateLimits() throws {

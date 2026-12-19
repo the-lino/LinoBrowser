@@ -57,6 +57,11 @@ enum SingBoxConfigBuilder {
             }
         }
 
+        if defaultOutboundTag == "proxy",
+           !outbounds.contains(where: { ($0["tag"] as? String) == "direct" })
+        {
+            outbounds.append(["type": "direct", "tag": "direct"])
+        }
         if !outbounds.contains(where: { ($0["tag"] as? String) == "block" }) {
             outbounds.append(["type": "block", "tag": "block"])
         }
@@ -70,20 +75,47 @@ enum SingBoxConfigBuilder {
             remoteDNS["detour"] = defaultOutboundTag
         }
 
+        var dnsConfig: [String: Any] = [
+            "servers": [
+                remoteDNS,
+                [
+                    "tag": "local-dns",
+                    "type": "local"
+                ]
+            ],
+            "final": "remote-dns",
+            "strategy": "prefer_ipv4",
+            "cache_capacity": 4096
+        ]
+        var routeConfig: [String: Any] = [
+            "final": defaultOutboundTag,
+            "default_domain_resolver": "local-dns"
+        ]
+        if defaultOutboundTag == "proxy" {
+            // Keep loopback OAuth/dev callbacks local even if a request enters sing-box.
+            dnsConfig["rules"] = [
+                [
+                    "domain": ["localhost"],
+                    "domain_suffix": [".localhost"],
+                    "server": "local-dns"
+                ]
+            ]
+            routeConfig["rules"] = [
+                [
+                    "ip_cidr": ["127.0.0.0/8", "::1/128"],
+                    "outbound": "direct"
+                ],
+                [
+                    "domain": ["localhost"],
+                    "domain_suffix": [".localhost"],
+                    "outbound": "direct"
+                ]
+            ]
+        }
+
         let config: [String: Any] = [
             "log": ["level": "warn"],
-            "dns": [
-                "servers": [
-                    remoteDNS,
-                    [
-                        "tag": "local-dns",
-                        "type": "local"
-                    ]
-                ],
-                "final": "remote-dns",
-                "strategy": "prefer_ipv4",
-                "cache_capacity": 4096
-            ],
+            "dns": dnsConfig,
             "inbounds": [
                 [
                     "type": "mixed",
@@ -93,10 +125,7 @@ enum SingBoxConfigBuilder {
                 ]
             ],
             "outbounds": outbounds,
-            "route": [
-                "final": defaultOutboundTag,
-                "default_domain_resolver": "local-dns"
-            ]
+            "route": routeConfig
         ]
 
         return try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])

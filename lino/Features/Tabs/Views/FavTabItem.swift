@@ -25,7 +25,7 @@ struct FavTabItem: View {
                     faviconLocalFile: localFile,
                     textColor: Color(.white)
                 )
-            } else if let favicon = tab.favicon, tab.isWebViewReady, favicon.pathExtension.isEmpty == false {
+            } else if let favicon = tab.favicon, tab.isWebViewReady, FaviconService.isLikelyDirectIconURL(favicon) {
                 AsyncImage(
                     url: favicon
                 ) { image in

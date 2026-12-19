@@ -24,6 +24,7 @@ struct URLBar: View {
     @State private var mouseHasMoved = false
     @State private var mouseMonitor: Any?
     @State private var suppressInitialSearch = false
+    @State private var isDeletingLauncherInput = false
 
     let onSidebarToggle: () -> Void
 
@@ -37,13 +38,17 @@ struct URLBar: View {
         tab.hasCustomBackgroundColor ? tab.backgroundColor : theme.background
     }
 
-    private func getForegroundColor(_ tab: Tab) -> Color {
+    private func isDarkBackground(_ tab: Tab) -> Bool {
         let nsColor = NSColor(effectiveBackgroundColor(for: tab))
         if let srgb = nsColor.usingColorSpace(.sRGB) {
             let luminance = 0.299 * srgb.redComponent + 0.587 * srgb.greenComponent + 0.114 * srgb.blueComponent
-            return luminance < 0.5 ? .white : .black
+            return luminance < 0.5
         }
-        return .black
+        return false
+    }
+
+    private func getForegroundColor(_ tab: Tab) -> Color {
+        isDarkBackground(tab) ? .white : .black
     }
 
     private func triggerCopy(_ text: String) {
@@ -168,8 +173,9 @@ struct URLBar: View {
 
     var body: some View {
         if let tab = tabManager.activeTab {
-            let baseFg = getForegroundColor(tab)
-            let btnFg = baseFg.opacity(0.5)
+            let isDark = isDarkBackground(tab)
+            let baseFg: Color = isDark ? .white : .black
+            let btnFg = isDark ? Color.white.opacity(0.82) : Color.black.opacity(0.55)
             HStack(spacing: 4) {
                 if toolbarManager.isToolbarHidden || sidebarManager.sidebarPosition == .secondary {
                     WindowControls(isFullscreen: appState.isFullscreen)
@@ -190,10 +196,10 @@ struct URLBar: View {
                 // URL field area - morphs between display and launcher input
                 Group {
                     if isEditing {
-                        inlineLauncherInput(tab: tab, baseFg: baseFg, btnFg: btnFg)
+                        inlineLauncherInput(tab: tab, isDark: isDark, baseFg: baseFg, btnFg: btnFg)
                             .transition(.opacity)
                     } else {
-                        urlDisplayField(tab: tab, btnFg: btnFg)
+                        urlDisplayField(tab: tab, isDark: isDark, btnFg: btnFg)
                             .transition(.opacity)
                     }
                 }
@@ -266,14 +272,20 @@ struct URLBar: View {
 
     // MARK: - URL Display Field (non-editing)
 
-    private func urlDisplayField(tab: Tab, btnFg: Color) -> some View {
-        HStack(spacing: 8) {
+    private func urlDisplayField(tab: Tab, isDark: Bool, btnFg: Color) -> some View {
+        let hostFg = isDark ? Color.white.opacity(0.86) : Color.black.opacity(0.62)
+        let titleFg = isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.4)
+        let iconFg = isDark ? Color.white.opacity(0.72) : Color.black.opacity(0.5)
+        let capsuleFill = isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.05)
+        let capsuleStroke = isDark ? Color.white.opacity(0.08) : Color.clear
+
+        return HStack(spacing: 8) {
             // Security / loading indicator (isolated observer for live loading state)
-            URLBarLoadingIndicator(tab: tab, navState: tab.navigationState, btnFg: btnFg)
+            URLBarLoadingIndicator(tab: tab, navState: tab.navigationState, btnFg: iconFg, isDarkBackground: isDark)
 
             ZStack(alignment: .leading) {
                 CopiedURLOverlay(
-                    foregroundColor: btnFg,
+                    foregroundColor: hostFg,
                     showCopiedAnimation: $showCopiedAnimation,
                     startWheelAnimation: $startWheelAnimation
                 )
@@ -287,11 +299,11 @@ struct URLBar: View {
                 HStack(spacing: 0) {
                     Text(parts.host)
                         .font(.system(size: 14))
-                        .foregroundColor(btnFg)
+                        .foregroundColor(hostFg)
                     if let title = parts.title {
                         Text(" / \(title)")
                             .font(.system(size: 14))
-                            .foregroundColor(btnFg.opacity(0.6))
+                            .foregroundColor(titleFg)
                     }
                     Spacer()
                 }
@@ -303,7 +315,7 @@ struct URLBar: View {
                 .animation(.easeOut(duration: 0.3), value: startWheelAnimation)
             }
             .font(.system(size: 14))
-            .foregroundColor(btnFg)
+            .foregroundColor(hostFg)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
@@ -313,7 +325,7 @@ struct URLBar: View {
             } label: {
                 Image(systemName: "link")
                     .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(btnFg)
+                    .foregroundColor(iconFg)
                     .frame(width: 16, height: 16)
             }
             .buttonStyle(.plain)
@@ -324,7 +336,11 @@ struct URLBar: View {
         .padding(.horizontal, 8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(btnFg.opacity(0.08))
+                .fill(capsuleFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(capsuleStroke, lineWidth: 0.5)
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture { startEditing() }
@@ -332,11 +348,16 @@ struct URLBar: View {
 
     // MARK: - Inline Launcher Input (editing)
 
-    private func inlineLauncherInput(tab: Tab, baseFg: Color, btnFg: Color) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isValidURL(launcherInput) ? "globe" : "magnifyingglass")
+    private func inlineLauncherInput(tab: Tab, isDark: Bool, baseFg: Color, btnFg: Color) -> some View {
+        let iconFg = isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.5)
+        let inputFg = isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
+        let capsuleFill = isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
+        let capsuleStroke = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)
+
+        return HStack(spacing: 8) {
+            Image(systemName: (isValidURL(launcherInput) || launcherViewModel.inlineCompletion != nil) ? "globe" : "magnifyingglass")
                 .font(.system(size: 12))
-                .foregroundColor(btnFg)
+                .foregroundColor(iconFg)
                 .frame(width: 16, height: 16)
 
             LauncherTextField(
@@ -353,17 +374,25 @@ struct URLBar: View {
                 onMoveDown: {
                     launcherViewModel.moveFocusedElement(.down)
                 },
-                cursorColor: baseFg.opacity(0.8),
-                textColor: baseFg.opacity(0.7),
+                cursorColor: baseFg.opacity(0.9),
+                textColor: inputFg,
                 placeholder: "Search the web or enter URL...",
-                shouldFocus: isLauncherFocused
+                shouldFocus: isLauncherFocused,
+                inlineCompletion: launcherViewModel.inlineCompletion,
+                onDeletingChange: { isDeleting in
+                    isDeletingLauncherInput = isDeleting
+                },
+                onClearInlineCompletion: {
+                    launcherViewModel.clearInlineCompletion()
+                }
             )
             .textFieldStyle(PlainTextFieldStyle())
             .focused($isLauncherFocused)
             .onChange(of: launcherInput) { _, newValue in
                 launcherViewModel.currentText = newValue
                 guard !suppressInitialSearch else { return }
-                launcherViewModel.searchHandler(newValue)
+                launcherViewModel.searchHandler(newValue, isDeleting: isDeletingLauncherInput)
+                isDeletingLauncherInput = false
             }
             .onKeyPress(.escape) {
                 dismissEditing()
@@ -381,11 +410,11 @@ struct URLBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(btnFg.opacity(0.08))
+                .fill(capsuleFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(
-                            btnFg.opacity(0.1),
+                            capsuleStroke,
                             lineWidth: 1.2
                         )
                 )
@@ -401,10 +430,17 @@ struct URLBar: View {
                 ForEach(launcherViewModel.suggestions) { suggestion in
                     LauncherSuggestionItem(
                         suggestion: suggestion,
-                        focusedElement: $launcherViewModel.focusedElement
+                        isFocused: launcherViewModel.focusedElement == suggestion.id,
+                        query: launcherInput,
+                        onHoverFocus: {
+                            if launcherViewModel.focusedElement != suggestion.id {
+                                launcherViewModel.focusedElement = suggestion.id
+                            }
+                        }
                     )
                 }
             }
+            .transaction { $0.animation = nil }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.launcherMainBackground)
@@ -457,12 +493,13 @@ private struct URLBarLoadingIndicator: View {
     let tab: Tab
     @ObservedObject var navState: TabNavigationState
     let btnFg: Color
+    let isDarkBackground: Bool
 
     var body: some View {
         ZStack {
             if navState.isLoading {
                 ProgressView()
-                    .tint(btnFg)
+                    .colorScheme(isDarkBackground ? .dark : .light)
                     .scaleEffect(0.5)
             } else {
                 Image(systemName: tab.url.scheme == "https" ? "shield.lefthalf.filled" : "globe")

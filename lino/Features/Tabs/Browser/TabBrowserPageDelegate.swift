@@ -487,14 +487,14 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         }
 
         let oldTitle = tab.title
-        if oldTitle != update.title {
+        if !update.title.isEmpty, oldTitle != update.title {
             tab.title = update.title
         }
         if let updatedURL = URL(string: update.href) {
             tab.updateURL(updatedURL)
         }
         let preferredFaviconURL = update.favicon.flatMap(URL.init(string:))
-        tab.setFavicon(preferredURL: preferredFaviconURL, allowNetworkFetch: preferredFaviconURL != nil)
+        tab.setFavicon(preferredURL: preferredFaviconURL, allowNetworkFetch: true)
 
         scheduleHistoryUpdate(for: tab)
 

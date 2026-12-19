@@ -1,13 +1,16 @@
 import AppKit
+import Combine
 import SwiftUI
 
-private enum LocalFavIconCache {
+enum LocalFavIconCache {
     static let shared: NSCache<NSURL, NSImage> = {
         let cache = NSCache<NSURL, NSImage>()
         cache.countLimit = 1000
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+
+    static let didUpdate = PassthroughSubject<URL, Never>()
 
     private static let missingLock = NSLock()
     private static var missingURLs: Set<URL> = []
@@ -22,6 +25,24 @@ private enum LocalFavIconCache {
         missingLock.lock()
         missingURLs.insert(url)
         missingLock.unlock()
+    }
+
+    static func invalidate(_ url: URL) {
+        missingLock.lock()
+        missingURLs.remove(url)
+        missingLock.unlock()
+        shared.removeObject(forKey: url as NSURL)
+    }
+
+    static func notifyUpdated(_ url: URL) {
+        invalidate(url)
+        if Thread.isMainThread {
+            didUpdate.send(url)
+        } else {
+            DispatchQueue.main.async {
+                didUpdate.send(url)
+            }
+        }
     }
 }
 
@@ -59,6 +80,12 @@ struct LocalFavIcon: View {
         }
         .onChange(of: faviconLocalFile) { _, newURL in
             loadFaviconIfNeeded(for: newURL)
+        }
+        .onReceive(LocalFavIconCache.didUpdate) { updatedURL in
+            guard updatedURL == faviconLocalFile else { return }
+            loadedURL = nil
+            image = nil
+            loadFaviconIfNeeded(for: updatedURL)
         }
     }
 
@@ -125,7 +152,7 @@ struct FavIcon: View {
                     faviconLocalFile: faviconLocalFile,
                     textColor: textColor
                 )
-            } else if let favicon, isWebViewReady, favicon.pathExtension.isEmpty == false {
+            } else if let favicon, isWebViewReady, FaviconService.isLikelyDirectIconURL(favicon) {
                 AsyncImage(
                     url: favicon
                 ) { image in
@@ -174,17 +201,65 @@ struct TabItem: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
+    private let tabID: UUID
+    private let tabTitleText: String
+    private let tabFavicon: URL?
+    private let tabFaviconLocalFile: URL?
+    private let tabFaviconVersion: Int
+    private let tabIsWebViewReady: Bool
+    private let tabIsPlayingMedia: Bool
+    private let tabType: TabType
+
     @Environment(\.theme) private var theme
     @State private var isHovering = false
 
+    init(
+        tab: Tab,
+        isSelected: Bool,
+        isDragging: Bool,
+        isAgentActive: Bool = false,
+        scrollGate: SidebarScrollGate? = nil,
+        onTap: @escaping () -> Void,
+        onRestoreActive: @escaping () -> Void,
+        onPinToggle: @escaping () -> Void,
+        onFavoriteToggle: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onDuplicate: @escaping () -> Void,
+        onMoveToContainer: @escaping (TabContainer) -> Void,
+        availableContainers: [TabContainer]
+    ) {
+        self.tab = tab
+        self.isSelected = isSelected
+        self.isDragging = isDragging
+        self.isAgentActive = isAgentActive
+        self.scrollGate = scrollGate
+        self.onTap = onTap
+        self.onRestoreActive = onRestoreActive
+        self.onPinToggle = onPinToggle
+        self.onFavoriteToggle = onFavoriteToggle
+        self.onClose = onClose
+        self.onDuplicate = onDuplicate
+        self.onMoveToContainer = onMoveToContainer
+        self.availableContainers = availableContainers
+        self.tabID = tab.id
+        self.tabTitleText = tab.title
+        self.tabFavicon = tab.favicon
+        self.tabFaviconLocalFile = tab.faviconLocalFile
+        self.tabFaviconVersion = tab.faviconVersion
+        self.tabIsWebViewReady = tab.isWebViewReady
+        self.tabIsPlayingMedia = tab.isPlayingMedia
+        self.tabType = tab.type
+    }
+
     static func == (lhs: TabItem, rhs: TabItem) -> Bool {
-        lhs.tab.id == rhs.tab.id
-            && lhs.tab.title == rhs.tab.title
-            && lhs.tab.faviconLocalFile == rhs.tab.faviconLocalFile
-            && lhs.tab.favicon == rhs.tab.favicon
-            && lhs.tab.isWebViewReady == rhs.tab.isWebViewReady
-            && lhs.tab.isPlayingMedia == rhs.tab.isPlayingMedia
-            && lhs.tab.type == rhs.tab.type
+        lhs.tabID == rhs.tabID
+            && lhs.tabTitleText == rhs.tabTitleText
+            && lhs.tabFaviconLocalFile == rhs.tabFaviconLocalFile
+            && lhs.tabFavicon == rhs.tabFavicon
+            && lhs.tabFaviconVersion == rhs.tabFaviconVersion
+            && lhs.tabIsWebViewReady == rhs.tabIsWebViewReady
+            && lhs.tabIsPlayingMedia == rhs.tabIsPlayingMedia
+            && lhs.tabType == rhs.tabType
             && lhs.isSelected == rhs.isSelected
             && lhs.isDragging == rhs.isDragging
             && lhs.isAgentActive == rhs.isAgentActive
@@ -200,9 +275,10 @@ struct TabItem: View, Equatable {
                 textColor: textColor,
                 isPlayingMedia: tab.isPlayingMedia
             )
+            .id(tab.faviconVersion)
             tabTitle
             Spacer(minLength: 4)
-            if isHovering {
+            if isHovering, !isDragging {
                 actionButton
             }
         }
@@ -213,14 +289,19 @@ struct TabItem: View, Equatable {
         }
         .padding(.horizontal, 8)
         .frame(height: 34)
-        .opacity(isDragging ? 0.0 : 1.0)
-        .background(backgroundColor, in: .rect(cornerRadius: 10))
+        .opacity(isDragging ? 0.22 : 1.0)
+        .background(
+            isDragging
+                ? theme.invertedSolidWindowBackgroundColor.opacity(0.06)
+                : backgroundColor,
+            in: .rect(cornerRadius: 10)
+        )
         .overlay {
             if isDragging {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(
-                        theme.invertedSolidWindowBackgroundColor.opacity(0.25),
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+                        theme.invertedSolidWindowBackgroundColor.opacity(0.22),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
             } else if isAgentActive {
                 TabAgentRainbowShimmer(tabID: tab.id, isSelected: isSelected, cornerRadius: 10)

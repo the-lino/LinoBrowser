@@ -147,7 +147,7 @@ final class BrowserEngineProfile {
             if let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
                 var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
-                proxy.excludedDomains = ["localhost", "127.0.0.1", "::1", "*.local"]
+                proxy.excludedDomains = ["localhost", "*.localhost", "127.0.0.1", "::1", "*.local"]
                 configurations = [proxy]
             } else {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: 1)!)

@@ -12,6 +12,7 @@ struct ContainerView: View {
     @State var isDragging = false
     @State private var draggedItem: UUID?
     @State private var scrollGate = SidebarScrollGate()
+    @State private var dragCoordinator = TabDragCoordinator()
 
     var body: some View {
         let grouped = partitionedTabs
@@ -23,6 +24,7 @@ struct ContainerView: View {
                 FavTabsGrid(
                     tabs: grouped.favorites,
                     draggedItem: $draggedItem,
+                    dragCoordinator: dragCoordinator,
                     onDrag: dragTab,
                     selectedContainerId: selectedContainer,
                     onSelect: selectTab,
@@ -58,6 +60,7 @@ struct ContainerView: View {
                             tabs: grouped.pinned,
                             draggedItem: $draggedItem,
                             scrollGate: scrollGate,
+                            dragCoordinator: dragCoordinator,
                             onDrag: dragTab,
                             onSelect: selectTab,
                             onPinToggle: togglePin,
@@ -73,6 +76,7 @@ struct ContainerView: View {
                         tabs: grouped.normal,
                         draggedItem: $draggedItem,
                         scrollGate: scrollGate,
+                        dragCoordinator: dragCoordinator,
                         onDrag: dragTab,
                         onSelect: selectTab,
                         onPinToggle: togglePin,
@@ -147,13 +151,19 @@ struct ContainerView: View {
     }
 
     private func dragTab(_ tabId: UUID) -> NSItemProvider {
-        isDragging = true
-        draggedItem = tabId
+        dragCoordinator.reset()
+        // Defer hiding the source row by one turn so AppKit snapshots the crisp, visible tab card
+        // as the drag preview before the source slot transitions to a placeholder.
+        DispatchQueue.main.async {
+            isDragging = true
+            draggedItem = tabId
+        }
         let provider = TabItemProvider(object: tabId.uuidString as NSString)
         provider.didEnd = {
             DispatchQueue.main.async {
                 isDragging = false
                 draggedItem = nil
+                dragCoordinator.reset()
             }
         }
         return provider

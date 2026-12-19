@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import Network
 import SwiftData
+import SwiftUI
 @testable import Lino
 import Testing
 @preconcurrency import WebKit
@@ -608,10 +610,56 @@ struct PasswordAutofillTests {
         #expect(tab.pendingPasswordSave?.username == "spa-user@example.com")
     }
 
+    @Test @MainActor func passwordSavePopoverAutoPresentsWhenButtonMountsAndAutoDismissesKeepingPendingState() async throws {
+        let (tab, _) = try makeTestTab()
+        let previousEnabled = SettingsStore.shared.passwordsEnabled
+        SettingsStore.shared.passwordsEnabled = true
+        defer { SettingsStore.shared.passwordsEnabled = previousEnabled }
+
+        let hostingView = NSHostingView(
+            rootView: URLBarPasswordButton(
+                tab: tab,
+                foregroundColor: .primary,
+                autoDismissDelay: 0.25
+            )
+            .frame(width: 60, height: 40)
+            .withTheme()
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostingView
+        window.orderFront(nil)
+        defer { window.close() }
+
+        let url = try #require(URL(string: "https://login.example.com/signin"))
+        tab.pendingPasswordSave = PendingPasswordSaveState(
+            pageURL: url,
+            normalizedHost: "login.example.com",
+            username: "alice@example.com",
+            password: "NewPassword!123",
+            isUpdate: false,
+            isInsecurePage: false,
+            existingEntryID: nil
+        )
+        tab.isPasswordSavePopoverPresented = true
+
+        // Popover should auto-present from a freshly mounted key button, then auto-collapse after autoDismissDelay.
+        let autoDismissed = await waitUntil(timeoutSeconds: 2.0) {
+            tab.isPasswordSavePopoverPresented == false
+        }
+        #expect(autoDismissed)
+        // Pending credential must stay alive so the key icon remains visible for manual re-open.
+        #expect(tab.pendingPasswordSave?.username == "alice@example.com")
+    }
+
     // MARK: - Helpers
 
     @MainActor
-    private func makeTestTab() throws -> (Tab, ModelContainer) {
+    private func makeTestTab() throws -> (Lino.Tab, ModelContainer) {
         let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
         let modelContext = ModelContext(modelContainer)
         let mediaController = MediaController()
@@ -621,7 +669,7 @@ struct PasswordAutofillTests {
             mediaController: mediaController
         )
         let container = try #require(tabManager.activeContainer)
-        let tab = Tab(
+        let tab = Lino.Tab(
             url: URL(string: "https://example.com")!,
             title: "Test",
             container: container,

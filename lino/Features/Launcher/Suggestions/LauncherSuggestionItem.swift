@@ -2,9 +2,10 @@ import SwiftUI
 
 struct LauncherSuggestionItem: View {
     let suggestion: LauncherSuggestion
-    @Binding var focusedElement: UUID
+    let isFocused: Bool
+    var query: String = ""
+    let onHoverFocus: () -> Void
 
-    @State private var isHovered = false
     @Environment(\.theme) private var theme
     @Environment(\.launcherMouseHasMoved) private var mouseHasMoved
     @EnvironmentObject var appState: AppState
@@ -13,43 +14,78 @@ struct LauncherSuggestionItem: View {
         suggestion.type == .aiChat
     }
 
+    private var formattedURL: String? {
+        guard let url = suggestion.url else { return nil }
+        return LauncherSuggestionRanker.displayURL(for: url)
+    }
+
     private var shouldShowURL: Bool {
-        guard let url = suggestion.url else { return false }
+        guard let url = suggestion.url, let formatted = formattedURL else { return false }
         if isAIChat || suggestion.type == .suggestedQuery || suggestion.type == .openedTab { return false }
         let urlString = url.absoluteString
-        if suggestion.title == urlString || urlString.hasSuffix("://\(suggestion.title)") || urlString
-            .hasSuffix("://\(suggestion.title)/")
+        if suggestion.title == urlString
+            || suggestion.title.caseInsensitiveCompare(formatted) == .orderedSame
+            || urlString.hasSuffix("://\(suggestion.title)")
+            || urlString.hasSuffix("://\(suggestion.title)/")
         { return false }
         return true
     }
 
-    private var isFocusedOrHovered: Bool {
-        focusedElement == suggestion.id || isHovered
+    private func highlightedText(
+        _ text: String,
+        fontSize: CGFloat,
+        baseWeight: Font.Weight,
+        highlightWeight: Font.Weight,
+        highlightColor: Color? = nil
+    ) -> AttributedString {
+        var attributed = AttributedString(text)
+        attributed.font = .system(size: fontSize, weight: baseWeight)
+        let tokens = LauncherSuggestionRanker.tokens(from: query)
+        guard !tokens.isEmpty, !isAIChat else { return attributed }
+
+        for token in tokens where !token.isEmpty {
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let range = text.range(
+                      of: token,
+                      options: [.caseInsensitive, .diacriticInsensitive],
+                      range: searchStart ..< text.endIndex
+                  )
+            {
+                if let attrRange = Range(range, in: attributed) {
+                    attributed[attrRange].font = .system(size: fontSize, weight: highlightWeight)
+                    if let highlightColor {
+                        attributed[attrRange].foregroundColor = highlightColor
+                    }
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return attributed
     }
 
     private var foregroundColor: Color {
-        if focusedElement == suggestion.id {
-            return theme.foreground
-        }
-        return .secondary
+        isFocused ? theme.foreground : .secondary
     }
 
     private var backgroundColor: Color {
-        if focusedElement != suggestion.id || isHovered { return .clear }
+        guard isFocused else { return .clear }
         return isAIChat ? theme.background : theme.foreground.opacity(0.1)
     }
 
     @ViewBuilder
     var icon: some View {
+        let resolvedLocalFile = suggestion.faviconLocalFile
+            ?? suggestion.url.flatMap { FaviconService.shared.cachedFaviconFileURL(for: $0) }
         if isAIChat, let suggestionIcon = suggestion.icon, !suggestionIcon.isEmpty {
             Image(suggestionIcon)
                 .resizable()
                 .frame(width: 14, height: 14)
-        } else if suggestion.faviconURL != nil {
+        } else if resolvedLocalFile != nil || suggestion.faviconURL != nil {
             FavIcon(
                 isWebViewReady: true,
                 favicon: suggestion.faviconURL,
-                faviconLocalFile: suggestion.faviconLocalFile,
+                faviconLocalFile: resolvedLocalFile,
                 textColor: Color(.secondaryLabelColor)
             )
         } else {
@@ -57,8 +93,7 @@ struct LauncherSuggestionItem: View {
                 .resizable()
                 .frame(width: 14, height: 14)
                 .foregroundStyle(
-                    focusedElement == suggestion.id
-                        ? theme.foreground : .secondary
+                    isFocused ? theme.foreground : .secondary
                 )
         }
     }
@@ -70,7 +105,7 @@ struct LauncherSuggestionItem: View {
                 Text("Ask \(suggestion.name ?? "")  ↩")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
-                        isFocusedOrHovered ? theme.foreground : .secondary
+                        isFocused ? theme.foreground : .secondary
                     )
             }
             .padding(.horizontal, 8)
@@ -82,7 +117,7 @@ struct LauncherSuggestionItem: View {
                 Text("Switch to tab ")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
-                        isFocusedOrHovered ? theme.foreground : .secondary
+                        isFocused ? theme.foreground : .secondary
                     )
 
                 Image(systemName: "arrow.right")
@@ -92,12 +127,12 @@ struct LauncherSuggestionItem: View {
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(
-                                isFocusedOrHovered
+                                isFocused
                                     ? theme.foreground : theme.foreground.opacity(0.07)
                             )
                     )
                     .foregroundStyle(
-                        isFocusedOrHovered ? theme.background : .secondary
+                        isFocused ? theme.background : .secondary
                     )
             }
             .clipConditionallyConcentric(cornerRadius: 8, style: .continuous)
@@ -108,18 +143,32 @@ struct LauncherSuggestionItem: View {
         HStack(alignment: .center, spacing: 10) {
             icon
             HStack(alignment: .center, spacing: 4) {
-                Text(suggestion.title)
-                    .font(.system(size: 13.5, weight: isFocusedOrHovered ? .semibold : .medium))
-                    .foregroundStyle(foregroundColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Text(
+                    highlightedText(
+                        suggestion.title,
+                        fontSize: 13.5,
+                        baseWeight: .medium,
+                        highlightWeight: .semibold,
+                        highlightColor: isFocused ? nil : theme.foreground.opacity(0.9)
+                    )
+                )
+                .foregroundStyle(foregroundColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
-                if shouldShowURL {
-                    Text(" — \(suggestion.url?.absoluteString ?? "")")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color(.secondaryLabelColor))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                if shouldShowURL, let formattedURL {
+                    Text(
+                        highlightedText(
+                            " — \(formattedURL)",
+                            fontSize: 12.5,
+                            baseWeight: .regular,
+                            highlightWeight: .semibold,
+                            highlightColor: theme.foreground.opacity(0.75)
+                        )
+                    )
+                    .foregroundStyle(Color(.secondaryLabelColor))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 }
             }
             Spacer(minLength: 8)
@@ -140,9 +189,8 @@ struct LauncherSuggestionItem: View {
         }
         .onHover { hover in
             if hover, mouseHasMoved {
-                focusedElement = suggestion.id
+                onHoverFocus()
             }
         }
-        .animation(.easeOut(duration: 0.12), value: isFocusedOrHovered)
     }
 }
