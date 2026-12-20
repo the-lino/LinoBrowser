@@ -313,6 +313,23 @@ struct PasswordAutofillTests {
         #expect(script.contains("}, { passive: true });"))
         #expect(script.contains("function __linoBootAutofill()"))
         #expect(script.contains("function __linoIsLoginishInput(el)"))
+        #expect(script.contains("var __linoLastSubmitLikeAt = 0;"))
+        #expect(script.contains("const hasFilledPassword = [...this.inputs.credentials].some"))
+        #expect(script.contains("trackedForm.submitHandler(\"form removed after interaction\")"))
+        #expect(script.contains("sign[-_]?up|register|registration|create[-_]?account"))
+        #expect(script.contains("create|register|join|get started|complete|finish|agree|注册|创建"))
+        #expect(script.contains("if (!window.isSecureContext && location.protocol !== \"http:\") return false;"))
+        #expect(script.contains("function findElementsInShadowTree(root, selector, depth = 0)"))
+        #expect(script.contains("const isMaskedTextPassword = input.type !== \"password\""))
+        #expect(script.contains("if (autoVal === \"new-password\")"))
+        #expect(script.contains("isSignup: this.isSignup,"))
+        #expect(script.contains("this.increaseSignalBy(8, \"two password fields\")"))
+        #expect(script.contains("this.increaseHybridSignal(1, \"neutral single-password form\")"))
+        #expect(script.contains("let bestMultiInputContainer = null;"))
+        #expect(script.contains("if (window.__linoFastBootAutofill)"))
+        #expect(script.contains("window.__linoPendingAutofillFocus === input"))
+        #expect(script.contains("window.addEventListener(\"pagehide\""))
+        #expect(script.contains("验证码|校验码|动态码"))
         #expect(!script.contains("if (t.tagName === 'INPUT' || t.shadowRoot)"))
 
         let loader = DuckDuckGoAutofillScriptBuilder.buildLoaderScript(secret: secret)
@@ -320,6 +337,10 @@ struct PasswordAutofillTests {
         #expect(loader.contains(DuckDuckGoAutofillScriptBuilder.runtimeRequestMessageName))
         #expect(loader.contains(secret))
         #expect(loader.contains("function isLoginishInput(el)"))
+        #expect(loader.contains("composedPath"))
+        #expect(loader.contains("webkitTextSecurity"))
+        #expect(loader.contains("document.addEventListener('pointerdown'"))
+        #expect(loader.contains("document.addEventListener('input'"))
         #expect(loader.contains(#"document.querySelector('input[type="password"]')"#))
         #expect(loader.contains("protocol !== 'http:'"))
         #expect(!loader.contains("if (t.tagName === 'INPUT' || t.shadowRoot)"))
@@ -608,6 +629,657 @@ struct PasswordAutofillTests {
         }
         #expect(capturedSPA)
         #expect(tab.pendingPasswordSave?.username == "spa-user@example.com")
+    }
+
+    @Test @MainActor func capturesRegistrationSubmissionsAcrossTermsCheckboxChineseSPAAndFormRemoval() async throws {
+        let signupWithExtrasHTML = """
+        <!doctype html>
+        <html>
+        <body>
+            <form id="signup-form" action="/welcome" method="get">
+                <input id="reg-email" name="email" type="email" autocomplete="email" />
+                <input id="reg-pass" name="password" type="password" autocomplete="new-password" />
+                <input id="reg-confirm" name="confirm_password" type="password" autocomplete="new-password" />
+                <input id="reg-invite" name="invite_code" type="text" placeholder="Invite code" />
+                <input id="reg-tos" name="agree_tos" type="checkbox" />
+                <button id="reg-submit" type="submit">Create Account</button>
+            </form>
+        </body>
+        </html>
+        """
+
+        let chineseSPASignupHTML = """
+        <!doctype html>
+        <html>
+        <body>
+            <div id="cn-signup">
+                <input id="cn-email" name="email" type="email" placeholder="邮箱" />
+                <input id="cn-pass" name="password" type="password" placeholder="设置密码" autocomplete="new-password" />
+                <input id="cn-pass2" name="confirm" type="password" placeholder="确认密码" autocomplete="new-password" />
+                <button id="cn-btn" type="button" onclick="fetch('/api/register', { method: 'POST' })">立即注册</button>
+            </div>
+        </body>
+        </html>
+        """
+
+        let spaRemovalSignupHTML = """
+        <!doctype html>
+        <html>
+        <body>
+            <div id="modal-root">
+                <form id="modal-form" onsubmit="event.preventDefault()">
+                    <input id="m-email" name="email" type="email" autocomplete="email" />
+                    <input id="m-pass" name="password" type="password" autocomplete="new-password" />
+                    <div id="custom-cta" onclick="fetch('/api/v1/users', { method: 'POST' }).then(() => document.getElementById('modal-form').remove())">Let's go</div>
+                    <button id="cancel-btn" type="button" aria-label="Close" onclick="document.getElementById('modal-form').remove()">Cancel</button>
+                </form>
+            </div>
+        </body>
+        </html>
+        """
+
+        let server = try PasswordTestLoopbackServer(routes: [
+            "/signup-extras": signupWithExtrasHTML,
+            "/signup-cn": chineseSPASignupHTML,
+            "/signup-modal": spaRemovalSignupHTML,
+            "/welcome": "<!doctype html><html><body>Welcome</body></html>",
+            "/api/register": "{\"ok\":true}",
+            "/api/v1/users": "{\"ok\":true}"
+        ])
+        defer { server.stop() }
+
+        let service = PasswordManagerService(
+            serviceName: "com.linobrowser.tests.signup.\(UUID().uuidString)",
+            preload: false
+        )
+        defer {
+            for entry in service.entries(for: nil) {
+                try? service.delete(entry)
+            }
+        }
+
+        let (tab, _) = try makeTestTab()
+        let coordinator = PasswordAutofillCoordinator(tab: tab, passwordManager: service)
+        tab.passwordCoordinator = coordinator
+        let delegate = AutofillCaptureDelegate(coordinator: coordinator)
+
+        let profile = BrowserEngine.shared.makeProfile(identifier: UUID(), isPrivate: false)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: BrowserPageConfiguration.linoDefault(
+                userScripts: LinoBrowserScripts.userScripts(),
+                privacySettings: SpacePrivacySettings(),
+                environmentSettings: SpaceEnvironmentSettings()
+            ),
+            delegate: delegate,
+            initialURL: server.url(for: "/signup-extras")
+        )
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: -2000, y: -2000, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        page.contentView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        hostWindow.contentView = page.contentView
+        hostWindow.orderBack(nil)
+        tab.browserPage = page
+        defer {
+            page.teardown()
+            hostWindow.orderOut(nil)
+        }
+
+        let activateAutofillVisibility: () async throws -> Void = {
+            _ = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                page.evaluateAutofillJavaScript("""
+                (function() {
+                    if (document.visibilityState !== 'visible') {
+                        Object.defineProperty(document, 'visibilityState', {
+                            get: function() { return 'visible'; },
+                            configurable: true
+                        });
+                        document.dispatchEvent(new Event('visibilitychange'));
+                    }
+                })();
+                """) { _, error in
+                    if let error { cont.resume(throwing: error) } else { cont.resume(returning: ()) }
+                }
+            }
+        }
+
+        // 1) Registration form where invite code + ToS checkbox are touched AFTER password
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        let initialized = await waitUntil(timeoutSeconds: 4.0) {
+            delegate.receivedMessageNames.contains("getRuntimeConfiguration")
+        }
+        #expect(initialized)
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const email = document.getElementById('reg-email');
+        const pass = document.getElementById('reg-pass');
+        const confirm = document.getElementById('reg-confirm');
+        const invite = document.getElementById('reg-invite');
+        const tos = document.getElementById('reg-tos');
+        email.focus(); email.value = 'new-user@example.com'; email.dispatchEvent(new Event('input', { bubbles: true }));
+        pass.focus(); pass.value = 'SignupPass!123'; pass.dispatchEvent(new Event('input', { bubbles: true }));
+        confirm.focus(); confirm.value = 'SignupPass!123'; confirm.dispatchEvent(new Event('input', { bubbles: true }));
+        invite.focus(); invite.value = 'INVITE-99'; invite.dispatchEvent(new Event('input', { bubbles: true }));
+        tos.checked = true; tos.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('reg-submit').click();
+        return true;
+        """)
+
+        let capturedExtras = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "SignupPass!123"
+        }
+        #expect(capturedExtras)
+        #expect(tab.pendingPasswordSave?.username == "new-user@example.com")
+
+        // 2) Chinese SPA registration button + /api/register fetch
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/signup-cn")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const email = document.getElementById('cn-email');
+        const pass = document.getElementById('cn-pass');
+        const pass2 = document.getElementById('cn-pass2');
+        email.focus(); email.value = 'cn-user@example.com'; email.dispatchEvent(new Event('input', { bubbles: true }));
+        pass.focus(); pass.value = 'CnSignup!456'; pass.dispatchEvent(new Event('input', { bubbles: true }));
+        pass2.focus(); pass2.value = 'CnSignup!456'; pass2.dispatchEvent(new Event('input', { bubbles: true }));
+        const btn = document.getElementById('cn-btn');
+        btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        btn.click();
+        return true;
+        """)
+
+        let capturedCN = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "CnSignup!456"
+        }
+        #expect(capturedCN)
+        #expect(tab.pendingPasswordSave?.username == "cn-user@example.com")
+
+        // 3) SPA registration modal removed after non-standard CTA click + generic /api/v1/users endpoint
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/signup-modal")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const email = document.getElementById('m-email');
+        const pass = document.getElementById('m-pass');
+        email.focus(); email.value = 'modal-user@example.com'; email.dispatchEvent(new Event('input', { bubbles: true }));
+        pass.focus(); pass.value = 'ModalPass!789'; pass.dispatchEvent(new Event('input', { bubbles: true }));
+        const cta = document.getElementById('custom-cta');
+        cta.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        cta.click();
+        return true;
+        """)
+
+        let capturedModal = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "ModalPass!789"
+        }
+        #expect(capturedModal)
+        #expect(tab.pendingPasswordSave?.username == "modal-user@example.com")
+
+        // 4) Negative case: cancelling/closing a modal must NOT trigger a save prompt
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/signup-modal")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const email = document.getElementById('m-email');
+        const pass = document.getElementById('m-pass');
+        email.focus(); email.value = 'cancel-user@example.com'; email.dispatchEvent(new Event('input', { bubbles: true }));
+        pass.focus(); pass.value = 'CancelPass!000'; pass.dispatchEvent(new Event('input', { bubbles: true }));
+        const cancelBtn = document.getElementById('cancel-btn');
+        cancelBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        cancelBtn.click();
+        return true;
+        """)
+
+        try await Task.sleep(nanoseconds: 600_000_000)
+        #expect(tab.pendingPasswordSave == nil)
+    }
+
+    @Test @MainActor func detectsFormlessEyeButtonChineseOTPShadowDOMAndSPATransitionsInLiveWKWebView() async throws {
+        // 1) Formless React/Tailwind-style login with generic :r0:/:r1: IDs, clear/eye icon buttons inside wrappers,
+        //    and a neutral button ("确定") on a neutral /auth URL.
+        let formlessEyeLoginHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Workspace</title></head>
+        <body>
+            <div class="login-card">
+                <div class="field-group">
+                    <div class="input-wrapper">
+                        <input id=":r0:" type="text" placeholder="账号" />
+                        <button type="button" aria-label="Clear" style="width:20px;height:20px">x</button>
+                    </div>
+                </div>
+                <div class="field-group">
+                    <div class="input-wrapper">
+                        <input id=":r1:" type="password" placeholder="密码" />
+                        <button type="button" class="toggle-eye" aria-label="显示密码" style="width:20px;height:20px">eye</button>
+                    </div>
+                </div>
+                <button id="eye-submit" type="button" style="width:220px;height:40px" onclick="fetch('/api/v2/session', { method: 'POST' })">确定</button>
+            </div>
+        </body>
+        </html>
+        """
+
+        // 2) Chinese registration with generic username + SMS OTP code + two password fields (no "signup" in URL/title).
+        let chineseOTPRegistrationHTML = """
+        <!doctype html>
+        <html>
+        <head><title>账号中心</title></head>
+        <body>
+            <form id="cn-otp-reg" onsubmit="event.preventDefault()">
+                <input id="cn-phone" type="text" placeholder="请输入手机号" />
+                <input id="cn-sms" type="text" placeholder="短信验证码" />
+                <input id="cn-pw1" type="password" placeholder="设置密码" />
+                <input id="cn-pw2" type="password" placeholder="再次输入" />
+                <div id="cn-otp-go" class="primary-btn" style="width:200px;height:40px" onclick="document.getElementById('cn-otp-reg').style.display='none'">下一步</div>
+            </form>
+        </body>
+        </html>
+        """
+
+        // 3) Nested Shadow DOM login form (2 levels of shadow roots).
+        let nestedShadowHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Shadow Login</title></head>
+        <body>
+            <div style="display:none"><input type="password" aria-hidden="true" /></div>
+            <auth-shell id="shell"></auth-shell>
+            <script>
+                class AuthField extends HTMLElement {
+                    connectedCallback() {
+                        const sr = this.attachShadow({ mode: 'open' });
+                        const input = document.createElement('input');
+                        input.type = this.getAttribute('field-type') || 'text';
+                        input.name = this.getAttribute('field-name') || '';
+                        input.placeholder = this.getAttribute('field-placeholder') || '';
+                        sr.appendChild(input);
+                    }
+                }
+                class AuthShell extends HTMLElement {
+                    connectedCallback() {
+                        const sr = this.attachShadow({ mode: 'open' });
+                        sr.innerHTML = '<form id="sf" onsubmit="event.preventDefault(); fetch(\\'/api/v2/session\\', { method: \\'POST\\' })"><auth-field id="sf-u" field-type="email" field-name="email" field-placeholder="Email"></auth-field><auth-field id="sf-p" field-type="password" field-name="password" field-placeholder="Password"></auth-field><button id="sf-btn" type="submit">Sign In</button></form>';
+                    }
+                }
+                customElements.define('auth-field', AuthField);
+                customElements.define('auth-shell', AuthShell);
+            </script>
+        </body>
+        </html>
+        """
+
+        // 4) In-place 2-step SPA login + pushState route transition after generic CTA click.
+        let inPlaceTwoStepHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Account Access</title></head>
+        <body>
+            <div style="display:none"><input type="password" aria-hidden="true" /></div>
+            <div id="wizard">
+                <input id="step-email" type="email" placeholder="Email" />
+                <div id="step-next" onclick="
+                    document.getElementById('step-email').remove();
+                    const pw = document.createElement('input');
+                    pw.id = 'step-pass';
+                    pw.type = 'password';
+                    pw.placeholder = 'Password';
+                    const done = document.createElement('div');
+                    done.id = 'step-done';
+                    done.textContent = 'Continue';
+                    done.onclick = () => { history.pushState({}, '', '/dashboard'); };
+                    const w = document.getElementById('wizard');
+                    w.innerHTML = '';
+                    w.appendChild(pw);
+                    w.appendChild(done);
+                ">Next</div>
+            </div>
+        </body>
+        </html>
+        """
+
+        // 5) Signup tab hosted under /login URL with explicit autocomplete="new-password".
+        let loginUrlNewPasswordHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Sign in</title></head>
+        <body>
+            <form id="tab-signup" onsubmit="event.preventDefault()">
+                <input id="ts-email" type="email" autocomplete="email" placeholder="Email" />
+                <input id="ts-pass" type="password" autocomplete="new-password" placeholder="Password" />
+                <button id="ts-btn" type="submit">Go</button>
+            </form>
+        </body>
+        </html>
+        """
+
+        // 6) Masked text input (-webkit-text-security: disc) used as a password field.
+        let maskedPasswordHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Sign in</title></head>
+        <body>
+            <div style="display:none"><input type="password" aria-hidden="true" /></div>
+            <form id="masked-form" onsubmit="event.preventDefault(); fetch('/api/v2/session', { method: 'POST' })">
+                <input id="mk-user" type="text" placeholder="用户名" />
+                <input id="mk-pass" type="text" style="-webkit-text-security: disc" />
+                <button id="mk-btn" type="submit">登录</button>
+            </form>
+        </body>
+        </html>
+        """
+
+        let server = try PasswordTestLoopbackServer(routes: [
+            "/auth": formlessEyeLoginHTML,
+            "/cn-otp-reg": chineseOTPRegistrationHTML,
+            "/shadow": nestedShadowHTML,
+            "/twostep": inPlaceTwoStepHTML,
+            "/login": loginUrlNewPasswordHTML,
+            "/masked": maskedPasswordHTML,
+            "/dashboard": "<!doctype html><html><body>Dashboard</body></html>",
+            "/api/v2/session": "{\"ok\":true}"
+        ])
+        defer { server.stop() }
+
+        let service = PasswordManagerService(
+            serviceName: "com.linobrowser.tests.advanced.\(UUID().uuidString)",
+            preload: false
+        )
+        defer {
+            for entry in service.entries(for: nil) {
+                try? service.delete(entry)
+            }
+        }
+
+        let (tab, _) = try makeTestTab()
+        let coordinator = PasswordAutofillCoordinator(tab: tab, passwordManager: service)
+        tab.passwordCoordinator = coordinator
+        let delegate = AutofillCaptureDelegate(coordinator: coordinator)
+
+        let profile = BrowserEngine.shared.makeProfile(identifier: UUID(), isPrivate: false)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: BrowserPageConfiguration.linoDefault(
+                userScripts: LinoBrowserScripts.userScripts(),
+                privacySettings: SpacePrivacySettings(),
+                environmentSettings: SpaceEnvironmentSettings()
+            ),
+            delegate: delegate,
+            initialURL: server.url(for: "/auth")
+        )
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: -2000, y: -2000, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        page.contentView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        hostWindow.contentView = page.contentView
+        hostWindow.orderBack(nil)
+        tab.browserPage = page
+        defer {
+            page.teardown()
+            hostWindow.orderOut(nil)
+        }
+
+        let activateAutofillVisibility: () async throws -> Void = {
+            _ = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                page.evaluateAutofillJavaScript("""
+                (function() {
+                    if (document.visibilityState !== 'visible') {
+                        Object.defineProperty(document, 'visibilityState', {
+                            get: function() { return 'visible'; },
+                            configurable: true
+                        });
+                        document.dispatchEvent(new Event('visibilitychange'));
+                    }
+                })();
+                """) { _, error in
+                    if let error { cont.resume(throwing: error) } else { cont.resume(returning: ()) }
+                }
+            }
+        }
+
+        // Case 1: Formless login with eye button + generic :r0:/:r1: IDs -> saves AND autofills!
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        let booted = await waitUntil(timeoutSeconds: 4.0) {
+            delegate.receivedMessageNames.contains("getRuntimeConfiguration")
+        }
+        #expect(booted)
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const u = document.getElementById(':r0:');
+        const p = document.getElementById(':r1:');
+        u.focus(); u.value = 'eye-user@example.com'; u.dispatchEvent(new Event('input', { bubbles: true }));
+        p.focus(); p.value = 'EyePass!123'; p.dispatchEvent(new Event('input', { bubbles: true }));
+        const btn = document.getElementById('eye-submit');
+        btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        btn.click();
+        return true;
+        """)
+
+        let capturedEye = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "EyePass!123"
+        }
+        #expect(capturedEye)
+        #expect(tab.pendingPasswordSave?.username == "eye-user@example.com")
+
+        // Commit and verify autofill back into the neutral formless login (:r0: and :r1: must both fill!).
+        _ = coordinator.commitPendingSave(username: "eye-user@example.com", password: "EyePass!123")
+        page.load(URLRequest(url: server.url(for: "/auth")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const p = document.getElementById(':r1:');
+        p.focus();
+        p.click();
+        return true;
+        """)
+
+        let eyeOverlayShown = await waitUntil(timeoutSeconds: 4.0) {
+            tab.passwordOverlayState != nil
+        }
+        #expect(eyeOverlayShown)
+        if let overlay = tab.passwordOverlayState,
+           let savedEntry = overlay.savedPasswordEntries.first
+        {
+            #expect(overlay.focus.action == .login)
+            coordinator.autofill(savedEntry, for: overlay)
+            var domValues: [String: Any]?
+            let fillDeadline = Date().addingTimeInterval(2.5)
+            while Date() < fillDeadline {
+                domValues = try await page.callPageJavaScript("""
+                return {
+                    user: document.getElementById(':r0:').value,
+                    pass: document.getElementById(':r1:').value
+                };
+                """) as? [String: Any]
+                if (domValues?["user"] as? String) == "eye-user@example.com",
+                   (domValues?["pass"] as? String) == "EyePass!123"
+                {
+                    break
+                }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            #expect(domValues?["user"] as? String == "eye-user@example.com")
+            #expect(domValues?["pass"] as? String == "EyePass!123")
+        }
+
+        // Case 2: Chinese registration with phone + SMS OTP + 2 passwords + CSS display:none hide on submit.
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/cn-otp-reg")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        // Focus first password field: two password fields must classify as createAccount (offer generated password).
+        _ = try await page.callPageJavaScript("""
+        const pw1 = document.getElementById('cn-pw1');
+        pw1.focus();
+        pw1.click();
+        return true;
+        """)
+        let regGenShown = await waitUntil(timeoutSeconds: 4.0) {
+            tab.passwordOverlayState?.focus.action == .createAccount && tab.passwordOverlayState?.generatedPassword != nil
+        }
+        #expect(regGenShown)
+        coordinator.dismissOverlay(notifyStop: true)
+
+        _ = try await page.callPageJavaScript("""
+        const phone = document.getElementById('cn-phone');
+        const sms = document.getElementById('cn-sms');
+        const pw1 = document.getElementById('cn-pw1');
+        const pw2 = document.getElementById('cn-pw2');
+        phone.focus(); phone.value = '13800138000'; phone.dispatchEvent(new Event('input', { bubbles: true }));
+        sms.focus(); sms.value = '654321'; sms.dispatchEvent(new Event('input', { bubbles: true }));
+        pw1.focus(); pw1.value = 'CnRegPass!789'; pw1.dispatchEvent(new Event('input', { bubbles: true }));
+        pw2.focus(); pw2.value = 'CnRegPass!789'; pw2.dispatchEvent(new Event('input', { bubbles: true }));
+        const go = document.getElementById('cn-otp-go');
+        go.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        go.click();
+        return true;
+        """)
+
+        let capturedCNOTP = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "CnRegPass!789"
+        }
+        #expect(capturedCNOTP)
+        #expect(tab.pendingPasswordSave?.username == "13800138000")
+
+        // Case 3: Nested Shadow DOM (2 levels) login capture.
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/shadow")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const shell = document.getElementById('shell');
+        const u = shell.shadowRoot.getElementById('sf-u').shadowRoot.querySelector('input');
+        const p = shell.shadowRoot.getElementById('sf-p').shadowRoot.querySelector('input');
+        const btn = shell.shadowRoot.getElementById('sf-btn');
+        u.focus();
+        u.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true }));
+        u.value = 'shadow@example.com'; u.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        p.focus();
+        p.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true }));
+        p.value = 'ShadowPass!321'; p.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true }));
+        btn.click();
+        return true;
+        """)
+
+        let capturedShadow = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "ShadowPass!321"
+        }
+        #expect(capturedShadow)
+        #expect(tab.pendingPasswordSave?.username == "shadow@example.com")
+
+        // Case 5: Explicit autocomplete="new-password" under /login URL still offers strong password generation.
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/login")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const p = document.getElementById('ts-pass');
+        p.focus();
+        p.click();
+        return true;
+        """)
+        let newPassOverrideShown = await waitUntil(timeoutSeconds: 4.0) {
+            tab.passwordOverlayState?.focus.action == .createAccount && tab.passwordOverlayState?.generatedPassword != nil
+        }
+        #expect(newPassOverrideShown)
+        coordinator.dismissOverlay(notifyStop: true)
+
+        // Case 4: In-place 2-step SPA login + history.pushState('/dashboard') route transition.
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/twostep")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const e = document.getElementById('step-email');
+        e.focus(); e.value = 'twostep-spa@example.com'; e.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('step-next').click();
+        return true;
+        """)
+        try await Task.sleep(nanoseconds: 800_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const pw = document.getElementById('step-pass');
+        pw.focus(); pw.value = 'TwoStepPass!99'; pw.dispatchEvent(new Event('input', { bubbles: true }));
+        const done = document.getElementById('step-done');
+        done.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        done.click();
+        return true;
+        """)
+
+        let capturedTwoStepSPA = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "TwoStepPass!99"
+        }
+        #expect(capturedTwoStepSPA)
+        #expect(tab.pendingPasswordSave?.username == "twostep-spa@example.com")
+
+        // Case 6: Masked text input (-webkit-text-security: disc) detected & saved as password.
+        coordinator.dismissPendingSave()
+        page.load(URLRequest(url: server.url(for: "/masked")))
+        _ = try await page.waitForNavigationFinish(timeoutMs: 8000)
+        try await activateAutofillVisibility()
+        try await Task.sleep(nanoseconds: 700_000_000)
+
+        _ = try await page.callPageJavaScript("""
+        const u = document.getElementById('mk-user');
+        const p = document.getElementById('mk-pass');
+        u.focus(); u.value = 'masked@example.com'; u.dispatchEvent(new Event('input', { bubbles: true }));
+        p.focus(); p.value = 'MaskedPass!555'; p.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('mk-btn').click();
+        return true;
+        """)
+
+        let capturedMasked = await waitUntil(timeoutSeconds: 4.0) {
+            tab.pendingPasswordSave?.password == "MaskedPass!555"
+        }
+        #expect(capturedMasked)
+        #expect(tab.pendingPasswordSave?.username == "masked@example.com")
+
+        // Verify coordinator falls back to pageURL when frameURL is about:srcdoc
+        let srcdocURL = try #require(URL(string: "about:srcdoc"))
+        let httpsPageURL = try #require(URL(string: "https://auth.example.com/signup"))
+        var receivedAvailableJSON: String?
+        coordinator.handleAutofillMessage(
+            name: "getAvailableInputTypes",
+            body: [:],
+            frameURL: srcdocURL,
+            pageURL: httpsPageURL,
+            isMainFrame: false
+        ) { reply, _ in
+            receivedAvailableJSON = reply as? String
+        }
+        #expect(receivedAvailableJSON?.contains("\"credentials\"") == true)
     }
 
     @Test @MainActor func passwordSavePopoverAutoPresentsWhenButtonMountsAndAutoDismissesKeepingPendingState() async throws {

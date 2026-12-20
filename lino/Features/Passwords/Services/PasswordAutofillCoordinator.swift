@@ -186,7 +186,15 @@ final class PasswordAutofillCoordinator {
         isMainFrame: Bool,
         replyHandler: @escaping (Any?, String?) -> Void
     ) {
-        let effectiveURL = frameURL ?? pageURL ?? tab?.url
+        let effectiveURL: URL? = {
+            if let frameURL,
+               let scheme = frameURL.scheme?.lowercased(),
+               scheme == "http" || scheme == "https"
+            {
+                return frameURL
+            }
+            return pageURL ?? tab?.url
+        }()
         let dict = body as? [String: Any] ?? [:]
 
         switch name {
