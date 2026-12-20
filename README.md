@@ -77,9 +77,11 @@ The setup script installs required tooling via Homebrew and regenerates the Xcod
 - Run tests in Xcode with `Product > Test` or via `xcodebuild test -scheme lino -destination "platform=macOS"`
 - Unsigned (ad-hoc) releases with Sparkle 2 delta auto-updates run via GitHub Actions (`.github/workflows/release.yml`) and `./scripts/build-unsigned.sh`. See [docs/release-and-auto-update.md](docs/release-and-auto-update.md).
 - Developer ID signed & notarized packaging uses `./scripts/build.sh` and requires local signing credentials from `.env`. See `.env.example`.
+- Engineering docs and documentation rules: [docs/README.md](docs/README.md)
 
 ## License
 
 Lino Browser is licensed under [GPL-3.0](LICENSE). It is a modified fork of [Ora Browser](https://github.com/the-ora/browser) (GPL-3.0). Third-party libraries used by this project are licensed under their own open-source licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- 本项目认可 Linuxdo 社区 ([Linuxdo](https://linux.do/))
+
+This project acknowledges the [Linux.do](https://linux.do/) community.
 

@@ -77,7 +77,10 @@ open Lino.xcodeproj
 - 在 Xcode 中通过 `Product > Test` 运行测试，或使用 `xcodebuild test -scheme lino -destination "platform=macOS"`
 - 无签名（ad-hoc）自动发布与 Sparkle 2 增量更新通过 GitHub Actions（`.github/workflows/release.yml`）及 `./scripts/build-unsigned.sh` 完成，详见 [docs/release-and-auto-update.md](docs/release-and-auto-update.md)。
 - Apple Developer ID 签名与公证打包使用 `./scripts/build.sh`，需要 `.env` 中的本地签名配置。参见 `.env.example`。
+- 工程文档索引与文档规则：[docs/README.md](docs/README.md)
 
 ## 许可证
 
 Lino Browser 使用 [GPL-3.0](LICENSE) 许可证。本项目是 [Ora Browser](https://github.com/the-ora/browser)（GPL-3.0）的修改版分支。项目使用的第三方库遵循各自的开源许可证。参见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+本项目认可 [Linux.do](https://linux.do/) 社区。

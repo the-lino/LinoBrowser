@@ -9,19 +9,21 @@
 ```
 改 project.yml 版本号 → 推送 tag vX.Y.Z（或手动 workflow_dispatch）
   ↓
-GitHub Actions (macos-26, arm64) [.github/workflows/release.yml]
+GitHub Actions (macos-26) [.github/workflows/release.yml]
   1. 校验 tag == v<MARKETING_VERSION>、校验 CURRENT_PROJECT_VERSION 严格大于上一版
-  2. 运行 ./scripts/build-unsigned.sh：
-     - xcodegen + xcodebuild Release (arm64, 无 Apple 证书)
+  2. 分别以 arm64 与 x86_64（TARGET_ARCH=x86_64）运行 ./scripts/build-unsigned.sh：
+     - xcodegen + xcodebuild Release（无 Apple 证书）
      - 自底向上 ad-hoc 签名（lino-agent、sing-box、Sparkle.framework、Lino.app + lino-unsigned.entitlements）
-     - 打包 ULMO 压缩 DMG（Lino-Browser-X.Y.Z.dmg，含首次打开引导）
-  3. 下载最近最多 3 个历史稳定版 DMG + 上一版 appcast.xml
-  4. 用 Sparkle 2.10.1 generate_appcast 生成：
-     - 最多 3 个二进制增量补丁（*.delta）
-     - 带 EdDSA 签名的 appcast.xml（私钥来自 GitHub Secret SPARKLE_PRIVATE_KEY）
-  5. 发布 GitHub Release（仅上传本次 1 份 DMG + <=3 个 .delta + appcast.xml）
+     - 打包 ULMO 压缩 DMG（Lino-Browser-X.Y.Z.dmg / Lino-Browser-X.Y.Z-intel.dmg，含首次打开引导）
+     - Intel 包的 SUFeedURL 由脚本改写为 appcast-intel.xml
+  3. 下载最近最多 3 个历史稳定版的同架构 DMG
+  4. 用 Sparkle 2.10.1 generate_appcast 按架构分别生成：
+     - 最多 3 个二进制增量补丁（*.delta；Intel 版重命名为 *-intel.delta 避免冲突）
+     - 带 EdDSA 签名的 appcast.xml / appcast-intel.xml（私钥来自 GitHub Secret SPARKLE_PRIVATE_KEY）
+     - 若存在 docs/release-notes/<tag>.<lang>.html，注入为多语言更新说明
+  5. 发布 GitHub Release（每个架构 1 份 DMG + <=3 个 .delta + 对应 appcast）
   ↓
-客户端 Sparkle 2 轮询 https://github.com/the-lino/LinoBrowser/releases/latest/download/appcast.xml
+客户端 Sparkle 2 轮询 https://github.com/the-lino/LinoBrowser/releases/latest/download/appcast.xml（Intel 为 appcast-intel.xml）
   - 发现新版本后弹窗提示，用户点击「安装并重启」
   - 优先下载对应当前 build 号的 .delta 增量补丁（超跨度或文件被改则自动回退全量 DMG）
   - 校验 EdDSA 签名（SUPublicEDKey）→ 清除 com.apple.quarantine → 替换 Lino.app 并重启
@@ -51,6 +53,7 @@ GitHub Actions (macos-26, arm64) [.github/workflows/release.yml]
 4. **`SUFeedURL` 与 `SUPublicEDKey` 只在 `project.yml` 维护（单一真相源）**
    - `UpdateService.swift` 不再硬编码覆盖 `feedURLString(for:)`，Sparkle 直接读取 `Info.plist` 中的 `SUFeedURL`：
      `https://github.com/the-lino/LinoBrowser/releases/latest/download/appcast.xml`
+   - 唯一例外：`build-unsigned.sh` 在 `TARGET_ARCH=x86_64` 时把产物的 `SUFeedURL` 改写为 `appcast-intel.xml`。
    - 切勿在后续版本中删除 `SUPublicEDKey`，Sparkle 会拒绝“移除公钥”的更新包。
 
 ---
@@ -88,9 +91,9 @@ GitHub Actions (macos-26, arm64) [.github/workflows/release.yml]
    git push lino v1.0.1
    ```
 4. 前往 GitHub Actions 查看 **Release (Unsigned + Sparkle 2 Delta)** 工作流完成，检查 Release 页面已生成：
-   - `Lino-Browser-1.0.1.dmg`
-   - `Lino107-*.delta`（从第 2 个正式版开始出现，最多 3 个）
-   - `appcast.xml`
+   - `Lino-Browser-1.0.1.dmg` / `Lino-Browser-1.0.1-intel.dmg`
+   - `Lino107-*.delta` / `Lino107-*-intel.delta`（从第 2 个正式版开始出现，每个架构最多 3 个）
+   - `appcast.xml` / `appcast-intel.xml`
 
 ### 方式 B：GitHub 网页手动触发
 
