@@ -2,7 +2,7 @@
 
 Lino Browser is licensed under [GPL-3.0](LICENSE). This repository redistributes and/or depends on third-party software that remains subject to its own licenses. This file lists the projects Lino uses so attribution stays complete.
 
-Unless noted otherwise, versions match what is pinned in `project.yml`, build scripts, or bundled resource manifests at the time of writing.
+Unless noted otherwise, versions are what currently ships: SwiftPM versions as resolved by Xcode (constraint in `project.yml`), others as pinned in build scripts or bundled resource headers / manifests. Last checked: 2026-12-20.
 
 ---
 
@@ -28,14 +28,14 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 ### Sparkle
 
 - Project: [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle)
-- Version constraint: `from: 2.6.0`
+- Version: `2.10.1` (constraint `from: 2.6.0`; release CI also uses the `2.10.1` `generate_appcast` CLI)
 - Use: in-app software updates (`UpdateService`, embedded `Sparkle.framework`)
 - License: MIT (plus Sparkle’s bundled external notices for bsdiff/sais/etc.)
 
 ### Inject
 
 - Project: [krzysztofzablocki/Inject](https://github.com/krzysztofzablocki/Inject)
-- Version constraint: `from: 1.5.2`
+- Version: `1.6.0` (constraint `from: 1.5.2`)
 - Use: Debug-only SwiftUI/AppKit hot reloading (`@ObserveInjection` / `enableInjectionIfDebug()`)
 - License: MIT
 - Note: intended for local Debug workflows with InjectionIII; not a shipping Release feature dependency beyond the SPM link
@@ -43,8 +43,8 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 ### AdGuard SafariConverterLib
 
 - Project: [AdguardTeam/SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib)
-- Version constraint: `from: 4.3.2`
-- Products used: `ContentBlockerConverter`, `FilterEngine`
+- Version: `4.3.3` (constraint `from: 4.3.2`)
+- Products used: `ContentBlockerConverter` (linked), `FilterEngine` (imported by the AdBlock engine)
 - Use: compile AdGuard/EasyList-compatible rules into WebKit content-blocker / advanced blocking payloads
 - License: GPL-3.0
 
@@ -64,7 +64,7 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 - Version: `1.14.7` (override with `SING_BOX_VERSION` / `SING_BOX_REF`)
 - Local path: `lino/Resources/bin/sing-box`
 - Build script: `scripts/build-sing-box.sh`
-- Default build tags: `with_quic,with_utls` (arm64 macOS, `CGO_ENABLED=0`)
+- Default build tags: `with_quic,with_utls` (`CGO_ENABLED=0`; built separately for arm64 and x86_64 release DMGs)
 - Use: embedded proxy / tunnel helper shipped inside the app bundle
 - License: GPL-3.0-or-later (upstream also adds a name/association restriction; see upstream `LICENSE`)
 
@@ -104,13 +104,13 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 - Local path: `lino/Resources/AdBlock/extended-css.min.js`
 - Update script: `scripts/update-adblock-baseline.py`
 - Use: extended CSS selectors for cosmetic filtering
-- License: LGPL-3.0
+- License: GPL-3.0 (per the bundled file header)
 
 ---
 
 ## Ad blocking filter lists
 
-Baseline Safari-optimized lists are fetched from AdGuard’s filter CDN, packaged under `lino/Resources/AdBlock/`, and described by `baseline-manifest.json`. Update with `scripts/update-adblock-baseline.py`.
+Baseline Safari-optimized lists are fetched from AdGuard’s filter CDN, packaged under `lino/Resources/AdBlock/`, and described by `baseline-manifest.json` (current snapshot: 2026-12-07). Update with `scripts/update-adblock-baseline.py`.
 
 | Local asset | Upstream ID / URL | Title (as published upstream) | Role in Lino |
 | --- | --- | --- | --- |
@@ -162,5 +162,5 @@ Lino links Apple-provided frameworks such as WebKit, Network, LocalAuthenticatio
 When adding or bumping a dependency:
 
 1. Update the pin in `project.yml`, the relevant `scripts/*.sh` / `scripts/*.py`, or the bundled asset.
-2. Add or revise the matching section in this file (project URL, version, local path, license).
+2. Add or revise the matching section in this file (project URL, version, local path, license) in the same commit, and bump "Last checked" at the top.
 3. Keep license texts that must be redistributed (for example MIT notices) next to the vendored copy when required.
