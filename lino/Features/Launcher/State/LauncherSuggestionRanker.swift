@@ -227,38 +227,40 @@ enum LauncherSuggestionRanker {
         let queryTokens = tokens(from: query)
         let fullQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        let scored = items.map { item in
-            (item: item, score: scoreHistory(item, tokens: queryTokens, fullQuery: fullQuery, now: now))
-        }.sorted { lhs, rhs in
-            if lhs.score != rhs.score {
-                return lhs.score > rhs.score
+        let scores = items.map { scoreHistory($0, tokens: queryTokens, fullQuery: fullQuery, now: now) }
+        // Sort indices, not HistoryMatch copies (many String/URL fields => heavy retain/release during sort).
+        let order = items.indices.sorted { lhs, rhs in
+            if scores[lhs] != scores[rhs] {
+                return scores[lhs] > scores[rhs]
             }
-            return lhs.item.lastAccessedAt > rhs.item.lastAccessedAt
+            return items[lhs].lastAccessedAt > items[rhs].lastAccessedAt
         }
 
         var result: [HistoryMatch] = []
-        result.reserveCapacity(min(limit, scored.count))
+        result.reserveCapacity(min(limit, items.count))
         var seenCanonicalURLs = Set<String>()
         var seenHostTitles = Set<String>()
         var subpagesByHost: [String: Int] = [:]
 
-        for entry in scored {
-            let item = entry.item
+        for index in order {
+            let item = items[index]
+            let host = strippedHost(for: item.url)
+            let isRoot = (item.url.path.isEmpty || item.url.path == "/") && (item.url.query ?? "").isEmpty
+            let countsAsSubpage = !host.isEmpty && !isRoot
+            // Cheap cap check first so capped hosts skip the URLComponents-based canonical key.
+            if countsAsSubpage, subpagesByHost[host, default: 0] >= maxSubpagesPerHost { continue }
+
             let canonical = canonicalURLKey(for: item.url)
             guard seenCanonicalURLs.insert(canonical).inserted else { continue }
 
-            let host = strippedHost(for: item.url)
             let titleKey = normalizedTitleKey(for: item.title)
             if !host.isEmpty, !titleKey.isEmpty {
                 let hostTitleKey = "\(host)|\(titleKey)"
                 guard seenHostTitles.insert(hostTitleKey).inserted else { continue }
             }
 
-            let isRoot = (item.url.path.isEmpty || item.url.path == "/") && (item.url.query ?? "").isEmpty
-            if !host.isEmpty, !isRoot {
-                let currentSubpages = subpagesByHost[host, default: 0]
-                if currentSubpages >= maxSubpagesPerHost { continue }
-                subpagesByHost[host] = currentSubpages + 1
+            if countsAsSubpage {
+                subpagesByHost[host, default: 0] += 1
             }
 
             result.append(item)
@@ -428,11 +430,18 @@ enum LauncherSuggestionRanker {
         return trimmed.contains(".") && !trimmed.hasSuffix(".")
     }
 
+    private static let wordSeparators: Set<Character> = [" ", "-", "_", "/", ".", ":", "·", "|", "—", "【", "["]
+
+    // Hot path: runs per history item per keystroke; one scan beats building 11 separator+token needles.
     private static func containsWordPrefix(_ text: String, token: String) -> Bool {
-        for separator in [" ", "-", "_", "/", ".", ":", "·", "|", "—", "【", "["] {
-            if text.contains(separator + token) {
+        var searchStart = text.startIndex
+        while let range = text.range(of: token, range: searchStart..<text.endIndex) {
+            if range.lowerBound > text.startIndex,
+               wordSeparators.contains(text[text.index(before: range.lowerBound)])
+            {
                 return true
             }
+            searchStart = text.index(after: range.lowerBound)
         }
         return false
     }

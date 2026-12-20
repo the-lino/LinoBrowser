@@ -92,6 +92,7 @@ class Tab: ObservableObject, Identifiable {
     @Transient var isAgentLiteMode: Bool = false
     @Transient private var headerColorWorkItem: DispatchWorkItem?
     @Transient private var lastFaviconDomain: String?
+    @Transient private var lastRequestedFaviconURL: URL?
     @Transient var faviconVersion: Int = 0
     @Transient var savedInteractionState: Any?
     @Transient var navigationState = TabNavigationState()
@@ -180,7 +181,10 @@ class Tab: ObservableObject, Identifiable {
 
         let domain = FaviconService.normalizedDomain(from: host)
         let domainChanged = lastFaviconDomain != domain
+        // `favicon` becomes the post-redirect URL after a fetch, so also compare against what we last requested;
+        // otherwise every title/URL update re-downloads a redirecting icon.
         let hasNewPreferredIcon = preferredURL != nil && preferredURL != self.favicon
+            && preferredURL != lastRequestedFaviconURL
         if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon {
             return
         }
@@ -227,6 +231,7 @@ class Tab: ObservableObject, Identifiable {
 
         guard allowNetworkFetch else { return }
 
+        lastRequestedFaviconURL = faviconURL
         let pageURL = self.url
         let envSettings = SettingsStore.shared.environmentSettings(for: container.id)
         let proxyPort: Int? = envSettings.proxyBinding.requiresSingBox
