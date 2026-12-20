@@ -40,6 +40,15 @@ struct StatusPageView: View {
                         .foregroundColor(theme.foreground.opacity(0.5))
                         .padding(.top, 8)
                 }
+
+                if errorType == .unknown {
+                    let nsError = error as NSError
+                    Text("\(nsError.localizedDescription) (\(nsError.domain) \(nsError.code))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(theme.foreground.opacity(0.45))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 40)
+                }
             }
 
             // Action buttons
@@ -129,14 +138,19 @@ struct StatusPageView: View {
             switch nsError.code {
             case NSURLErrorNotConnectedToInternet,
                  NSURLErrorNetworkConnectionLost,
-                 NSURLErrorCannotConnectToHost:
+                 NSURLErrorCannotConnectToHost,
+                 NSURLErrorDNSLookupFailed:
                 return .network
             case NSURLErrorCannotFindHost,
                  NSURLErrorBadURL:
                 return .notFound
             case NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate,
+                 NSURLErrorServerCertificateHasUnknownRoot,
+                 NSURLErrorServerCertificateNotYetValid,
                  NSURLErrorClientCertificateRequired,
-                 NSURLErrorSecureConnectionFailed:
+                 NSURLErrorSecureConnectionFailed,
+                 NSURLErrorAppTransportSecurityRequiresSecureConnection:
                 return .security
             case NSURLErrorTimedOut:
                 return .timeout

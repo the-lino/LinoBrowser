@@ -327,4 +327,11 @@ struct ExternalNavigationAndDefaultBrowserTests {
         openerTab.destroyWebView(preserveInteractionState: false)
         otherTab.destroyWebView(preserveInteractionState: false)
     }
+
+    @Test func appBundleAllowsArbitraryHTTPWebContentUnderATS() throws {
+        let ats = try #require(
+            Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]
+        )
+        #expect(ats["NSAllowsArbitraryLoadsInWebContent"] as? Bool == true)
+    }
 }

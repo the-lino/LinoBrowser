@@ -135,6 +135,8 @@ targets:
         CFBundleLocalizations:
           - en
           - zh-Hans
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
         NSBluetoothAlwaysUsageDescription: "Allows websites and passkey authentication to use Bluetooth to connect with nearby security keys or devices."
         NSCameraUsageDescription: "Allows websites to use the camera, for example during video calls."
         NSLocationWhenInUseUsageDescription: "Allows websites to access your location when you grant permission."

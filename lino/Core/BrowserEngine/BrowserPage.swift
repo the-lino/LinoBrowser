@@ -217,6 +217,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var registeredAutofillMessageNames: [String] = []
     private var hasRegisteredAgentReadyHandler = false
     private var acceptLanguageHeader: String?
+    private var needsFreshRequestForAcceptLanguage = false
     private var originalURL: URL?
     private(set) var lastCommittedURL: URL?
     private(set) var isDownloadNavigation = false
@@ -654,6 +655,32 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }.joined(separator: ", ")
     }
 
+    static func needsAcceptLanguageReissue(
+        request: URLRequest,
+        navigationType: WKNavigationType,
+        currentURL: URL?,
+        acceptLanguage: String
+    ) -> Bool {
+        guard let url = request.url,
+              url.scheme == "http" || url.scheme == "https",
+              (request.httpMethod ?? "GET") == "GET",
+              request.httpBody == nil,
+              navigationType != .backForward,
+              navigationType != .reload,
+              request.value(forHTTPHeaderField: "Accept-Language") != acceptLanguage
+        else { return false }
+        // Same-document fragment jumps must not turn into full reloads.
+        if url.fragment != nil, let currentURL,
+           var a = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           var b = URLComponents(url: currentURL, resolvingAgainstBaseURL: false)
+        {
+            a.fragment = nil
+            b.fragment = nil
+            if a == b { return false }
+        }
+        return true
+    }
+
     private func nextContentRuleListGeneration() -> UInt64 {
         contentRuleListGeneration &+= 1
         return contentRuleListGeneration
@@ -767,7 +794,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) {
         let privacySettings = SettingsStore.shared.privacySettings(for: profile.identifier)
         let inspectable = SettingsStore.shared.webInspectorEnabled
-        acceptLanguageHeader = Self.buildAcceptLanguageHeader(from: environmentSettings)
+        let newAcceptLanguage = Self.buildAcceptLanguageHeader(from: environmentSettings)
+        if newAcceptLanguage != acceptLanguageHeader {
+            needsFreshRequestForAcceptLanguage = true
+        }
+        acceptLanguageHeader = newAcceptLanguage
 
         let effectiveUA = (userAgent?.isEmpty == false) ? userAgent : pageConfiguration.userAgent
 
@@ -1100,6 +1131,15 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             if pendingLoadRequest == nil {
                 pendingReload = true
             }
+            return
+        }
+
+        if needsFreshRequestForAcceptLanguage,
+           let currentURL = webView.url,
+           currentURL.scheme == "http" || currentURL.scheme == "https"
+        {
+            needsFreshRequestForAcceptLanguage = false
+            load(URLRequest(url: currentURL))
             return
         }
 
@@ -1760,6 +1800,22 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         switch policy {
         case .allow:
+            // WebKit sends the system Accept-Language on link clicks/redirects; re-issue with the Space's.
+            if let acceptLanguageHeader,
+               navigationAction.targetFrame?.isMainFrame == true,
+               Self.needsAcceptLanguageReissue(
+                   request: navigationAction.request,
+                   navigationType: navigationAction.navigationType,
+                   currentURL: webView.url,
+                   acceptLanguage: acceptLanguageHeader
+               )
+            {
+                decisionHandler(.cancel)
+                var request = navigationAction.request
+                request.setValue(acceptLanguageHeader, forHTTPHeaderField: "Accept-Language")
+                load(request)
+                return
+            }
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)

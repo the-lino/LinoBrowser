@@ -93,6 +93,11 @@
 	<string>public.app-category.web-browser</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Allows websites and passkey authentication to use Bluetooth to connect with nearby security keys or devices.</string>
 	<key>NSCameraUsageDescription</key>
