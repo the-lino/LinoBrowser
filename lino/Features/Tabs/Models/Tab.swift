@@ -229,7 +229,7 @@ class Tab: ObservableObject, Identifiable {
 
         let pageURL = self.url
         let envSettings = SettingsStore.shared.environmentSettings(for: container.id)
-        let proxyPort: Int? = envSettings.isIsolationEnabled && envSettings.proxyBinding.requiresSingBox
+        let proxyPort: Int? = envSettings.proxyBinding.requiresSingBox
             ? SingBoxManager.shared.runningPortIfMatching(for: container.id, binding: envSettings.proxyBinding)
             : nil
 
@@ -673,8 +673,7 @@ class Tab: ObservableObject, Identifiable {
         }
 
         let envSettings = SettingsStore.shared.environmentSettings(for: container.id)
-        if envSettings.isIsolationEnabled,
-           envSettings.proxyBinding.requiresSingBox,
+        if envSettings.proxyBinding.requiresSingBox,
            SingBoxManager.shared.runningPortIfMatching(
                for: container.id,
                binding: envSettings.proxyBinding,

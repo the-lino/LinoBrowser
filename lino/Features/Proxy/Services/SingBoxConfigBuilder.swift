@@ -1,11 +1,118 @@
+import Darwin
 import Foundation
 
 enum SingBoxConfigBuilder {
+    static let localNetworkCIDRs = [
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10"
+    ]
+
+    struct ParsedBypassRules: Equatable {
+        var domains: [String] = []
+        var domainSuffixes: [String] = []
+        var ipCIDRs: [String] = []
+    }
+
+    static func parseBypassRules(_ rawRules: [String]) -> ParsedBypassRules {
+        var result = ParsedBypassRules()
+        var seenDomains: Set<String> = []
+        var seenSuffixes: Set<String> = []
+        var seenCIDRs: Set<String> = []
+
+        for raw in rawRules {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+
+            if let cidr = normalizedCIDR(trimmed) {
+                if seenCIDRs.insert(cidr).inserted {
+                    result.ipCIDRs.append(cidr)
+                }
+                continue
+            }
+
+            if trimmed.hasPrefix("*.") {
+                let base = String(trimmed.dropFirst(2))
+                guard !base.isEmpty else { continue }
+                let suffix = ".\(base)"
+                if seenSuffixes.insert(suffix).inserted {
+                    result.domainSuffixes.append(suffix)
+                }
+                continue
+            }
+
+            if trimmed.hasPrefix(".") {
+                guard trimmed.count > 1 else { continue }
+                if seenSuffixes.insert(trimmed).inserted {
+                    result.domainSuffixes.append(trimmed)
+                }
+                continue
+            }
+
+            if seenDomains.insert(trimmed).inserted {
+                result.domains.append(trimmed)
+            }
+            let suffix = ".\(trimmed)"
+            if seenSuffixes.insert(suffix).inserted {
+                result.domainSuffixes.append(suffix)
+            }
+        }
+        return result
+    }
+
+    static func webKitExcludedDomains(
+        bypassLocalNetworks: Bool,
+        bypassRules: [String]
+    ) -> [String] {
+        var domains: [String] = ["localhost", "*.localhost", "127.0.0.1", "::1"]
+        if bypassLocalNetworks {
+            domains.append("*.local")
+        }
+        var seen = Set(domains)
+        for raw in bypassRules {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.contains("/") else { continue }
+            let entry = trimmed.hasPrefix(".") ? "*\(trimmed)" : trimmed
+            if seen.insert(entry).inserted {
+                domains.append(entry)
+            }
+        }
+        return domains
+    }
+
+    static func validateCustomOutboundJSON(_ raw: String) -> Swift.Result<[String: Any], ProxyDiagnosticError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.invalidConfig(L10n.string("JSON content cannot be empty")))
+        }
+        guard let data = trimmed.data(using: .utf8) else {
+            return .failure(.invalidConfig(L10n.string("Invalid UTF-8 encoding")))
+        }
+        do {
+            let obj = try JSONSerialization.jsonObject(with: data)
+            guard let dict = obj as? [String: Any] else {
+                return .failure(.invalidConfig(L10n.string("Outbound JSON must be a JSON object")))
+            }
+            guard let type = dict["type"] as? String, !type.trimmingCharacters(in: .whitespaces).isEmpty else {
+                return .failure(.invalidConfig(L10n.string("Outbound JSON must include a non-empty \"type\" field")))
+            }
+            return .success(dict)
+        } catch {
+            return .failure(.invalidConfig(error.localizedDescription))
+        }
+    }
+
     static func buildConfigData(
         listenPort: Int,
         binding: SpaceProxyBinding,
+        customNodes: [ProxyNode] = [],
         savedProxies: [SavedProxyProfile],
-        physicalInterface: String?
+        physicalInterface: String?,
+        bypassLocalNetworks: Bool = true,
+        bypassRules: [String] = []
     ) throws -> Data {
         var outbounds: [[String: Any]] = []
         var defaultOutboundTag = "proxy"
@@ -37,6 +144,14 @@ enum SingBoxConfigBuilder {
         case .node(let node):
             outbounds.append(try buildOutbound(from: node, tag: "proxy", detourTag: nil))
 
+        case .customNode(let nodeId):
+            guard let node = customNodes.first(where: { $0.id == nodeId }) else {
+                defaultOutboundTag = "block"
+                outbounds.append(["type": "block", "tag": "block"])
+                break
+            }
+            outbounds.append(try buildOutbound(from: node, tag: "proxy", detourTag: nil))
+
         case .savedProxy(let profileId):
             guard let profile = savedProxies.first(where: { $0.id == profileId }) else {
                 defaultOutboundTag = "block"
@@ -48,7 +163,9 @@ enum SingBoxConfigBuilder {
                 let preHopOutbound = try buildPreHopOutbound(
                     preHop,
                     tag: "pre-hop",
-                    savedProxies: savedProxies
+                    customNodes: customNodes,
+                    savedProxies: savedProxies,
+                    excludingProfileId: profile.id
                 )
                 outbounds.append(try buildOutbound(from: profile.primaryNode, tag: "proxy", detourTag: "pre-hop"))
                 outbounds.append(preHopOutbound)
@@ -93,14 +210,14 @@ enum SingBoxConfigBuilder {
         ]
         if defaultOutboundTag == "proxy" {
             // Keep loopback OAuth/dev callbacks local even if a request enters sing-box.
-            dnsConfig["rules"] = [
+            var dnsRules: [[String: Any]] = [
                 [
                     "domain": ["localhost"],
                     "domain_suffix": [".localhost"],
                     "server": "local-dns"
                 ]
             ]
-            routeConfig["rules"] = [
+            var routeRules: [[String: Any]] = [
                 [
                     "ip_cidr": ["127.0.0.0/8", "::1/128"],
                     "outbound": "direct"
@@ -111,6 +228,46 @@ enum SingBoxConfigBuilder {
                     "outbound": "direct"
                 ]
             ]
+
+            if bypassLocalNetworks {
+                dnsRules.append([
+                    "domain_suffix": [".local"],
+                    "server": "local-dns"
+                ])
+                routeRules.append([
+                    "ip_cidr": localNetworkCIDRs,
+                    "outbound": "direct"
+                ])
+                routeRules.append([
+                    "domain_suffix": [".local"],
+                    "outbound": "direct"
+                ])
+            }
+
+            let parsedBypass = parseBypassRules(bypassRules)
+            if !parsedBypass.domains.isEmpty || !parsedBypass.domainSuffixes.isEmpty {
+                var customDNSRule: [String: Any] = ["server": "local-dns"]
+                var customRouteRule: [String: Any] = ["outbound": "direct"]
+                if !parsedBypass.domains.isEmpty {
+                    customDNSRule["domain"] = parsedBypass.domains
+                    customRouteRule["domain"] = parsedBypass.domains
+                }
+                if !parsedBypass.domainSuffixes.isEmpty {
+                    customDNSRule["domain_suffix"] = parsedBypass.domainSuffixes
+                    customRouteRule["domain_suffix"] = parsedBypass.domainSuffixes
+                }
+                dnsRules.append(customDNSRule)
+                routeRules.append(customRouteRule)
+            }
+            if !parsedBypass.ipCIDRs.isEmpty {
+                routeRules.append([
+                    "ip_cidr": parsedBypass.ipCIDRs,
+                    "outbound": "direct"
+                ])
+            }
+
+            dnsConfig["rules"] = dnsRules
+            routeConfig["rules"] = routeRules
         }
 
         let config: [String: Any] = [
@@ -134,11 +291,20 @@ enum SingBoxConfigBuilder {
     private static func buildPreHopOutbound(
         _ ref: PreHopProxyReference,
         tag: String,
-        savedProxies: [SavedProxyProfile]
+        customNodes: [ProxyNode],
+        savedProxies: [SavedProxyProfile],
+        excludingProfileId: UUID? = nil
     ) throws -> [String: Any] {
         switch ref {
+        case .customNode(let id):
+            guard let found = customNodes.first(where: { $0.id == id }) else {
+                return ["type": "block", "tag": tag]
+            }
+            return try buildOutbound(from: found, tag: tag, detourTag: nil)
         case .savedProxy(let id):
-            guard let found = savedProxies.first(where: { $0.id == id }) else {
+            guard id != excludingProfileId,
+                  let found = savedProxies.first(where: { $0.id == id })
+            else {
                 return ["type": "block", "tag": tag]
             }
             return try buildOutbound(from: found.primaryNode, tag: tag, detourTag: nil)
@@ -153,6 +319,30 @@ enum SingBoxConfigBuilder {
             dict["tag"] = tag
             return dict
         }
+    }
+
+    private static func normalizedCIDR(_ raw: String) -> String? {
+        if let slash = raw.firstIndex(of: "/") {
+            let ipPart = String(raw[..<slash])
+            let prefixPart = String(raw[raw.index(after: slash)...])
+            guard let prefix = Int(prefixPart) else { return nil }
+            if isIPv4(ipPart), (0 ... 32).contains(prefix) { return "\(ipPart)/\(prefix)" }
+            if isIPv6(ipPart), (0 ... 128).contains(prefix) { return "\(ipPart)/\(prefix)" }
+            return nil
+        }
+        if isIPv4(raw) { return "\(raw)/32" }
+        if isIPv6(raw) { return "\(raw)/128" }
+        return nil
+    }
+
+    private static func isIPv4(_ value: String) -> Bool {
+        var addr = in_addr()
+        return value.withCString { inet_pton(AF_INET, $0, &addr) == 1 }
+    }
+
+    private static func isIPv6(_ value: String) -> Bool {
+        var addr = in6_addr()
+        return value.withCString { inet_pton(AF_INET6, $0, &addr) == 1 }
     }
 
     static func buildOutbound(
@@ -182,14 +372,19 @@ enum SingBoxConfigBuilder {
         switch node.protocolType {
         case .socks5:
             dict["type"] = "socks"
-            dict["version"] = "5"
+            dict["version"] = node.socksVersion ?? "5"
             if let user = node.username, !user.isEmpty { dict["username"] = user }
             if let pass = node.password, !pass.isEmpty { dict["password"] = pass }
+            if node.udpOverTCP == true {
+                dict["udp_over_tcp"] = true
+            }
 
         case .http:
             dict["type"] = "http"
             if let user = node.username, !user.isEmpty { dict["username"] = user }
             if let pass = node.password, !pass.isEmpty { dict["password"] = pass }
+            if let path = node.httpPath, !path.isEmpty { dict["path"] = path }
+            if let headers = node.httpHeaders, !headers.isEmpty { dict["headers"] = headers }
             if node.tlsEnabled {
                 dict["tls"] = buildTLS(node)
             }
@@ -198,6 +393,12 @@ enum SingBoxConfigBuilder {
             dict["type"] = "shadowsocks"
             dict["method"] = node.method ?? "aes-256-gcm"
             dict["password"] = node.password ?? ""
+            if let plugin = node.plugin, !plugin.isEmpty {
+                dict["plugin"] = plugin
+                if let opts = node.pluginOpts, !opts.isEmpty {
+                    dict["plugin_opts"] = opts
+                }
+            }
 
         case .vmess:
             dict["type"] = "vmess"
@@ -254,6 +455,14 @@ enum SingBoxConfigBuilder {
                 dict["server_ports"] = [portsRange]
                 dict.removeValue(forKey: "server_port")
             }
+
+        case .tuic:
+            dict["type"] = "tuic"
+            dict["uuid"] = node.uuid ?? ""
+            if let pass = node.password, !pass.isEmpty { dict["password"] = pass }
+            dict["congestion_control"] = node.congestionControl ?? "bbr"
+            dict["udp_relay_mode"] = node.udpRelayMode ?? "native"
+            dict["tls"] = buildTLS(node)
 
         case .customSingBoxJSON:
             break

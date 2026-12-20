@@ -50,28 +50,66 @@ enum SpaceProxyBinding: Codable, Equatable, Hashable {
     case system
     case direct(bypassSystemProxy: Bool)
     case node(ProxyNode)
+    case customNode(UUID)
     case savedProxy(UUID)
 
     var displayLabel: String {
         switch self {
         case .system:
-            return "System Proxy"
+            return L10n.string("System Proxy")
         case .direct(let bypass):
-            return bypass ? "Direct (Bypass TUN / System)" : "Direct"
+            return bypass ? L10n.string("Direct (Bypass System & TUN)") : L10n.string("Direct (Bypass System Proxy)")
         case .node(let node):
             return node.name
+        case .customNode(let id):
+            return "Node (\(id.uuidString.prefix(6)))"
         case .savedProxy(let id):
-            return "Saved Proxy (\(id.uuidString.prefix(6)))"
+            return "Chain (\(id.uuidString.prefix(6)))"
         }
     }
 
+    func resolvedDisplayName(
+        customNodes: [ProxyNode],
+        savedProxies: [SavedProxyProfile]
+    ) -> String {
+        switch self {
+        case .system:
+            return L10n.string("System Proxy")
+        case .direct(let bypass):
+            return bypass ? L10n.string("Direct (Bypass TUN)") : L10n.string("Direct")
+        case .node(let node):
+            return node.name
+        case .customNode(let id):
+            return customNodes.first(where: { $0.id == id })?.name ?? L10n.string("Deleted Node")
+        case .savedProxy(let id):
+            return savedProxies.first(where: { $0.id == id })?.name ?? L10n.string("Deleted Chain")
+        }
+    }
+
+    func shortBadgeLabel(
+        customNodes: [ProxyNode],
+        savedProxies: [SavedProxyProfile]
+    ) -> String? {
+        switch self {
+        case .system:
+            return nil
+        case .direct(let bypass):
+            return bypass ? L10n.string("Direct · TUN") : L10n.string("Direct")
+        case .node(let node):
+            return node.name
+        case .customNode(let id):
+            return customNodes.first(where: { $0.id == id })?.name ?? L10n.string("Missing")
+        case .savedProxy(let id):
+            return savedProxies.first(where: { $0.id == id })?.name ?? L10n.string("Missing")
+        }
+    }
+
+    /// Both direct modes route through local sing-box so WebKit genuinely bypasses macOS system proxies.
     var requiresSingBox: Bool {
         switch self {
         case .system:
             return false
-        case .direct(let bypass):
-            return bypass
-        case .node, .savedProxy:
+        case .direct, .node, .customNode, .savedProxy:
             return true
         }
     }

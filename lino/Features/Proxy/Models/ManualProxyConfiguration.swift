@@ -19,6 +19,11 @@ struct ManualProxyConfiguration: Equatable {
     var password = ""
     var name = ""
     var tlsEnabled = false
+    var serverName = ""
+    var allowInsecure = false
+    var udpOverTCP = false
+    var socksVersion = "5"
+    var httpPath = ""
 
     private var originalNode: ProxyNode?
 
@@ -48,6 +53,11 @@ struct ManualProxyConfiguration: Equatable {
         username = node.username ?? ""
         password = node.password ?? ""
         name = node.name
+        serverName = node.serverName ?? ""
+        allowInsecure = node.allowInsecure
+        udpOverTCP = node.udpOverTCP ?? false
+        socksVersion = node.socksVersion ?? "5"
+        httpPath = node.httpPath ?? ""
     }
 
     static func parse(link: String) throws -> Self {
@@ -56,7 +66,7 @@ struct ManualProxyConfiguration: Equatable {
               trimmed.range(of: "%(?![0-9A-Fa-f]{2})", options: .regularExpression) == nil,
               let components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
-              ["socks5", "socks", "http", "https"].contains(scheme),
+              ["socks5", "socks5h", "socks", "http", "https"].contains(scheme),
               let host = components.host, !host.isEmpty,
               let schemeEnd = trimmed.range(of: "://")
         else { throw ValidationError.invalidLink }
@@ -97,6 +107,110 @@ struct ManualProxyConfiguration: Equatable {
         return Self(node: node)
     }
 
+    /// Flexible parser for common copy-paste formats:
+    /// - `socks5://...`, `socks5h://...`, `http://...`, `https://...`
+    /// - `user:pass@host:port` / `user@host:port`
+    /// - `host:port:user:pass` (residential/ISP provider export format)
+    /// - `host:port` / `[ipv6]:port`
+    static func parseFlexible(_ input: String, defaultKind: Kind = .socks5) throws -> Self {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ValidationError.invalidLink }
+        if trimmed.contains("://") {
+            return try parse(link: trimmed)
+        }
+        guard !trimmed.unicodeScalars.contains(where: { CharacterSet.newlines.union(.controlCharacters).contains($0) }) else {
+            throw ValidationError.invalidLink
+        }
+
+        // Format: [ipv6]:port:user:pass or [ipv6]:port
+        if trimmed.hasPrefix("["), let closeBracket = trimmed.firstIndex(of: "]") {
+            let host = String(trimmed[trimmed.index(after: trimmed.startIndex) ..< closeBracket])
+            let afterBracket = trimmed[trimmed.index(after: closeBracket)...]
+            guard afterBracket.hasPrefix(":") else { throw ValidationError.invalidLink }
+            let rest = String(afterBracket.dropFirst())
+            let parts = rest.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+            var config = Self(kind: defaultKind)
+            config.server = host
+            if parts.count == 1 {
+                let (portStr, remark) = splitOptionalFragment(String(parts[0]))
+                config.port = portStr
+                config.name = remark
+            } else if parts.count == 3 {
+                config.port = String(parts[0])
+                config.username = String(parts[1])
+                config.password = String(parts[2])
+            } else {
+                throw ValidationError.invalidLink
+            }
+            let node = try config.makeNode()
+            return Self(node: node)
+        }
+
+        // Format: host:port:user:pass (checked before `@` so passwords containing `@` or `:` still parse)
+        let colonParts = trimmed.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+        if colonParts.count == 4,
+           !colonParts[0].contains("@"),
+           let portNum = Int(colonParts[1]), (1 ... 65535).contains(portNum)
+        {
+            var config = Self(kind: defaultKind)
+            config.server = String(colonParts[0])
+            config.port = String(colonParts[1])
+            config.username = String(colonParts[2])
+            config.password = String(colonParts[3])
+            let node = try config.makeNode()
+            return Self(node: node)
+        }
+
+        // Format: user[:pass]@host:port[#remark]
+        if let atIndex = trimmed.lastIndex(of: "@") {
+            let userInfo = String(trimmed[..<atIndex])
+            let hostPartWithFragment = String(trimmed[trimmed.index(after: atIndex)...])
+            let (hostPart, remark) = splitOptionalFragment(hostPartWithFragment)
+            let (host, port) = try splitHostAndRequiredPort(hostPart)
+            let creds = userInfo.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            var config = Self(kind: defaultKind)
+            config.server = host
+            config.port = port
+            config.username = String(creds[0])
+            config.password = creds.count == 2 ? String(creds[1]) : ""
+            config.name = remark
+            let node = try config.makeNode()
+            return Self(node: node)
+        }
+
+        // Format: host:port[#remark]
+        if colonParts.count == 2 {
+            let (portStr, remark) = splitOptionalFragment(String(colonParts[1]))
+            var config = Self(kind: defaultKind)
+            config.server = String(colonParts[0])
+            config.port = portStr
+            config.name = remark
+            let node = try config.makeNode()
+            return Self(node: node)
+        }
+
+        throw ValidationError.invalidLink
+    }
+
+    private static func splitOptionalFragment(_ text: String) -> (String, String) {
+        guard let hash = text.firstIndex(of: "#") else { return (text, "") }
+        let main = String(text[..<hash])
+        let fragment = String(text[text.index(after: hash)...])
+        return (main, fragment.removingPercentEncoding ?? fragment)
+    }
+
+    private static func splitHostAndRequiredPort(_ hostPort: String) throws -> (String, String) {
+        if hostPort.hasPrefix("["), let close = hostPort.firstIndex(of: "]") {
+            let host = String(hostPort[hostPort.index(after: hostPort.startIndex) ..< close])
+            let suffix = hostPort[hostPort.index(after: close)...]
+            guard suffix.hasPrefix(":") else { throw ValidationError.invalidLink }
+            return (host, String(suffix.dropFirst()))
+        }
+        let pieces = hostPort.split(separator: ":", omittingEmptySubsequences: false)
+        guard pieces.count == 2 else { throw ValidationError.invalidLink }
+        return (String(pieces[0]), String(pieces[1]))
+    }
+
     func makeNode(id: UUID? = nil) throws -> ProxyNode {
         let host = try Self.normalizedServer(server)
         let portText = port.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,6 +242,22 @@ struct ManualProxyConfiguration: Equatable {
         node.username = username.isEmpty ? nil : username
         node.password = password.isEmpty ? nil : password
         node.tlsEnabled = kind == .http && tlsEnabled
+        let trimmedSNI = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        node.serverName = (kind == .http && tlsEnabled && !trimmedSNI.isEmpty) ? trimmedSNI : (kind == .http ? nil : originalNode?.serverName)
+        node.allowInsecure = (kind == .http && tlsEnabled) ? allowInsecure : false
+        node.udpOverTCP = (kind == .socks5 && udpOverTCP) ? true : nil
+        let trimmedSocksVer = socksVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .socks5 {
+            if trimmedSocksVer == "4" || trimmedSocksVer == "4a" {
+                node.socksVersion = trimmedSocksVer
+            } else {
+                node.socksVersion = originalNode?.socksVersion == "5" ? "5" : nil
+            }
+        } else {
+            node.socksVersion = nil
+        }
+        let trimmedPath = httpPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        node.httpPath = (kind == .http && !trimmedPath.isEmpty) ? trimmedPath : nil
         return node
     }
 

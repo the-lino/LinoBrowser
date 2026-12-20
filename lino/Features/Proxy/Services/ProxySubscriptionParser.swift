@@ -20,7 +20,130 @@ enum ProxySubscriptionError: LocalizedError {
     }
 }
 
+enum ProxyImportInputKind: Equatable {
+    case nodes
+    case subscriptionURL
+    case localFile
+}
+
+struct ProxyBulkParseResult: Equatable {
+    let nodes: [ProxyNode]
+    let skippedLines: [String]
+}
+
 enum ProxySubscriptionParser {
+    // MARK: - Input Classification & Bulk Parsing
+
+    static func classifyImportInput(_ raw: String) -> ProxyImportInputKind {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .nodes }
+
+        if trimmed.contains("\n") || trimmed.contains("\r") {
+            return .nodes
+        }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("file://") {
+            return .localFile
+        }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") || trimmed.contains("proxies:") {
+            return .nodes
+        }
+
+        let lower = trimmed.lowercased()
+        let explicitNodeSchemes = [
+            "vless://", "vmess://", "trojan://", "ss://",
+            "hy2://", "hysteria2://", "anytls://", "tuic://",
+            "socks5://", "socks5h://", "socks://"
+        ]
+        if explicitNodeSchemes.contains(where: { lower.hasPrefix($0) }) {
+            return .nodes
+        }
+
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            if let comps = URLComponents(string: trimmed) {
+                let hasUserInfo = !(comps.user?.isEmpty ?? true) || !(comps.password?.isEmpty ?? true)
+                let hasExplicitPort = comps.port != nil
+                let isBareProxyAuthority = comps.path.isEmpty && comps.query == nil
+                if isBareProxyAuthority && (hasUserInfo || hasExplicitPort) {
+                    if (try? ManualProxyConfiguration.parse(link: trimmed)) != nil {
+                        return .nodes
+                    }
+                }
+            }
+            return .subscriptionURL
+        }
+
+        if (try? ManualProxyConfiguration.parseFlexible(trimmed)) != nil {
+            return .nodes
+        }
+        if !trimmed.contains("://"),
+           let data = decodeBase64Flexible(trimmed),
+           let str = String(data: data, encoding: .utf8),
+           str.contains("://")
+        {
+            return .nodes
+        }
+        return .subscriptionURL
+    }
+
+    static func parseBulkText(
+        _ raw: String,
+        defaultManualKind: ManualProxyConfiguration.Kind = .socks5
+    ) -> ProxyBulkParseResult {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ProxyBulkParseResult(nodes: [], skippedLines: []) }
+
+        if trimmed.contains("proxies:") {
+            let yamlNodes = parseClashYAML(trimmed)
+            if !yamlNodes.isEmpty {
+                return ProxyBulkParseResult(nodes: yamlNodes, skippedLines: [])
+            }
+        }
+
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            let jsonNodes = parseSingBoxJSON(trimmed)
+            if !jsonNodes.isEmpty {
+                return ProxyBulkParseResult(nodes: jsonNodes, skippedLines: [])
+            }
+        }
+
+        let decoded: String
+        if !trimmed.contains("://"),
+           !trimmed.contains("\n"),
+           !trimmed.contains(":"),
+           let data = decodeBase64Flexible(trimmed),
+           let str = String(data: data, encoding: .utf8),
+           str.contains("://")
+        {
+            decoded = str
+        } else if !trimmed.contains("://"),
+                  !trimmed.contains(":"),
+                  let data = decodeBase64Flexible(trimmed.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")),
+                  let str = String(data: data, encoding: .utf8),
+                  str.contains("://")
+        {
+            decoded = str
+        } else {
+            decoded = trimmed
+        }
+
+        var nodes: [ProxyNode] = []
+        var skipped: [String] = []
+        for rawLine in decoded.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("//") { continue }
+            if let node = parseShareLink(line) {
+                nodes.append(node)
+            } else if let manual = try? ManualProxyConfiguration.parseFlexible(line, defaultKind: defaultManualKind),
+                      let node = try? manual.makeNode()
+            {
+                nodes.append(node)
+            } else {
+                skipped.append(line)
+            }
+        }
+        return ProxyBulkParseResult(nodes: nodes, skippedLines: skipped)
+    }
+
     // MARK: - Fetch & Parse
 
     static func fetchAndParse(urlString: String, isLocalFile: Bool = false) async throws -> [ProxyNode] {
@@ -112,6 +235,13 @@ enum ProxySubscriptionParser {
             }
         }
 
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            let jsonNodes = parseSingBoxJSON(trimmed)
+            if !jsonNodes.isEmpty {
+                return jsonNodes
+            }
+        }
+
         // Try base64 decode if no scheme markers present
         let decoded: String
         if !trimmed.contains("://"), let data = decodeBase64Flexible(trimmed),
@@ -132,21 +262,24 @@ enum ProxySubscriptionParser {
     // MARK: - Share Link Parsers
 
     static func parseShareLink(_ line: String) -> ProxyNode? {
-        if line.hasPrefix("vless://") {
+        let lower = line.lowercased()
+        if lower.hasPrefix("vless://") {
             return parseVLESS(line)
-        } else if line.hasPrefix("vmess://") {
+        } else if lower.hasPrefix("vmess://") {
             return parseVMess(line)
-        } else if line.hasPrefix("trojan://") {
+        } else if lower.hasPrefix("trojan://") {
             return parseTrojan(line)
-        } else if line.hasPrefix("ss://") {
+        } else if lower.hasPrefix("ss://") {
             return parseShadowsocks(line)
-        } else if line.hasPrefix("hysteria2://") || line.hasPrefix("hy2://") {
+        } else if lower.hasPrefix("hysteria2://") || lower.hasPrefix("hy2://") {
             return parseHysteria2(line)
-        } else if line.hasPrefix("anytls://") {
+        } else if lower.hasPrefix("anytls://") {
             return parseAnyTLS(line)
-        } else if line.hasPrefix("socks5://") || line.hasPrefix("socks://") {
+        } else if lower.hasPrefix("tuic://") {
+            return parseTUIC(line)
+        } else if lower.hasPrefix("socks5://") || lower.hasPrefix("socks5h://") || lower.hasPrefix("socks://") {
             return parseSocksOrHTTP(line, protocolType: .socks5)
-        } else if line.hasPrefix("http://") || line.hasPrefix("https://") {
+        } else if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             return parseSocksOrHTTP(line, protocolType: .http)
         }
         return nil
@@ -206,6 +339,12 @@ enum ProxySubscriptionParser {
         let tls = (json["tls"] as? String)?.lowercased() == "tls"
         let net = (json["net"] as? String)?.lowercased() ?? "tcp"
 
+        let alpnRaw = (json["alpn"] as? String)?.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let skipCert = (json["allowInsecure"] as? Bool == true)
+            || ((json["allowInsecure"] as? Int) == 1)
+            || ((json["allowInsecure"] as? String) == "1")
+            || ((json["allowInsecure"] as? String)?.lowercased() == "true")
+
         return ProxyNode(
             name: (name?.isEmpty == false ? name! : "\(host):\(port)"),
             protocolType: .vmess,
@@ -216,7 +355,8 @@ enum ProxySubscriptionParser {
             network: net,
             tlsEnabled: tls,
             serverName: json["sni"] as? String ?? json["host"] as? String,
-            allowInsecure: false,
+            allowInsecure: skipCert,
+            alpn: alpnRaw?.isEmpty == false ? alpnRaw : nil,
             fingerprint: json["fp"] as? String,
             wsPath: json["path"] as? String,
             wsHost: json["host"] as? String
@@ -255,7 +395,21 @@ enum ProxySubscriptionParser {
         let withoutScheme = String(link.dropFirst("ss://".count))
         let parts = withoutScheme.split(separator: "#", maxSplits: 1)
         let name = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? "") : ""
-        let mainPart = String(parts[0]).split(separator: "?", maxSplits: 1)[0]
+        let mainAndQuery = String(parts[0]).split(separator: "?", maxSplits: 1)
+        let mainPart = mainAndQuery[0]
+        var pluginName: String?
+        var pluginOpts: String?
+        if mainAndQuery.count > 1,
+           let comps = URLComponents(string: "ss://dummy?\(mainAndQuery[1])"),
+           let pluginParam = queryDict(comps)["plugin"]?.removingPercentEncoding,
+           !pluginParam.isEmpty
+        {
+            let pluginParts = pluginParam.split(separator: ";", maxSplits: 1)
+            pluginName = String(pluginParts[0])
+            if pluginParts.count > 1 {
+                pluginOpts = String(pluginParts[1])
+            }
+        }
 
         let userHost = mainPart.split(separator: "@", maxSplits: 1)
         var method = ""
@@ -303,7 +457,9 @@ enum ProxySubscriptionParser {
             server: host,
             port: port,
             password: password,
-            method: method
+            method: method,
+            plugin: pluginName,
+            pluginOpts: pluginOpts
         )
     }
 
@@ -358,23 +514,285 @@ enum ProxySubscriptionParser {
         )
     }
 
+    private static func parseTUIC(_ link: String) -> ProxyNode? {
+        guard let comps = URLComponents(string: link),
+              let host = comps.host, !host.isEmpty
+        else { return nil }
+
+        let port = comps.port ?? 443
+        let uuid = comps.user ?? ""
+        let password = comps.password ?? ""
+        guard !uuid.isEmpty else { return nil }
+        let query = queryDict(comps)
+        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+
+        return ProxyNode(
+            name: name.isEmpty ? "\(host):\(port)" : name,
+            protocolType: .tuic,
+            server: host,
+            port: port,
+            password: password.isEmpty ? nil : password,
+            uuid: uuid,
+            tlsEnabled: true,
+            serverName: query["sni"],
+            allowInsecure: query["allow_insecure"] == "1" || query["insecure"] == "1" || query["allowInsecure"] == "1",
+            alpn: query["alpn"]?.split(separator: ",").map(String.init),
+            congestionControl: query["congestion_control"] ?? "bbr",
+            udpRelayMode: query["udp_relay_mode"] ?? "native"
+        )
+    }
+
     private static func parseSocksOrHTTP(_ link: String, protocolType: ProxyProtocol) -> ProxyNode? {
         guard let comps = URLComponents(string: link),
               let host = comps.host, !host.isEmpty
         else { return nil }
-        let defaultPort = protocolType == .socks5 ? 1080 : (comps.scheme == "https" ? 443 : 8080)
+        let scheme = comps.scheme?.lowercased()
+        let defaultPort = protocolType == .socks5 ? 1080 : (scheme == "https" ? 443 : 8080)
         let port = comps.port ?? defaultPort
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
+        let query = queryDict(comps)
 
         return ProxyNode(
             name: name.isEmpty ? "\(host):\(port)" : name,
             protocolType: protocolType,
             server: host,
             port: port,
-            username: comps.user,
-            password: comps.password,
-            tlsEnabled: comps.scheme == "https"
+            username: comps.user?.isEmpty == true ? nil : comps.user,
+            password: comps.password?.isEmpty == true ? nil : comps.password,
+            tlsEnabled: protocolType == .http && scheme == "https",
+            serverName: query["sni"],
+            allowInsecure: query["allowInsecure"] == "1" || query["insecure"] == "1"
         )
+    }
+
+    // MARK: - sing-box JSON Parser
+
+    static func parseSingBoxJSON(_ raw: String) -> [ProxyNode] {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+
+        var rawOutbounds: [[String: Any]] = []
+        if let root = obj as? [String: Any] {
+            if let list = root["outbounds"] as? [[String: Any]] {
+                rawOutbounds = list
+            } else if root["type"] is String {
+                rawOutbounds = [root]
+            }
+        } else if let list = obj as? [[String: Any]] {
+            rawOutbounds = list
+        }
+
+        let ignoredTypes: Set<String> = ["direct", "block", "dns", "selector", "urltest"]
+        return rawOutbounds.compactMap { outbound -> ProxyNode? in
+            guard let type = (outbound["type"] as? String)?.lowercased(),
+                  !ignoredTypes.contains(type)
+            else { return nil }
+            return singBoxOutboundToNode(outbound)
+        }
+    }
+
+    private static func singBoxOutboundToNode(_ dict: [String: Any]) -> ProxyNode? {
+        guard let type = (dict["type"] as? String)?.lowercased() else { return nil }
+        let tag = (dict["tag"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let server = dict["server"] as? String ?? ""
+        let port = dict["server_port"] as? Int ?? 443
+        let fallbackName = server.isEmpty ? type.uppercased() : "\(server):\(port)"
+        let name = (tag?.isEmpty == false) ? tag! : fallbackName
+
+        let tlsDict = dict["tls"] as? [String: Any]
+        let tlsEnabled = (tlsDict?["enabled"] as? Bool) ?? false
+        let sni = tlsDict?["server_name"] as? String
+        let insecure = (tlsDict?["insecure"] as? Bool) ?? false
+        let alpn = tlsDict?["alpn"] as? [String]
+        let utls = tlsDict?["utls"] as? [String: Any]
+        let fp = utls?["fingerprint"] as? String
+        let reality = tlsDict?["reality"] as? [String: Any]
+        let pbk = reality?["public_key"] as? String
+        let sid = reality?["short_id"] as? String
+
+        let transport = dict["transport"] as? [String: Any]
+        let network = transport?["type"] as? String
+        let wsPath = transport?["path"] as? String
+        let wsHost = (transport?["headers"] as? [String: Any])?["Host"] as? String
+            ?? (transport?["host"] as? [String])?.first
+        let grpcService = transport?["service_name"] as? String
+
+        switch type {
+        case "socks":
+            guard !server.isEmpty else { return nil }
+            let uot = (dict["udp_over_tcp"] as? Bool) ?? ((dict["udp_over_tcp"] as? [String: Any])?["enabled"] as? Bool)
+            return ProxyNode(
+                name: name,
+                protocolType: .socks5,
+                server: server,
+                port: port,
+                username: dict["username"] as? String,
+                password: dict["password"] as? String,
+                socksVersion: dict["version"] as? String,
+                udpOverTCP: uot == true ? true : nil
+            )
+        case "http":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .http,
+                server: server,
+                port: port,
+                username: dict["username"] as? String,
+                password: dict["password"] as? String,
+                tlsEnabled: tlsEnabled,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                httpPath: dict["path"] as? String,
+                httpHeaders: dict["headers"] as? [String: String]
+            )
+        case "shadowsocks":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .shadowsocks,
+                server: server,
+                port: port,
+                password: dict["password"] as? String,
+                method: dict["method"] as? String,
+                plugin: dict["plugin"] as? String,
+                pluginOpts: dict["plugin_opts"] as? String
+            )
+        case "vless":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .vless,
+                server: server,
+                port: port,
+                uuid: dict["uuid"] as? String,
+                flow: dict["flow"] as? String,
+                network: network ?? "tcp",
+                tlsEnabled: tlsEnabled || pbk != nil,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                realityPublicKey: pbk,
+                realityShortId: sid,
+                fingerprint: fp,
+                wsPath: wsPath,
+                wsHost: wsHost,
+                grpcServiceName: grpcService
+            )
+        case "vmess":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .vmess,
+                server: server,
+                port: port,
+                uuid: dict["uuid"] as? String,
+                method: dict["security"] as? String ?? "auto",
+                network: network ?? "tcp",
+                tlsEnabled: tlsEnabled,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                fingerprint: fp,
+                wsPath: wsPath,
+                wsHost: wsHost,
+                grpcServiceName: grpcService
+            )
+        case "trojan":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .trojan,
+                server: server,
+                port: port,
+                password: dict["password"] as? String,
+                network: network ?? "tcp",
+                tlsEnabled: true,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                fingerprint: fp,
+                wsPath: wsPath,
+                wsHost: wsHost,
+                grpcServiceName: grpcService
+            )
+        case "hysteria2":
+            guard !server.isEmpty else { return nil }
+            let obfs = dict["obfs"] as? [String: Any]
+            let portsRange = (dict["server_ports"] as? [String])?.first
+            return ProxyNode(
+                name: name,
+                protocolType: .hysteria2,
+                server: server,
+                port: port,
+                password: dict["password"] as? String,
+                tlsEnabled: true,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                portsRange: portsRange,
+                upMbps: dict["up_mbps"] as? Int,
+                downMbps: dict["down_mbps"] as? Int,
+                obfsType: obfs?["type"] as? String,
+                obfsPassword: obfs?["password"] as? String
+            )
+        case "anytls":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .anytls,
+                server: server,
+                port: port,
+                password: dict["password"] as? String,
+                tlsEnabled: true,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                fingerprint: fp
+            )
+        case "tuic":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .tuic,
+                server: server,
+                port: port,
+                password: dict["password"] as? String,
+                uuid: dict["uuid"] as? String,
+                tlsEnabled: true,
+                serverName: sni,
+                allowInsecure: insecure,
+                alpn: alpn,
+                congestionControl: dict["congestion_control"] as? String,
+                udpRelayMode: dict["udp_relay_mode"] as? String
+            )
+        case "mieru":
+            guard !server.isEmpty else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .mieru,
+                server: server,
+                port: port,
+                username: dict["username"] as? String,
+                password: dict["password"] as? String,
+                portsRange: (dict["server_ports"] as? [String])?.first,
+                mieruTransport: dict["transport"] as? String,
+                mieruMultiplexing: dict["multiplexing"] as? String
+            )
+        default:
+            guard let prettyData = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
+                  let rawJSON = String(data: prettyData, encoding: .utf8)
+            else { return nil }
+            return ProxyNode(
+                name: name,
+                protocolType: .customSingBoxJSON,
+                server: server,
+                port: port,
+                rawOutboundJSON: rawJSON
+            )
+        }
     }
 
     // MARK: - Clash YAML Parser (Nodes Only)
@@ -685,6 +1103,20 @@ enum ProxySubscriptionParser {
                 downMbps: parseMbps(dict["down"]),
                 obfsType: dict["obfs"],
                 obfsPassword: dict["obfs-password"]
+            )
+        case "tuic":
+            return ProxyNode(
+                name: name,
+                protocolType: .tuic,
+                server: server,
+                port: port,
+                password: dict["password"],
+                uuid: dict["uuid"],
+                tlsEnabled: true,
+                serverName: sni,
+                allowInsecure: skipCert,
+                congestionControl: dict["congestion-controller"] ?? dict["congestion-control"] ?? "bbr",
+                udpRelayMode: dict["udp-relay-mode"] ?? "native"
             )
         default:
             return nil

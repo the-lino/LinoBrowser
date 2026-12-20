@@ -206,7 +206,12 @@ class SettingsStore: ObservableObject {
     private let pinchToZoomPageEnabledKey = "settings.zoom.pinchToZoomPageEnabled"
     private let siteZoomLevelsKey = "settings.zoom.siteZoomLevels"
     private let proxySubscriptionsKey = "settings.proxy.subscriptions"
+    private let customProxyNodesKey = "settings.proxy.customNodes"
     private let savedProxiesKey = "settings.proxy.savedProxies"
+    private let proxyBypassLocalNetworksKey = "settings.proxy.bypassLocalNetworks"
+    private let proxyBypassRulesKey = "settings.proxy.bypassRules"
+    private let proxyDecoupledMigrationKey = "settings.proxy.decoupledMigrationV1"
+    private let proxyDedupMigrationKey = "settings.proxy.dedupMigrationV2"
     private let agentInterfaceEnabledKey = "settings.agent.enabled"
     private let agentEdgeGlowEnabledKey = "settings.agent.edgeGlowEnabled"
     private let agentDefaultSpaceModeKey = "settings.agent.defaultSpaceMode"
@@ -347,22 +352,43 @@ class SettingsStore: ObservableObject {
         didSet { saveCodable(proxySubscriptions, forKey: proxySubscriptionsKey) }
     }
 
-    @Published var savedProxies: [SavedProxyProfile] {
+    @Published var customProxyNodes: [ProxyNode] {
         didSet {
-            saveCodable(savedProxies, forKey: savedProxiesKey)
-            notifySpacesUsingSavedProxies()
+            saveCodable(customProxyNodes, forKey: customProxyNodesKey)
+            // Latency/exit-IP test results don't affect routing; don't reconfigure every proxied tab for them.
+            guard oldValue.map(\.withoutTestResults) != customProxyNodes.map(\.withoutTestResults) else { return }
+            notifySpacesAffectedByProxyConfigChange()
         }
     }
 
-    private func notifySpacesUsingSavedProxies() {
+    @Published var savedProxies: [SavedProxyProfile] {
+        didSet {
+            saveCodable(savedProxies, forKey: savedProxiesKey)
+            notifySpacesAffectedByProxyConfigChange()
+        }
+    }
+
+    @Published var proxyBypassLocalNetworks: Bool {
+        didSet {
+            defaults.set(proxyBypassLocalNetworks, forKey: proxyBypassLocalNetworksKey)
+            notifySpacesAffectedByProxyConfigChange()
+        }
+    }
+
+    @Published var proxyBypassRules: [String] {
+        didSet {
+            defaults.set(proxyBypassRules, forKey: proxyBypassRulesKey)
+            notifySpacesAffectedByProxyConfigChange()
+        }
+    }
+
+    private func notifySpacesAffectedByProxyConfigChange() {
         cacheLock.lock()
         let cachedSpaces = environmentSettingsCache
         cacheLock.unlock()
 
-        for (spaceId, env) in cachedSpaces where env.isIsolationEnabled {
-            if case .savedProxy = env.proxyBinding {
-                notifySpaceEnvironmentSettingsChanged(for: spaceId)
-            }
+        for (spaceId, env) in cachedSpaces where env.proxyBinding.requiresSingBox {
+            notifySpaceEnvironmentSettingsChanged(for: spaceId)
         }
     }
 
@@ -493,8 +519,12 @@ class SettingsStore: ObservableObject {
         siteZoomLevels = Self.loadCodable([String: Double].self, key: siteZoomLevelsKey) ?? [:]
         proxySubscriptions =
             Self.loadCodable([ProxySubscription].self, key: proxySubscriptionsKey) ?? []
+        customProxyNodes =
+            Self.loadCodable([ProxyNode].self, key: customProxyNodesKey) ?? []
         savedProxies =
             Self.loadCodable([SavedProxyProfile].self, key: savedProxiesKey) ?? []
+        proxyBypassLocalNetworks = defaults.object(forKey: proxyBypassLocalNetworksKey) as? Bool ?? true
+        proxyBypassRules = defaults.stringArray(forKey: proxyBypassRulesKey) ?? []
         agentInterfaceEnabled = defaults.object(forKey: agentInterfaceEnabledKey) as? Bool ?? true
         agentEdgeGlowEnabled = defaults.object(forKey: agentEdgeGlowEnabledKey) as? Bool ?? true
         if let rawMode = defaults.string(forKey: agentDefaultSpaceModeKey) {
@@ -507,6 +537,106 @@ class SettingsStore: ObservableObject {
         } else {
             agentDefaultSpaceMode = .ask
         }
+
+        migrateProxySettingsIfNeeded()
+        deduplicateLegacySubscriptionNodesIfNeeded()
+    }
+
+    /// Removes custom node entries that were accidentally duplicated from subscription nodes during V1 migration
+    /// (same UUID as a subscription node), re-pointing any Space binding cleanly back to the subscription node.
+    func deduplicateLegacySubscriptionNodesIfNeeded(userDefaults: UserDefaults? = nil) {
+        let store = userDefaults ?? defaults
+        guard !store.bool(forKey: proxyDedupMigrationKey) else { return }
+
+        let subNodesById = Dictionary(
+            proxySubscriptions.flatMap(\.nodes).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let duplicateIDs = Set(customProxyNodes.map(\.id)).intersection(subNodesById.keys)
+
+        if !duplicateIDs.isEmpty {
+            let prefix = "settings.container."
+            let suffix = ".environment"
+            let decoder = JSONDecoder()
+            let encoder = JSONEncoder()
+            for key in store.dictionaryRepresentation().keys where key.hasPrefix(prefix) && key.hasSuffix(suffix) {
+                guard let data = store.data(forKey: key),
+                      var env = try? decoder.decode(SpaceEnvironmentSettings.self, from: data),
+                      case .customNode(let nodeId) = env.proxyBinding,
+                      duplicateIDs.contains(nodeId),
+                      let subNode = subNodesById[nodeId]
+                else { continue }
+
+                env.proxyBinding = .node(subNode)
+                if let encoded = try? encoder.encode(env) {
+                    store.set(encoded, forKey: key)
+                }
+            }
+
+            customProxyNodes.removeAll { duplicateIDs.contains($0.id) }
+        }
+
+        store.set(true, forKey: proxyDedupMigrationKey)
+    }
+
+    /// One-time idempotent migration when decoupling per-Space proxy binding from fingerprint isolation:
+    /// 1. Any legacy Space with `isIsolationEnabled == false` had its proxy inactive before; reset it to `.system`
+    ///    so upgrading never unexpectedly activates an old stale proxy.
+    /// 2. Any legacy `SavedProxyProfile` without `preHop` is promoted into `customProxyNodes` and its Space
+    ///    bindings are re-pointed to `.customNode(nodeId)`.
+    func migrateProxySettingsIfNeeded(userDefaults: UserDefaults? = nil) {
+        let store = userDefaults ?? defaults
+        guard !store.bool(forKey: proxyDecoupledMigrationKey) else { return }
+
+        var migratedProfileToNode: [UUID: UUID] = [:]
+        var updatedCustomNodes = customProxyNodes
+        var remainingChains: [SavedProxyProfile] = []
+        for profile in savedProxies {
+            if profile.preHop == nil {
+                var node = profile.primaryNode
+                if !profile.name.isEmpty {
+                    node.name = profile.name
+                }
+                if !updatedCustomNodes.contains(where: { $0.id == node.id }) {
+                    updatedCustomNodes.append(node)
+                }
+                migratedProfileToNode[profile.id] = node.id
+            } else {
+                remainingChains.append(profile)
+            }
+        }
+
+        let prefix = "settings.container."
+        let suffix = ".environment"
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        for key in store.dictionaryRepresentation().keys where key.hasPrefix(prefix) && key.hasSuffix(suffix) {
+            guard let data = store.data(forKey: key),
+                  var env = try? decoder.decode(SpaceEnvironmentSettings.self, from: data)
+            else { continue }
+
+            var changed = false
+            if !env.isIsolationEnabled, env.proxyBinding != .system {
+                env.proxyBinding = .system
+                changed = true
+            } else if case .savedProxy(let profileId) = env.proxyBinding,
+                      let migratedNodeId = migratedProfileToNode[profileId]
+            {
+                env.proxyBinding = .customNode(migratedNodeId)
+                changed = true
+            }
+
+            if changed, let encoded = try? encoder.encode(env) {
+                store.set(encoded, forKey: key)
+            }
+        }
+
+        if !migratedProfileToNode.isEmpty {
+            customProxyNodes = updatedCustomNodes
+            savedProxies = remainingChains
+        }
+
+        store.set(true, forKey: proxyDecoupledMigrationKey)
     }
 
     // MARK: - Per-container helpers
@@ -622,50 +752,174 @@ class SettingsStore: ObservableObject {
         objectWillChange.send()
     }
 
-    private var inFlightTimezoneResolutions: Set<UUID> = []
+    enum SpaceEnvironmentApplyAction: Equatable {
+        case none
+        case applyWithoutReload
+        case applyAndReloadTabs
+        case applyAndResolveTimezoneThenReloadTabs
+    }
 
-    func resolveProxyTimezoneIfNeeded(for containerId: UUID) {
+    static func environmentApplyAction(
+        from previous: SpaceEnvironmentSettings,
+        to updated: SpaceEnvironmentSettings
+    ) -> SpaceEnvironmentApplyAction {
+        guard updated != previous else { return .none }
+
+        let proxyChanged = updated.proxyBinding != previous.proxyBinding
+        let isolationChanged = updated.isIsolationEnabled != previous.isIsolationEnabled
+
+        guard updated.isIsolationEnabled else {
+            // Turning isolation off must reload live tabs to strip injected fingerprint scripts;
+            // otherwise (proxy-only changes with isolation off) switch proxy without reloading tabs.
+            return isolationChanged ? .applyAndReloadTabs : .applyWithoutReload
+        }
+
+        let needsProxyTimezoneResolution: Bool = {
+            if case .followProxy = updated.timezoneMode {
+                return updated.resolvedProxyTimezone == nil
+            }
+            return false
+        }()
+
+        if proxyChanged || isolationChanged {
+            return needsProxyTimezoneResolution
+                ? .applyAndResolveTimezoneThenReloadTabs
+                : .applyAndReloadTabs
+        }
+
+        let environmentRuntimeChanged =
+            updated.devicePresetId != previous.devicePresetId
+            || updated.timezoneMode != previous.timezoneMode
+            || updated.languageMode != previous.languageMode
+            || updated.fontIsolationEnabled != previous.fontIsolationEnabled
+            || updated.preventWebRTCLeak != previous.preventWebRTCLeak
+            || updated.effectiveTimezone != previous.effectiveTimezone
+            || updated.effectiveLanguages != previous.effectiveLanguages
+
+        return environmentRuntimeChanged ? .applyAndReloadTabs : .applyWithoutReload
+    }
+
+    private struct TimezoneResolutionEntry {
+        let token: UUID
+        let binding: SpaceProxyBinding
+        var reloadTabs: Bool
+        let task: Task<Void, Never>
+    }
+
+    private var timezoneResolutionTasks: [UUID: TimezoneResolutionEntry] = [:]
+
+    func applyEnvironmentSettings(_ updated: SpaceEnvironmentSettings, for containerId: UUID) {
+        let previous = environmentSettings(for: containerId)
+        let action = Self.environmentApplyAction(from: previous, to: updated)
+        guard action != .none else { return }
+
+        setEnvironmentSettings(updated, for: containerId)
+
+        switch action {
+        case .none:
+            return
+        case .applyWithoutReload:
+            if !updated.isIsolationEnabled || updated.proxyBinding != previous.proxyBinding {
+                cancelTimezoneResolution(for: containerId)
+            }
+            notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: false)
+        case .applyAndReloadTabs:
+            cancelTimezoneResolution(for: containerId)
+            notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: true)
+        case .applyAndResolveTimezoneThenReloadTabs:
+            notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: false)
+            resolveProxyTimezoneIfNeeded(for: containerId, reloadTabs: true)
+        }
+    }
+
+    private func cancelTimezoneResolution(for containerId: UUID) {
+        cacheLock.lock()
+        let existing = timezoneResolutionTasks.removeValue(forKey: containerId)
+        cacheLock.unlock()
+        existing?.task.cancel()
+    }
+
+    func resolveProxyTimezoneIfNeeded(for containerId: UUID, reloadTabs: Bool = false) {
         let current = environmentSettings(for: containerId)
         guard current.isIsolationEnabled,
               case .followProxy = current.timezoneMode,
               current.resolvedProxyTimezone == nil
         else {
+            if reloadTabs {
+                notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: true)
+            }
             return
         }
 
-        cacheLock.lock()
-        let alreadyInFlight = inFlightTimezoneResolutions.contains(containerId)
-        if !alreadyInFlight {
-            inFlightTimezoneResolutions.insert(containerId)
-        }
-        cacheLock.unlock()
-        guard !alreadyInFlight else { return }
-
         let binding = current.proxyBinding
+        let token = UUID()
+
+        cacheLock.lock()
+        if var existing = timezoneResolutionTasks[containerId], existing.binding == binding {
+            if reloadTabs && !existing.reloadTabs {
+                existing.reloadTabs = true
+                timezoneResolutionTasks[containerId] = existing
+            }
+            cacheLock.unlock()
+            return
+        }
+        let staleTask = timezoneResolutionTasks.removeValue(forKey: containerId)?.task
+        cacheLock.unlock()
+        staleTask?.cancel()
+
+        let customNodes = customProxyNodes
         let saved = savedProxies
-        Task {
-            let result = await SingBoxManager.shared.testConnection(for: binding, savedProxies: saved)
+        let task = Task {
+            let result = await SingBoxManager.shared.testConnection(
+                for: binding,
+                customNodes: customNodes,
+                savedProxies: saved
+            )
             await MainActor.run {
                 self.cacheLock.lock()
-                self.inFlightTimezoneResolutions.remove(containerId)
+                guard let entry = self.timezoneResolutionTasks[containerId], entry.token == token else {
+                    self.cacheLock.unlock()
+                    return
+                }
+                self.timezoneResolutionTasks.removeValue(forKey: containerId)
+                let shouldReload = entry.reloadTabs
                 self.cacheLock.unlock()
 
-                guard let result, let timezone = result.timezone, !timezone.isEmpty else { return }
+                guard !Task.isCancelled else { return }
+
                 var latest = self.environmentSettings(for: containerId)
                 guard latest.isIsolationEnabled,
-                      case .followProxy = latest.timezoneMode,
-                      latest.resolvedProxyTimezone == nil,
                       latest.proxyBinding == binding
                 else {
                     return
                 }
-                latest.resolvedProxyTimezone = timezone
-                latest.resolvedProxyCountryCode = result.countryCode
-                self.setEnvironmentSettings(latest, for: containerId)
-                // Never force-reload live tabs when background GeoIP finishes, or active OAuth/verification flows break.
-                self.notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: false)
+
+                if case .followProxy = latest.timezoneMode,
+                   latest.resolvedProxyTimezone == nil,
+                   let result,
+                   let timezone = result.timezone,
+                   !timezone.isEmpty
+                {
+                    latest.resolvedProxyTimezone = timezone
+                    latest.resolvedProxyCountryCode = result.countryCode
+                    self.setEnvironmentSettings(latest, for: containerId)
+                    // Only reload live tabs when triggered by an explicit proxy/container switch;
+                    // passive background GeoIP keeps reloadTabs == false so OAuth/verification flows don't break.
+                    self.notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: shouldReload)
+                } else if shouldReload {
+                    self.notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: true)
+                }
             }
         }
+
+        cacheLock.lock()
+        timezoneResolutionTasks[containerId] = TimezoneResolutionEntry(
+            token: token,
+            binding: binding,
+            reloadTabs: reloadTabs,
+            task: task
+        )
+        cacheLock.unlock()
     }
 
     func notifySpaceEnvironmentSettingsChanged(for containerId: UUID, reloadTabs: Bool = false) {

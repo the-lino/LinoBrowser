@@ -1,6 +1,74 @@
 import AppKit
+import Combine
 import Foundation
 import Network
+
+@MainActor
+final class ProxyRuntimeStatusStore: ObservableObject {
+    static let shared = ProxyRuntimeStatusStore()
+
+    @Published private(set) var statuses: [UUID: SpaceProxyRuntimeStatus] = [:]
+
+    func status(for spaceId: UUID) -> SpaceProxyRuntimeStatus {
+        statuses[spaceId] ?? .system
+    }
+
+    func update(for spaceId: UUID, status: SpaceProxyRuntimeStatus) {
+        if statuses[spaceId] != status {
+            statuses[spaceId] = status
+        }
+    }
+
+    func remove(for spaceId: UUID) {
+        statuses.removeValue(forKey: spaceId)
+    }
+}
+
+private final class BoundedStderrCapture {
+    private let lock = NSLock()
+    private let pipe = Pipe()
+    private var buffer = Data()
+    private let maxBytes = 4096
+
+    var fileHandleForWriting: FileHandle { pipe.fileHandleForWriting }
+
+    init() {
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            self?.append(chunk)
+        }
+    }
+
+    private func append(_ chunk: Data) {
+        lock.lock()
+        buffer.append(chunk)
+        if buffer.count > maxBytes {
+            buffer = buffer.suffix(maxBytes)
+        }
+        lock.unlock()
+    }
+
+    func text() -> String {
+        lock.lock()
+        let copy = buffer
+        lock.unlock()
+        return String(data: copy, encoding: .utf8) ?? ""
+    }
+
+    func close() {
+        pipe.fileHandleForReading.readabilityHandler = nil
+        try? pipe.fileHandleForReading.close()
+        try? pipe.fileHandleForWriting.close()
+    }
+
+    deinit {
+        close()
+    }
+}
 
 final class SingBoxManager {
     static let shared = SingBoxManager()
@@ -13,7 +81,11 @@ final class SingBoxManager {
         let binding: SpaceProxyBinding
         let configFingerprint: Data
         let savedProxies: [SavedProxyProfile]
+        let customNodes: [ProxyNode]
+        let bypassLocalNetworks: Bool
+        let bypassRules: [String]
         let physicalInterface: String?
+        let stderrCapture: BoundedStderrCapture
     }
 
     private let lock = NSLock()
@@ -136,7 +208,10 @@ final class SingBoxManager {
             guard !terminating, !snapshot.isEmpty else { return }
 
             for (spaceId, instance) in snapshot {
+                let latestCustomNodes = SettingsStore.shared.customProxyNodes
                 let latestProxies = SettingsStore.shared.savedProxies
+                let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
+                let bypassRules = SettingsStore.shared.proxyBypassRules
                 let expectedIface: String?
                 if case .direct(let bypass) = instance.binding, bypass {
                     expectedIface = self.activePhysicalInterface()
@@ -151,7 +226,10 @@ final class SingBoxManager {
                     if let newPort = self.ensureProxyPort(
                         for: spaceId,
                         binding: instance.binding,
+                        customNodes: latestCustomNodes,
                         savedProxies: latestProxies,
+                        bypassLocalNetworks: bypassLocal,
+                        bypassRules: bypassRules,
                         preferredPort: instance.port,
                         forceRestart: true
                     ) {
@@ -189,7 +267,10 @@ final class SingBoxManager {
     func runningPortIfMatching(
         for spaceId: UUID,
         binding: SpaceProxyBinding,
-        savedProxies: [SavedProxyProfile]? = nil
+        customNodes: [ProxyNode]? = nil,
+        savedProxies: [SavedProxyProfile]? = nil,
+        bypassLocalNetworks: Bool? = nil,
+        bypassRules: [String]? = nil
     ) -> Int? {
         lock.lock()
         let existing = instances[spaceId]
@@ -211,20 +292,68 @@ final class SingBoxManager {
             return nil
         }
 
-        if let savedProxies, existing.savedProxies != savedProxies {
+        let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
+        let resolvedSavedProxies = savedProxies ?? existing.savedProxies
+        let resolvedBypassLocal = bypassLocalNetworks ?? SettingsStore.shared.proxyBypassLocalNetworks
+        let resolvedBypassRules = bypassRules ?? SettingsStore.shared.proxyBypassRules
+
+        // Hot path (every navigation / favicon fetch): same inputs as launch means same config, skip rebuilding JSON.
+        if resolvedSavedProxies == existing.savedProxies,
+           resolvedBypassLocal == existing.bypassLocalNetworks,
+           resolvedBypassRules == existing.bypassRules,
+           resolvedCustomNodes == existing.customNodes
+        {
+            return existing.port
+        }
+
+        if let expectedFingerprint = try? SingBoxConfigBuilder.buildConfigData(
+            listenPort: 0,
+            binding: binding,
+            customNodes: resolvedCustomNodes,
+            savedProxies: resolvedSavedProxies,
+            physicalInterface: physicalIface,
+            bypassLocalNetworks: resolvedBypassLocal,
+            bypassRules: resolvedBypassRules
+        ) {
+            guard existing.configFingerprint == expectedFingerprint else {
+                return nil
+            }
+        } else if let savedProxies, existing.savedProxies != savedProxies {
             return nil
         }
 
         return existing.port
     }
 
+    func latestError(for spaceId: UUID) -> ProxyDiagnosticError? {
+        lock.lock()
+        let errText = instances[spaceId]?.stderrCapture.text() ?? ""
+        lock.unlock()
+        guard !errText.isEmpty else { return nil }
+        return Self.classifyError(urlError: nil, httpStatus: nil, stderr: errText)
+    }
+
     func ensureProxyPortAsync(
         for spaceId: UUID,
         binding: SpaceProxyBinding,
+        customNodes: [ProxyNode]? = nil,
         savedProxies: [SavedProxyProfile],
+        bypassLocalNetworks: Bool? = nil,
+        bypassRules: [String]? = nil,
         completion: @escaping (Int?) -> Void
     ) {
-        if let port = runningPortIfMatching(for: spaceId, binding: binding, savedProxies: savedProxies) {
+        let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
+        let resolvedBypassLocal = bypassLocalNetworks ?? SettingsStore.shared.proxyBypassLocalNetworks
+        let resolvedBypassRules = bypassRules ?? SettingsStore.shared.proxyBypassRules
+
+        if let port = runningPortIfMatching(
+            for: spaceId,
+            binding: binding,
+            customNodes: resolvedCustomNodes,
+            savedProxies: savedProxies,
+            bypassLocalNetworks: resolvedBypassLocal,
+            bypassRules: resolvedBypassRules
+        ) {
             completion(port)
             return
         }
@@ -233,7 +362,10 @@ final class SingBoxManager {
             let port = self?.ensureProxyPort(
                 for: spaceId,
                 binding: binding,
-                savedProxies: savedProxies
+                customNodes: resolvedCustomNodes,
+                savedProxies: savedProxies,
+                bypassLocalNetworks: resolvedBypassLocal,
+                bypassRules: resolvedBypassRules
             )
             completion(port)
         }
@@ -242,28 +374,46 @@ final class SingBoxManager {
     func ensureProxyPort(
         for spaceId: UUID,
         binding: SpaceProxyBinding,
+        customNodes: [ProxyNode]? = nil,
         savedProxies: [SavedProxyProfile],
+        bypassLocalNetworks: Bool? = nil,
+        bypassRules: [String]? = nil,
         preferredPort: Int? = nil,
         forceRestart: Bool = false
     ) -> Int? {
         guard binding.requiresSingBox else {
             stopInstance(for: spaceId)
+            updateRuntimeStatus(for: spaceId, status: .system)
             return nil
         }
 
         cleanupOrphanedProcessesIfNeeded()
 
+        let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
+        let resolvedBypassLocal = bypassLocalNetworks ?? SettingsStore.shared.proxyBypassLocalNetworks
+        let resolvedBypassRules = bypassRules ?? SettingsStore.shared.proxyBypassRules
+
         if !forceRestart,
-           let existingPort = runningPortIfMatching(for: spaceId, binding: binding, savedProxies: savedProxies)
+           let existingPort = runningPortIfMatching(
+               for: spaceId,
+               binding: binding,
+               customNodes: resolvedCustomNodes,
+               savedProxies: savedProxies,
+               bypassLocalNetworks: resolvedBypassLocal,
+               bypassRules: resolvedBypassRules
+           )
         {
             return existingPort
         }
 
         stopInstance(for: spaceId)
 
-        guard let binURL = binaryURL,
-              let port = allocatePort(preferring: preferredPort)
-        else {
+        guard let binURL = binaryURL else {
+            updateRuntimeStatus(for: spaceId, status: .failed(.missingBinary))
+            return nil
+        }
+        guard let port = allocatePort(preferring: preferredPort) else {
+            updateRuntimeStatus(for: spaceId, status: .failed(.unknown(L10n.string("Failed to allocate local proxy port"))))
             return nil
         }
 
@@ -274,18 +424,25 @@ final class SingBoxManager {
             physicalIface = nil
         }
 
+        let stderrCapture = BoundedStderrCapture()
         do {
             let fingerprint = try SingBoxConfigBuilder.buildConfigData(
                 listenPort: 0,
                 binding: binding,
+                customNodes: resolvedCustomNodes,
                 savedProxies: savedProxies,
-                physicalInterface: physicalIface
+                physicalInterface: physicalIface,
+                bypassLocalNetworks: resolvedBypassLocal,
+                bypassRules: resolvedBypassRules
             )
             let configData = try SingBoxConfigBuilder.buildConfigData(
                 listenPort: port,
                 binding: binding,
+                customNodes: resolvedCustomNodes,
                 savedProxies: savedProxies,
-                physicalInterface: physicalIface
+                physicalInterface: physicalIface,
+                bypassLocalNetworks: resolvedBypassLocal,
+                bypassRules: resolvedBypassRules
             )
             let configDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lino-singbox", isDirectory: true)
@@ -297,7 +454,7 @@ final class SingBoxManager {
             process.executableURL = binURL
             process.arguments = ["run", "-c", configURL.path]
             process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
+            process.standardError = stderrCapture.fileHandleForWriting
 
             lock.lock()
             let generation = nextGeneration
@@ -319,7 +476,10 @@ final class SingBoxManager {
                 if process.isRunning {
                     process.terminate()
                 }
+                let diag = Self.classifyError(urlError: nil, httpStatus: nil, stderr: stderrCapture.text())
+                stderrCapture.close()
                 try? FileManager.default.removeItem(at: configURL)
+                updateRuntimeStatus(for: spaceId, status: .failed(diag))
                 return nil
             }
 
@@ -332,13 +492,35 @@ final class SingBoxManager {
                 binding: binding,
                 configFingerprint: fingerprint,
                 savedProxies: savedProxies,
-                physicalInterface: physicalIface
+                customNodes: resolvedCustomNodes,
+                bypassLocalNetworks: resolvedBypassLocal,
+                bypassRules: resolvedBypassRules,
+                physicalInterface: physicalIface,
+                stderrCapture: stderrCapture
             )
             lock.unlock()
 
+            if case .direct(let bypass) = binding {
+                if bypass && (physicalIface == nil || physicalIface?.isEmpty == true) {
+                    updateRuntimeStatus(for: spaceId, status: .failed(.noPhysicalInterface))
+                } else {
+                    updateRuntimeStatus(for: spaceId, status: .direct)
+                }
+            } else {
+                updateRuntimeStatus(for: spaceId, status: .connected(exitIP: nil, countryCode: nil, latencyMs: nil))
+            }
+
             return port
         } catch {
+            stderrCapture.close()
+            updateRuntimeStatus(for: spaceId, status: .failed(.invalidConfig(error.localizedDescription)))
             return nil
+        }
+    }
+
+    private func updateRuntimeStatus(for spaceId: UUID, status: SpaceProxyRuntimeStatus) {
+        Task { @MainActor in
+            ProxyRuntimeStatusStore.shared.update(for: spaceId, status: status)
         }
     }
 
@@ -373,11 +555,17 @@ final class SingBoxManager {
             self.lock.unlock()
             guard stillSame else { return }
 
+            let latestCustomNodes = SettingsStore.shared.customProxyNodes
             let latestProxies = SettingsStore.shared.savedProxies
+            let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
+            let bypassRules = SettingsStore.shared.proxyBypassRules
             if let newPort = self.ensureProxyPort(
                 for: spaceId,
                 binding: binding,
+                customNodes: latestCustomNodes,
                 savedProxies: latestProxies,
+                bypassLocalNetworks: bypassLocal,
+                bypassRules: bypassRules,
                 preferredPort: preferredPort,
                 forceRestart: true
             ) {
@@ -427,6 +615,7 @@ final class SingBoxManager {
         if instance.process.isRunning {
             instance.process.terminate()
         }
+        instance.stderrCapture.close()
         try? FileManager.default.removeItem(at: instance.configURL)
     }
 
@@ -441,6 +630,7 @@ final class SingBoxManager {
             if instance.process.isRunning {
                 instance.process.terminate()
             }
+            instance.stderrCapture.close()
             try? FileManager.default.removeItem(at: instance.configURL)
         }
     }
@@ -457,21 +647,116 @@ final class SingBoxManager {
 
     private func reusableRunningPort(
         for binding: SpaceProxyBinding,
+        customNodes: [ProxyNode],
         savedProxies: [SavedProxyProfile]
     ) -> Int? {
+        guard let expectedFingerprint = try? SingBoxConfigBuilder.buildConfigData(
+            listenPort: 0,
+            binding: binding,
+            customNodes: customNodes,
+            savedProxies: savedProxies,
+            physicalInterface: nil,
+            bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+            bypassRules: SettingsStore.shared.proxyBypassRules
+        ) else {
+            return nil
+        }
+
         lock.lock()
         let snapshot = Array(instances.values)
         lock.unlock()
 
-        for instance in snapshot where instance.process.isRunning && instance.binding == binding {
-            if case .savedProxy = binding, instance.savedProxies != savedProxies {
-                continue
-            }
+        for instance in snapshot where instance.process.isRunning && instance.configFingerprint == expectedFingerprint {
             if canConnectLoopback(port: instance.port) {
                 return instance.port
             }
         }
         return nil
+    }
+
+    // MARK: - Error Classification
+
+    static func classifyError(
+        urlError: URLError?,
+        httpStatus: Int?,
+        stderr: String
+    ) -> ProxyDiagnosticError {
+        let trimmedStderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerStderr = trimmedStderr.lowercased()
+
+        if httpStatus == 407
+            || lowerStderr.contains("authentication failed")
+            || lowerStderr.contains("auth failed")
+            || lowerStderr.contains("407 proxy authentication")
+            || lowerStderr.contains("username/password")
+            || lowerStderr.contains("no acceptable authentication")
+        {
+            return .authFailed(extractLastMeaningfulLogLine(trimmedStderr))
+        }
+
+        if lowerStderr.contains("decode config")
+            || lowerStderr.contains("parse config")
+            || lowerStderr.contains("invalid outbound")
+            || lowerStderr.contains("unknown outbound")
+            || lowerStderr.contains("missing ")
+            || lowerStderr.contains("fatal") && (lowerStderr.contains("config") || lowerStderr.contains("json"))
+        {
+            return .invalidConfig(extractLastMeaningfulLogLine(trimmedStderr) ?? "sing-box config error")
+        }
+
+        if let urlError {
+            switch urlError.code {
+            case .timedOut:
+                return .timeout
+            case .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .secureConnectionFailed, .clientCertificateRejected:
+                return .tlsHandshakeFailed(urlError.localizedDescription)
+            case .cannotFindHost, .dnsLookupFailed:
+                return .dnsResolutionFailed(urlError.localizedDescription)
+            case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
+                return .unreachable(extractLastMeaningfulLogLine(trimmedStderr) ?? urlError.localizedDescription)
+            default:
+                break
+            }
+        }
+
+        if lowerStderr.contains("x509:") || lowerStderr.contains("tls:") || lowerStderr.contains("certificate") {
+            return .tlsHandshakeFailed(extractLastMeaningfulLogLine(trimmedStderr))
+        }
+        if lowerStderr.contains("no such host") || lowerStderr.contains("lookup ") {
+            return .dnsResolutionFailed(extractLastMeaningfulLogLine(trimmedStderr))
+        }
+        if lowerStderr.contains("i/o timeout") || lowerStderr.contains("context deadline exceeded") {
+            return .timeout
+        }
+        if lowerStderr.contains("connection refused") || lowerStderr.contains("eof") || lowerStderr.contains("reset by peer") {
+            return .unreachable(extractLastMeaningfulLogLine(trimmedStderr))
+        }
+
+        if let line = extractLastMeaningfulLogLine(trimmedStderr) {
+            return .unknown(line)
+        }
+        if let urlError {
+            return .unknown(urlError.localizedDescription)
+        }
+        return .unknown("")
+    }
+
+    private static func extractLastMeaningfulLogLine(_ stderr: String) -> String? {
+        let lines = stderr
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let last = lines.last else { return nil }
+        // Strip leading timestamp/level noise if present
+        let cleaned = last.replacingOccurrences(
+            of: #"^(\+\d{4}\s+)?\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+(FATAL|ERROR|WARN)\[\d+\]\s*"#,
+            with: "",
+            options: .regularExpression
+        )
+        let candidate = cleaned.isEmpty ? last : cleaned
+        return candidate.count > 160 ? String(candidate.prefix(160)) + "…" : candidate
     }
 
     // MARK: - Latency & Exit IP Testing
@@ -571,7 +856,7 @@ final class SingBoxManager {
         }
 
         let port: Int
-        if let existingPort = reusableRunningPort(for: .node(node), savedProxies: []) {
+        if let existingPort = reusableRunningPort(for: .node(node), customNodes: [], savedProxies: []) {
             port = existingPort
         } else {
             guard let binURL = binaryURL,
@@ -630,32 +915,78 @@ final class SingBoxManager {
         return nil
     }
 
+    func testNodeDetailed(
+        _ node: ProxyNode,
+        timeout: TimeInterval = 10.0
+    ) async -> Swift.Result<ProxyConnectionTestResult, ProxyDiagnosticError> {
+        await testConnectionDetailed(
+            for: .node(node),
+            customNodes: [],
+            savedProxies: [],
+            timeout: timeout
+        )
+    }
+
     func testConnection(
         for binding: SpaceProxyBinding,
+        customNodes: [ProxyNode]? = nil,
         savedProxies: [SavedProxyProfile],
         timeout: TimeInterval = 10.0
     ) async -> ProxyConnectionTestResult? {
+        switch await testConnectionDetailed(
+            for: binding,
+            customNodes: customNodes,
+            savedProxies: savedProxies,
+            timeout: timeout
+        ) {
+        case .success(let result):
+            return result
+        case .failure:
+            return nil
+        }
+    }
+
+    func testConnectionDetailed(
+        for binding: SpaceProxyBinding,
+        customNodes: [ProxyNode]? = nil,
+        savedProxies: [SavedProxyProfile],
+        timeout: TimeInterval = 10.0
+    ) async -> Swift.Result<ProxyConnectionTestResult, ProxyDiagnosticError> {
         let session: URLSession
         var tempProcess: Process?
         var tempConfigURL: URL?
+        var tempStderr: BoundedStderrCapture?
 
         defer {
             if let p = tempProcess, p.isRunning { p.terminate() }
+            tempStderr?.close()
             if let u = tempConfigURL { try? FileManager.default.removeItem(at: u) }
         }
 
+        let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
+
         if binding.requiresSingBox {
             let port: Int
-            if let existingPort = reusableRunningPort(for: binding, savedProxies: savedProxies) {
+            if let existingPort = reusableRunningPort(
+                for: binding,
+                customNodes: resolvedCustomNodes,
+                savedProxies: savedProxies
+            ) {
                 port = existingPort
             } else {
-                guard let binURL = binaryURL,
-                      let allocatedPort = allocateFreePort()
-                else { return nil }
+                guard let binURL = binaryURL else {
+                    return .failure(.missingBinary)
+                }
+                guard let allocatedPort = allocateFreePort() else {
+                    return .failure(.unknown(L10n.string("Failed to allocate local proxy port")))
+                }
 
                 let physicalIface: String?
                 if case .direct(let bypass) = binding, bypass {
                     physicalIface = activePhysicalInterface()
+                    if physicalIface == nil {
+                        return .failure(.noPhysicalInterface)
+                    }
                 } else {
                     physicalIface = nil
                 }
@@ -666,12 +997,18 @@ final class SingBoxManager {
                 let configURL = configDir.appendingPathComponent("probe-\(UUID().uuidString).json")
                 tempConfigURL = configURL
 
+                let stderrCapture = BoundedStderrCapture()
+                tempStderr = stderrCapture
+
                 do {
                     let data = try SingBoxConfigBuilder.buildConfigData(
                         listenPort: allocatedPort,
                         binding: binding,
+                        customNodes: resolvedCustomNodes,
                         savedProxies: savedProxies,
-                        physicalInterface: physicalIface
+                        physicalInterface: physicalIface,
+                        bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+                        bypassRules: SettingsStore.shared.proxyBypassRules
                     )
                     try data.write(to: configURL, options: .atomic)
 
@@ -679,16 +1016,17 @@ final class SingBoxManager {
                     process.executableURL = binURL
                     process.arguments = ["run", "-c", configURL.path]
                     process.standardOutput = FileHandle.nullDevice
-                    process.standardError = FileHandle.nullDevice
+                    process.standardError = stderrCapture.fileHandleForWriting
                     try process.run()
                     tempProcess = process
 
                     guard await waitForLoopbackPortReadyAsync(port: allocatedPort, process: process, timeout: 4.0) else {
-                        return nil
+                        let diag = Self.classifyError(urlError: nil, httpStatus: nil, stderr: stderrCapture.text())
+                        return .failure(diag)
                     }
                     port = allocatedPort
                 } catch {
-                    return nil
+                    return .failure(.invalidConfig(error.localizedDescription))
                 }
             }
             session = makeProxySession(port: port, timeout: min(timeout, 6.0))
@@ -696,33 +1034,42 @@ final class SingBoxManager {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = min(timeout, 6.0)
             cfg.timeoutIntervalForResource = timeout
-            if case .direct = binding {
-                cfg.connectionProxyDictionary = [
-                    kCFNetworkProxiesHTTPEnable as String: 0,
-                    kCFNetworkProxiesHTTPSEnable as String: 0,
-                    kCFNetworkProxiesSOCKSEnable as String: 0,
-                    kCFNetworkProxiesProxyAutoConfigEnable as String: 0
-                ]
-            }
             session = URLSession(configuration: cfg)
         }
         defer { session.finishTasksAndInvalidate() }
 
+        var lastURLError: URLError?
+        var lastHTTPStatus: Int?
+
         for endpoint in ConnectionProbeEndpoint.allCases {
-            if Task.isCancelled { return nil }
+            if Task.isCancelled { return .failure(.timeout) }
             let start = CFAbsoluteTimeGetCurrent()
-            guard let (data, response) = try? await session.data(from: endpoint.url),
-                  let http = response as? HTTPURLResponse,
-                  (200 ..< 300).contains(http.statusCode)
-            else {
+            do {
+                let (data, response) = try await session.data(from: endpoint.url)
+                if let http = response as? HTTPURLResponse {
+                    lastHTTPStatus = http.statusCode
+                    if http.statusCode == 407 {
+                        return .failure(Self.classifyError(urlError: nil, httpStatus: 407, stderr: tempStderr?.text() ?? ""))
+                    }
+                    guard (200 ..< 300).contains(http.statusCode) else { continue }
+                }
+                let latencyMs = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
+                if let parsed = Self.parseConnectionTestResponse(endpoint: endpoint, data: data, latencyMs: latencyMs) {
+                    return .success(parsed)
+                }
+            } catch let err as URLError {
+                lastURLError = err
+                // Give sing-box a tiny beat to flush stderr before checking next endpoint
+                if err.code == .cannotConnectToHost || err.code == .serverCertificateUntrusted {
+                    break
+                }
+            } catch {
                 continue
             }
-            let latencyMs = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
-            if let parsed = Self.parseConnectionTestResponse(endpoint: endpoint, data: data, latencyMs: latencyMs) {
-                return parsed
-            }
         }
-        return nil
+
+        let stderrText = tempStderr?.text() ?? ""
+        return .failure(Self.classifyError(urlError: lastURLError, httpStatus: lastHTTPStatus, stderr: stderrText))
     }
 
     // MARK: - Helpers

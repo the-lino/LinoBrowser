@@ -1,7 +1,29 @@
 @testable import Lino
+import WebKit
 import XCTest
 
 final class SpaceEnvironmentAndProxyTests: XCTestCase {
+    func testAcceptLanguageReissueOnlyForPlainMainFrameGets() {
+        let ja = "ja-JP, ja;q=0.9, en-US;q=0.8"
+        let current = URL(string: "https://example.com/a")!
+        func check(_ url: String, _ type: WKNavigationType = .linkActivated, method: String = "GET", header: String? = nil) -> Bool {
+            var req = URLRequest(url: URL(string: url)!)
+            req.httpMethod = method
+            req.setValue(header, forHTTPHeaderField: "Accept-Language")
+            return BrowserPage.needsAcceptLanguageReissue(request: req, navigationType: type, currentURL: current, acceptLanguage: ja)
+        }
+        XCTAssertTrue(check("https://example.com/b"))
+        XCTAssertTrue(check("https://example.com/b", .other))
+        XCTAssertTrue(check("https://example.com/b", header: "zh-CN"))
+        XCTAssertFalse(check("https://example.com/b", header: ja))
+        XCTAssertFalse(check("https://example.com/b", .backForward))
+        XCTAssertFalse(check("https://example.com/b", .reload))
+        XCTAssertFalse(check("https://example.com/b", .formSubmitted, method: "POST"))
+        XCTAssertFalse(check("https://example.com/a#top"))
+        XCTAssertTrue(check("https://example.com/b#top"))
+        XCTAssertFalse(check("about:blank"))
+    }
+
     func testMacDevicePresetsCountAndUniqueness() {
         XCTAssertEqual(MacDevicePreset.allPresets.count, 34)
         let uniqueIds = Set(MacDevicePreset.allPresets.map(\.id))
@@ -266,5 +288,87 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         XCTAssertEqual(r4?.exitIP, "38.60.92.197")
         XCTAssertEqual(r4?.countryCode, "US")
         XCTAssertNil(r4?.timezone)
+    }
+
+    func testEnvironmentApplyActionProxySwitchDependsOnIsolationState() {
+        let laNode = ProxyNode(name: "LA", protocolType: .vless, server: "1.2.3.4", port: 443)
+        let osakaNode = ProxyNode(name: "Osaka", protocolType: .vless, server: "5.6.7.8", port: 443)
+
+        // 1. Isolation OFF + switch proxy -> switch directly without reloading tabs
+        let prevOff = SpaceEnvironmentSettings(isIsolationEnabled: false, proxyBinding: .node(laNode))
+        let nextOff = SpaceEnvironmentSettings(isIsolationEnabled: false, proxyBinding: .node(osakaNode))
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOff, to: nextOff),
+            .applyWithoutReload
+        )
+
+        // 2. Isolation ON + switch proxy (.followProxy, unresolved tz) -> resolve timezone then reload
+        let prevOn = SpaceEnvironmentSettings(
+            isIsolationEnabled: true,
+            timezoneMode: .followProxy,
+            languageMode: .followTimezone,
+            proxyBinding: .node(laNode),
+            resolvedProxyTimezone: "America/Los_Angeles",
+            resolvedProxyCountryCode: "US"
+        )
+        let nextOnUnresolved = SpaceEnvironmentSettings(
+            isIsolationEnabled: true,
+            timezoneMode: .followProxy,
+            languageMode: .followTimezone,
+            proxyBinding: .node(osakaNode),
+            resolvedProxyTimezone: nil,
+            resolvedProxyCountryCode: nil
+        )
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOn, to: nextOnUnresolved),
+            .applyAndResolveTimezoneThenReloadTabs
+        )
+
+        // 3. Isolation ON + switch to system proxy (.followProxy, unresolved tz) -> resolve timezone then reload
+        let nextOnSystem = SpaceEnvironmentSettings(
+            isIsolationEnabled: true,
+            timezoneMode: .followProxy,
+            languageMode: .followTimezone,
+            proxyBinding: .system,
+            resolvedProxyTimezone: nil,
+            resolvedProxyCountryCode: nil
+        )
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOn, to: nextOnSystem),
+            .applyAndResolveTimezoneThenReloadTabs
+        )
+
+        // 4. Isolation ON + switch proxy (.followProxy, already resolved in Edit modal) -> reload immediately
+        var nextOnResolved = nextOnUnresolved
+        nextOnResolved.resolvedProxyTimezone = "Asia/Tokyo"
+        nextOnResolved.resolvedProxyCountryCode = "JP"
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOn, to: nextOnResolved),
+            .applyAndReloadTabs
+        )
+
+        // 5. Isolation ON + switch proxy (custom timezone mode) -> reload immediately
+        var prevCustom = prevOn
+        prevCustom.timezoneMode = .custom("Asia/Tokyo")
+        var nextCustom = nextOnUnresolved
+        nextCustom.timezoneMode = .custom("Asia/Tokyo")
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevCustom, to: nextCustom),
+            .applyAndReloadTabs
+        )
+
+        // 6. Turning isolation OFF -> reload tabs to clear injected scripts
+        var turnedOff = prevOn
+        turnedOff.isIsolationEnabled = false
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOn, to: turnedOff),
+            .applyAndReloadTabs
+        )
+
+        // 7. Identical settings (e.g. rename only) -> no-op
+        XCTAssertEqual(
+            SettingsStore.environmentApplyAction(from: prevOn, to: prevOn),
+            .none
+        )
     }
 }

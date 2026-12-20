@@ -99,16 +99,19 @@ final class BrowserEngineProfile {
         for environmentSettings: SpaceEnvironmentSettings,
         privacySettings: SpacePrivacySettings
     ) -> Bool {
-        if environmentSettings.isIsolationEnabled, environmentSettings.proxyBinding.requiresSingBox {
+        if environmentSettings.proxyBinding.requiresSingBox {
             guard SingBoxManager.shared.runningPortIfMatching(
                 for: identifier,
                 binding: environmentSettings.proxyBinding,
-                savedProxies: SettingsStore.shared.savedProxies
+                customNodes: SettingsStore.shared.customProxyNodes,
+                savedProxies: SettingsStore.shared.savedProxies,
+                bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+                bypassRules: SettingsStore.shared.proxyBypassRules
             ) != nil else {
                 return false
             }
         }
-        let usesDefaultSystemProxy = !environmentSettings.isIsolationEnabled || environmentSettings.proxyBinding == .system
+        let usesDefaultSystemProxy = environmentSettings.proxyBinding == .system
         proxyLock.lock()
         let proxyApplied = lastAppliedProxyState != .unset || usesDefaultSystemProxy
         proxyLock.unlock()
@@ -147,7 +150,10 @@ final class BrowserEngineProfile {
             if let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
                 var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
-                proxy.excludedDomains = ["localhost", "*.localhost", "127.0.0.1", "::1", "*.local"]
+                proxy.excludedDomains = SingBoxConfigBuilder.webKitExcludedDomains(
+                    bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+                    bypassRules: SettingsStore.shared.proxyBypassRules
+                )
                 configurations = [proxy]
             } else {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: 1)!)
@@ -173,58 +179,38 @@ final class BrowserEngineProfile {
         _ settings: SpaceEnvironmentSettings,
         savedProxies: [SavedProxyProfile]
     ) {
-        guard settings.isIsolationEnabled else {
+        let binding = settings.proxyBinding
+        if !binding.requiresSingBox {
             SingBoxManager.shared.stopInstance(for: identifier)
             applyResolvedProxyState(.system)
             return
         }
 
-        let binding = settings.proxyBinding
-        if !binding.requiresSingBox {
-            SingBoxManager.shared.stopInstance(for: identifier)
-            if case .direct = binding {
-                applyResolvedProxyState(.direct)
-            } else {
-                applyResolvedProxyState(.system)
-            }
-            return
-        }
+        let customNodes = SettingsStore.shared.customProxyNodes
+        let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
+        let bypassRules = SettingsStore.shared.proxyBypassRules
 
         if let port = SingBoxManager.shared.ensureProxyPort(
             for: identifier,
             binding: binding,
-            savedProxies: savedProxies
+            customNodes: customNodes,
+            savedProxies: savedProxies,
+            bypassLocalNetworks: bypassLocal,
+            bypassRules: bypassRules
         ) {
-            applyResolvedProxyState(.localProxy(port))
+            applyResolvedProxyState(.localProxy(port), forceApply: true)
         } else {
             applyResolvedProxyState(.failClosed)
         }
     }
 
-    /// Non-blocking proxy application: returns synchronously on fast paths (system/direct or already-running sing-box),
+    /// Non-blocking proxy application: returns synchronously on fast paths (system or already-running sing-box),
     /// and starts sing-box on a background queue without blocking the main thread.
     func applyEnvironmentProxyAsync(
         _ settings: SpaceEnvironmentSettings,
         savedProxies: [SavedProxyProfile],
         completion: @escaping () -> Void
     ) {
-        guard settings.isIsolationEnabled else {
-            SingBoxManager.shared.stopInstance(for: identifier)
-            applyResolvedProxyState(.system, completion: completion)
-            return
-        }
-
-        let binding = settings.proxyBinding
-        if !binding.requiresSingBox {
-            SingBoxManager.shared.stopInstance(for: identifier)
-            if case .direct = binding {
-                applyResolvedProxyState(.direct, completion: completion)
-            } else {
-                applyResolvedProxyState(.system, completion: completion)
-            }
-            return
-        }
-
         let finishWithTimezoneCheck: () -> Void = { [identifier] in
             if settings.isIsolationEnabled,
                case .followProxy = settings.timezoneMode,
@@ -237,19 +223,36 @@ final class BrowserEngineProfile {
             completion()
         }
 
+        let binding = settings.proxyBinding
+        if !binding.requiresSingBox {
+            SingBoxManager.shared.stopInstance(for: identifier)
+            applyResolvedProxyState(.system, completion: finishWithTimezoneCheck)
+            return
+        }
+
+        let customNodes = SettingsStore.shared.customProxyNodes
+        let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
+        let bypassRules = SettingsStore.shared.proxyBypassRules
+
         if let existingPort = SingBoxManager.shared.runningPortIfMatching(
             for: identifier,
             binding: binding,
-            savedProxies: savedProxies
+            customNodes: customNodes,
+            savedProxies: savedProxies,
+            bypassLocalNetworks: bypassLocal,
+            bypassRules: bypassRules
         ) {
-            applyResolvedProxyState(.localProxy(existingPort), completion: finishWithTimezoneCheck)
+            applyResolvedProxyState(.localProxy(existingPort), forceApply: true, completion: finishWithTimezoneCheck)
             return
         }
 
         SingBoxManager.shared.ensureProxyPortAsync(
             for: identifier,
             binding: binding,
-            savedProxies: savedProxies
+            customNodes: customNodes,
+            savedProxies: savedProxies,
+            bypassLocalNetworks: bypassLocal,
+            bypassRules: bypassRules
         ) { [weak self] port in
             DispatchQueue.main.async {
                 guard let self else {
@@ -257,7 +260,7 @@ final class BrowserEngineProfile {
                     return
                 }
                 if let port {
-                    self.applyResolvedProxyState(.localProxy(port), completion: finishWithTimezoneCheck)
+                    self.applyResolvedProxyState(.localProxy(port), forceApply: true, completion: finishWithTimezoneCheck)
                 } else {
                     self.applyResolvedProxyState(.failClosed, completion: finishWithTimezoneCheck)
                 }
