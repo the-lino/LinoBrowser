@@ -41,9 +41,12 @@ private struct NewContainerDialog: View {
     @EnvironmentObject var tabManager: TabManager
 
     var body: some View {
-        // Outer frame
-        VStack(alignment: .leading, spacing: 0) {
-            // Inner content
+        LinoDialogCard(
+            width: max(ContainerConstants.UI.newContainerDialogWidth, 440),
+            height: environmentSettings.isIsolationEnabled
+                ? ContainerConstants.UI.newContainerDialogHeight + 245
+                : ContainerConstants.UI.newContainerDialogHeight + 52
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 // Icon
                 LinoIcons(icon: .spaceCards, size: .custom(42), color: theme.mutedForeground)
@@ -93,26 +96,7 @@ private struct NewContainerDialog: View {
                     )
                 }
             }
-            .frame(
-                width: environmentSettings.isIsolationEnabled
-                    ? max(ContainerConstants.UI.newContainerDialogWidth, 480)
-                    : ContainerConstants.UI.newContainerDialogWidth,
-                height: environmentSettings.isIsolationEnabled
-                    ? ContainerConstants.UI.newContainerDialogHeight + 225
-                    : ContainerConstants.UI.newContainerDialogHeight
-            )
-            .padding(12)
-            .background(theme.popoverMutedBackground)
-            .cornerRadius(11)
-            .overlay {
-                ConditionallyConcentricRectangle(cornerRadius: 11)
-                    .stroke(theme.border, lineWidth: 0.5)
-            }
         }
-        .padding(3)
-        .background(theme.popoverBackground)
-        .cornerRadius(14)
-        .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: environmentSettings.isIsolationEnabled)
     }
 
@@ -124,7 +108,10 @@ private struct NewContainerDialog: View {
             emoji: finalEmoji,
             isEphemeral: environmentSettings.isEphemeral
         )
-        if environmentSettings.isIsolationEnabled {
+        if environmentSettings.isIsolationEnabled
+            || environmentSettings.proxyBinding != .system
+            || environmentSettings.isEphemeral
+        {
             SettingsStore.shared.setEnvironmentSettings(environmentSettings, for: container.id)
             SettingsStore.shared.notifySpaceEnvironmentSettingsChanged(for: container.id)
         }

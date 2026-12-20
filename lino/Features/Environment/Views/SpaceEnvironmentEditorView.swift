@@ -1,25 +1,34 @@
 import SwiftUI
 
-struct SpaceEnvironmentEditorView: View {
+/// Standalone per-Space proxy binding row, usable independently of fingerprint isolation.
+struct SpaceProxyPickerRow: View {
     @Binding var settings: SpaceEnvironmentSettings
-    @ObservedObject var store = SettingsStore.shared
+    var showsManageButton: Bool = true
+
+    @ObservedObject private var store = SettingsStore.shared
+    @EnvironmentObject private var dialogManager: DialogManager
 
     @State private var isTestingConnection = false
     @State private var connectionResult: ProxyConnectionTestResult?
-    @State private var connectionError: String?
-    @State private var showProxyManager = false
-    @State private var manualProxyKind: ManualProxyConfiguration.Kind?
+    @State private var connectionError: ProxyDiagnosticError?
     @State private var connectionTestTask: Task<Void, Never>?
 
     @Environment(\.theme) private var theme
 
     private var proxyStatusSubtitle: String? {
+        connectionError?.shortSummary
+    }
+
+    private var connectionHelpText: String {
         if let result = connectionResult {
             return "\(result.exitIP) (\(result.countryCode ?? "?"))"
                 + (result.timezone.map { " · \($0)" } ?? "")
-                + " · \(result.latencyMs)ms"
+                + " · \(String(result.latencyMs)) ms"
         }
-        return connectionError
+        if let error = connectionError {
+            return error.shortSummary
+        }
+        return "Test Connection"
     }
 
     private var connectionButtonTint: Color? {
@@ -32,6 +41,291 @@ struct SpaceEnvironmentEditorView: View {
         return nil
     }
 
+    private var allSubscriptionNodes: [ProxyNode] {
+        let customIDs = Set(store.customProxyNodes.map(\.id))
+        return store.proxySubscriptions.flatMap(\.nodes).filter { !customIDs.contains($0.id) }
+    }
+
+    private var chainProfiles: [SavedProxyProfile] {
+        store.savedProxies.filter { $0.preHop != nil }
+    }
+
+    var body: some View {
+        SettingsRow(
+            title: L10n.string("Proxy"),
+            subtitle: proxyStatusSubtitle,
+            isLocalized: false
+        ) {
+            HStack(spacing: 6) {
+                Picker("", selection: proxyModeSelection) {
+                    Text("System Proxy").tag(ProxyModeTag.system)
+                    Text("Direct (Bypass System Proxy)").tag(ProxyModeTag.directNormal)
+                    Text("Direct (Bypass System & TUN)").tag(ProxyModeTag.directBypass)
+
+                    if !store.customProxyNodes.isEmpty {
+                        Divider()
+                        ForEach(store.customProxyNodes) { node in
+                            Text("\(node.protocolBadge): \(node.name)")
+                                .tag(ProxyModeTag.customNode(node.id))
+                        }
+                    }
+
+                    if !chainProfiles.isEmpty {
+                        Divider()
+                        ForEach(chainProfiles) { profile in
+                            Text(L10n.format("Chain: %@", profile.name))
+                                .tag(ProxyModeTag.saved(profile.id))
+                        }
+                    }
+
+                    if !allSubscriptionNodes.isEmpty {
+                        Divider()
+                        ForEach(allSubscriptionNodes) { node in
+                            Text("\(node.protocolBadge): \(node.name)")
+                                .tag(ProxyModeTag.node(node.id))
+                        }
+                    }
+
+                    if case .node(let inlineNode) = settings.proxyBinding,
+                       !allSubscriptionNodes.contains(where: { $0.id == inlineNode.id })
+                    {
+                        Divider()
+                        Text("\(inlineNode.protocolBadge): \(inlineNode.name)")
+                            .tag(ProxyModeTag.node(inlineNode.id))
+                    }
+
+                    Divider()
+                    Text("New SOCKS5 Proxy...").tag(ProxyModeTag.createNew(.socks5))
+                    Text("New HTTP / HTTPS Proxy...").tag(ProxyModeTag.createNew(.http))
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .truncationMode(.tail)
+                .layoutPriority(-1)
+
+                if canEditSelectedNode {
+                    SettingsInlineIconButton(
+                        systemName: "pencil",
+                        helpText: "Edit Proxy Node"
+                    ) {
+                        openEditorForSelectedNode()
+                    }
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(theme.mutedBackground.opacity(0.45))
+                    )
+                    .fixedSize()
+                    .layoutPriority(1)
+                }
+
+                if isTestingConnection {
+                    ProgressView()
+                        .scaleEffect(0.55)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.mutedBackground.opacity(0.45))
+                        )
+                        .fixedSize()
+                        .layoutPriority(1)
+                } else {
+                    SettingsInlineIconButton(
+                        systemName: "antenna.radiowaves.left.and.right",
+                        helpText: connectionHelpText,
+                        tint: connectionButtonTint
+                    ) {
+                        runConnectionTest()
+                    }
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(theme.mutedBackground.opacity(0.45))
+                    )
+                    .fixedSize()
+                    .layoutPriority(1)
+                }
+
+                if showsManageButton {
+                    LinoButton(label: "Manage...", variant: .secondary, size: .sm, height: 26) {
+                        openProxiesSettings()
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
+                }
+            }
+        }
+        .onChange(of: settings.proxyBinding) { _, _ in
+            connectionTestTask?.cancel()
+            isTestingConnection = false
+            if settings.resolvedProxyTimezone != nil || settings.resolvedProxyCountryCode != nil {
+                var next = settings
+                next.resolvedProxyTimezone = nil
+                next.resolvedProxyCountryCode = nil
+                settings = next
+            }
+            connectionResult = nil
+            connectionError = nil
+            if settings.isIsolationEnabled {
+                runConnectionTest()
+            }
+        }
+        .onDisappear {
+            connectionTestTask?.cancel()
+            connectionTestTask = nil
+            isTestingConnection = false
+        }
+    }
+
+    private var canEditSelectedNode: Bool {
+        switch settings.proxyBinding {
+        case .customNode(let id):
+            return store.customProxyNodes.contains { $0.id == id }
+        case .node(let node):
+            return !allSubscriptionNodes.contains { $0.id == node.id }
+        default:
+            return false
+        }
+    }
+
+    private func openEditorForSelectedNode() {
+        switch settings.proxyBinding {
+        case .customNode(let id):
+            if let node = store.customProxyNodes.first(where: { $0.id == id }) {
+                dialogManager.show { dlgID in
+                    ProxyNodeEditorSheet(
+                        node: node,
+                        onDismiss: { dialogManager.dismiss(id: dlgID) }
+                    ) { updated in
+                        if let idx = store.customProxyNodes.firstIndex(where: { $0.id == updated.id }) {
+                            store.customProxyNodes[idx] = updated
+                        }
+                    }
+                }
+            }
+        case .node(let node):
+            dialogManager.show { dlgID in
+                ProxyNodeEditorSheet(
+                    node: node,
+                    onDismiss: { dialogManager.dismiss(id: dlgID) }
+                ) { updated in
+                    settings.proxyBinding = .node(updated)
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private enum ProxyModeTag: Hashable {
+        case system
+        case directNormal
+        case directBypass
+        case customNode(UUID)
+        case saved(UUID)
+        case node(UUID)
+        case createNew(ProxyNodeEditorSheet.ProtocolChoice)
+    }
+
+    private var proxyModeSelection: Binding<ProxyModeTag> {
+        Binding(
+            get: {
+                switch settings.proxyBinding {
+                case .system:
+                    return .system
+                case .direct(let bypass):
+                    return bypass ? .directBypass : .directNormal
+                case .customNode(let id):
+                    return store.customProxyNodes.contains(where: { $0.id == id }) ? .customNode(id) : .system
+                case .savedProxy(let id):
+                    return chainProfiles.contains(where: { $0.id == id }) ? .saved(id) : .system
+                case .node(let node):
+                    return .node(node.id)
+                }
+            },
+            set: { tag in
+                if case .createNew(let choice) = tag {
+                    dialogManager.show { dlgID in
+                        ProxyNodeEditorSheet(
+                            initialChoice: choice,
+                            primaryButtonLabel: L10n.string("Save & Use"),
+                            onDismiss: { dialogManager.dismiss(id: dlgID) }
+                        ) { node in
+                            store.customProxyNodes.append(node)
+                            settings.proxyBinding = .customNode(node.id)
+                        }
+                    }
+                    return
+                }
+                connectionResult = nil
+                connectionError = nil
+                var next = settings
+                next.resolvedProxyTimezone = nil
+                next.resolvedProxyCountryCode = nil
+                switch tag {
+                case .system:
+                    next.proxyBinding = .system
+                case .directNormal:
+                    next.proxyBinding = .direct(bypassSystemProxy: false)
+                case .directBypass:
+                    next.proxyBinding = .direct(bypassSystemProxy: true)
+                case .customNode(let id):
+                    next.proxyBinding = .customNode(id)
+                case .saved(let id):
+                    next.proxyBinding = .savedProxy(id)
+                case .node(let id):
+                    if let matched = allSubscriptionNodes.first(where: { $0.id == id }) {
+                        next.proxyBinding = .node(matched)
+                    } else if case .node(let inlineNode) = settings.proxyBinding, inlineNode.id == id {
+                        next.proxyBinding = .node(inlineNode)
+                    }
+                case .createNew:
+                    break
+                }
+                settings = next
+            }
+        )
+    }
+
+    private func runConnectionTest() {
+        connectionTestTask?.cancel()
+        isTestingConnection = true
+        connectionResult = nil
+        connectionError = nil
+        let binding = settings.proxyBinding
+        let customNodes = store.customProxyNodes
+        let saved = store.savedProxies
+
+        connectionTestTask = Task {
+            let result = await SingBoxManager.shared.testConnectionDetailed(
+                for: binding,
+                customNodes: customNodes,
+                savedProxies: saved
+            )
+            await MainActor.run {
+                guard !Task.isCancelled, settings.proxyBinding == binding else { return }
+                isTestingConnection = false
+                switch result {
+                case .success(let info):
+                    connectionResult = info
+                    connectionError = nil
+                    var next = settings
+                    next.resolvedProxyTimezone = info.timezone
+                    next.resolvedProxyCountryCode = info.countryCode
+                    settings = next
+                case .failure(let diag):
+                    connectionResult = nil
+                    connectionError = diag
+                }
+            }
+        }
+    }
+}
+
+struct SpaceEnvironmentEditorView: View {
+    @Binding var settings: SpaceEnvironmentSettings
+    @Environment(\.theme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsRow(title: "Mac Hardware") {
@@ -43,99 +337,6 @@ struct SpaceEnvironmentEditorView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .fixedSize()
-            }
-
-            SettingsRow(
-                title: L10n.string("Proxy Mode"),
-                subtitle: proxyStatusSubtitle,
-                isLocalized: false
-            ) {
-                HStack(spacing: 6) {
-                    Picker("", selection: proxyModeSelection) {
-                        Text("System Proxy").tag(ProxyModeTag.system)
-                        Text("Direct (Normal)").tag(ProxyModeTag.directNormal)
-                        Text("Direct (Bypass System & TUN)").tag(ProxyModeTag.directBypass)
-                        Divider()
-                        Text(manualProxyMenuTitle(for: .socks5)).tag(ProxyModeTag.manual(.socks5))
-                        Text(manualProxyMenuTitle(for: .http)).tag(ProxyModeTag.manual(.http))
-                        if case .node(let node) = settings.proxyBinding,
-                           !ManualProxyConfiguration.Kind.allCases.contains(where: { $0.proxyProtocol == node.protocolType }),
-                           !allSubscriptionNodes.contains(where: { $0.id == node.id })
-                        {
-                            Text(L10n.format("Node: %@", node.name)).tag(ProxyModeTag.node(node))
-                        }
-                        let chainProfiles = store.savedProxies.filter { profile in
-                            if profile.preHop != nil {
-                                return true
-                            }
-                            return !allSubscriptionNodes.contains { $0.id == profile.primaryNode.id }
-                        }
-                        if !chainProfiles.isEmpty {
-                            Divider()
-                            ForEach(chainProfiles) { profile in
-                                Text(proxyProfileMenuTitle(profile))
-                                    .tag(ProxyModeTag.saved(profile.id))
-                            }
-                        }
-                        if !allSubscriptionNodes.isEmpty {
-                            Divider()
-                            ForEach(allSubscriptionNodes) { node in
-                                Text(L10n.format("Node: %@", node.name)).tag(ProxyModeTag.node(node))
-                            }
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
-
-                    if case .manual(let kind) = proxyModeSelection.wrappedValue {
-                        SettingsInlineIconButton(
-                            systemName: "pencil",
-                            helpText: kind == .socks5 ? "Edit SOCKS5 Proxy" : "Edit HTTP Proxy"
-                        ) {
-                            manualProxyKind = kind
-                        }
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(theme.mutedBackground.opacity(0.45))
-                        )
-                        .fixedSize()
-                        .layoutPriority(1)
-                    }
-
-                    if isTestingConnection {
-                        ProgressView()
-                            .scaleEffect(0.55)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(theme.mutedBackground.opacity(0.45))
-                            )
-                            .fixedSize()
-                            .layoutPriority(1)
-                    } else {
-                        SettingsInlineIconButton(
-                            systemName: "antenna.radiowaves.left.and.right",
-                            helpText: "Test Connection",
-                            tint: connectionButtonTint
-                        ) {
-                            runConnectionTest()
-                        }
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(theme.mutedBackground.opacity(0.45))
-                        )
-                        .fixedSize()
-                        .layoutPriority(1)
-                    }
-
-                    LinoButton(label: "Manage...", variant: .secondary, size: .sm) {
-                        showProxyManager = true
-                    }
-                    .fixedSize()
-                    .layoutPriority(1)
-                }
             }
 
             SettingsRow(title: "Timezone") {
@@ -178,126 +379,6 @@ struct SpaceEnvironmentEditorView: View {
             SettingsToggleRow(title: "Isolate system fonts", isOn: $settings.fontIsolationEnabled)
             SettingsToggleRow(title: "Prevent WebRTC IP leak", isOn: $settings.preventWebRTCLeak)
         }
-        .sheet(isPresented: $showProxyManager) {
-            ProxyManagementSheet()
-        }
-        .sheet(item: $manualProxyKind) { kind in
-            ManualProxyEditorSheet(kind: kind, node: currentManualProxyNode(for: kind)) { node in
-                var standaloneNode = node
-                if allSubscriptionNodes.contains(where: { $0.id == node.id }) {
-                    // Manual edits must not keep the identity of an unchanged subscription entry.
-                    standaloneNode.id = UUID()
-                }
-                settings.proxyBinding = .node(standaloneNode)
-            }
-        }
-        .onAppear {
-            if settings.isIsolationEnabled && settings.resolvedProxyTimezone == nil && connectionResult == nil && !isTestingConnection {
-                runConnectionTest()
-            }
-        }
-        .onChange(of: settings.proxyBinding) { _, _ in
-            connectionTestTask?.cancel()
-            isTestingConnection = false
-            settings.resolvedProxyTimezone = nil
-            settings.resolvedProxyCountryCode = nil
-            connectionResult = nil
-            connectionError = nil
-            if settings.isIsolationEnabled {
-                runConnectionTest()
-            }
-        }
-        .onChange(of: settings.isIsolationEnabled) { _, enabled in
-            guard enabled else {
-                connectionTestTask?.cancel()
-                connectionTestTask = nil
-                isTestingConnection = false
-                return
-            }
-            if enabled && settings.resolvedProxyTimezone == nil && connectionResult == nil && !isTestingConnection {
-                runConnectionTest()
-            }
-        }
-        .onDisappear {
-            connectionTestTask?.cancel()
-            connectionTestTask = nil
-            isTestingConnection = false
-        }
-    }
-
-    // MARK: - Bindings & Helpers
-
-    private var allSubscriptionNodes: [ProxyNode] {
-        store.proxySubscriptions.flatMap(\.nodes)
-    }
-
-    private func currentManualProxyNode(for kind: ManualProxyConfiguration.Kind) -> ProxyNode? {
-        guard case .node(let node) = settings.proxyBinding, node.protocolType == kind.proxyProtocol else {
-            return nil
-        }
-        return node
-    }
-
-    private func manualProxyMenuTitle(for kind: ManualProxyConfiguration.Kind) -> String {
-        if case .manual(kind) = proxyModeSelection.wrappedValue,
-           case .node(let node) = settings.proxyBinding
-        {
-            let scheme = kind == .http ? (node.tlsEnabled ? "HTTPS" : "HTTP") : "SOCKS5"
-            return "\(scheme): \(node.name)"
-        }
-        return L10n.string(kind == .socks5 ? "Custom SOCKS5..." : "Custom HTTP...")
-    }
-
-    private func proxyProfileMenuTitle(_ profile: SavedProxyProfile) -> String {
-        if case .subscriptionNode(let preNode) = profile.preHop {
-            return L10n.format("Chain: %@ (via %@)", profile.name, preNode.name)
-        }
-        return L10n.format("Saved: %@", profile.name)
-    }
-
-    private enum ProxyModeTag: Hashable {
-        case system
-        case directNormal
-        case directBypass
-        case manual(ManualProxyConfiguration.Kind)
-        case saved(UUID)
-        case node(ProxyNode)
-    }
-
-    private var proxyModeSelection: Binding<ProxyModeTag> {
-        Binding(
-            get: {
-                switch settings.proxyBinding {
-                case .system: return .system
-                case .direct(let bypass): return bypass ? .directBypass : .directNormal
-                case .savedProxy(let id): return .saved(id)
-                case .node(let node):
-                    if let kind = ManualProxyConfiguration.Kind.allCases.first(where: { $0.proxyProtocol == node.protocolType }),
-                       !allSubscriptionNodes.contains(where: { $0.id == node.id })
-                    {
-                        return .manual(kind)
-                    }
-                    return .node(node)
-                }
-            },
-            set: { tag in
-                // Keep the previous route until the manual proxy form is explicitly saved.
-                if case .manual(let kind) = tag {
-                    manualProxyKind = kind
-                    return
-                }
-                connectionResult = nil
-                connectionError = nil
-                switch tag {
-                case .system: settings.proxyBinding = .system
-                case .directNormal: settings.proxyBinding = .direct(bypassSystemProxy: false)
-                case .directBypass: settings.proxyBinding = .direct(bypassSystemProxy: true)
-                case .manual: break
-                case .saved(let id): settings.proxyBinding = .savedProxy(id)
-                case .node(let node): settings.proxyBinding = .node(node)
-                }
-            }
-        )
     }
 
     private enum TimezoneSelectionTag: Hashable {
@@ -349,33 +430,6 @@ struct SpaceEnvironmentEditorView: View {
             }
         )
     }
-
-    private func runConnectionTest() {
-        connectionTestTask?.cancel()
-        isTestingConnection = true
-        connectionResult = nil
-        connectionError = nil
-        let binding = settings.proxyBinding
-        let saved = store.savedProxies
-
-        connectionTestTask = Task {
-            let result = await SingBoxManager.shared.testConnection(
-                for: binding,
-                savedProxies: saved
-            )
-            await MainActor.run {
-                guard !Task.isCancelled, settings.isIsolationEnabled, settings.proxyBinding == binding else { return }
-                isTestingConnection = false
-                if let result {
-                    connectionResult = result
-                    settings.resolvedProxyTimezone = result.timezone
-                    settings.resolvedProxyCountryCode = result.countryCode
-                } else {
-                    connectionError = L10n.string("Connection failed")
-                }
-            }
-        }
-    }
 }
 
 struct IsolatedEnvironmentSection: View {
@@ -383,496 +437,55 @@ struct IsolatedEnvironmentSection: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "desktopcomputer.and.macbook")
-                    .font(.system(size: 12))
-                    .foregroundColor(theme.mutedForeground)
-                Text("Isolated Environment")
-                    .font(.system(size: 13))
-                    .foregroundColor(theme.foreground)
-                Spacer()
-                Toggle(
-                    "",
-                    isOn: $settings.isIsolationEnabled.animation(
-                        .spring(response: 0.28, dampingFraction: 0.88)
-                    )
-                )
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(theme.mutedBackground.opacity(0.6))
-            .cornerRadius(8)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(theme.border, lineWidth: 0.5)
-            }
-            .padding(.top, 10)
-
-            SpaceEnvironmentEditorView(settings: $settings)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 2)
-                .frame(height: settings.isIsolationEnabled ? 275 : 0, alignment: .top)
-                .opacity(settings.isIsolationEnabled ? 1 : 0)
-                .clipped()
-                .allowsHitTesting(settings.isIsolationEnabled)
-                .padding(.top, settings.isIsolationEnabled ? 8 : 0)
-                .padding(.bottom, settings.isIsolationEnabled ? 10 : 0)
-        }
-    }
-}
-
-struct ProxyManagementSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @ObservedObject private var store = SettingsStore.shared
-
-    @State private var importInput = ""
-    @State private var isImporting = false
-    @State private var importError: String?
-    @State private var searchQuery = ""
-    @State private var isTestingBatch = false
-    @State private var sortAscending = true
-    @State private var batchTask: Task<Void, Never>?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                headerView
-
-                importSection
-
-                if !allNodes.isEmpty {
-                    Rectangle()
-                        .fill(theme.border.opacity(0.45))
-                        .frame(height: 1)
-
-                    toolbarSection
+        VStack(alignment: .leading, spacing: 8) {
+            SpaceProxyPickerRow(settings: $settings, showsManageButton: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(theme.mutedBackground.opacity(0.6))
+                .cornerRadius(8)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(theme.border, lineWidth: 0.5)
                 }
+                .padding(.top, 10)
 
-                nodeListSection
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(theme.popoverMutedBackground)
-            .cornerRadius(11)
-            .overlay {
-                ConditionallyConcentricRectangle(cornerRadius: 11)
-                    .stroke(theme.border, lineWidth: 0.5)
-            }
-        }
-        .padding(3)
-        .frame(width: 680, height: 540)
-        .background(theme.popoverBackground)
-    }
-
-    private var headerView: some View {
-        HStack(alignment: .center) {
-            Text("Subscriptions & Proxies")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(theme.foreground)
-
-            Spacer()
-
-            LinoButton(
-                label: "Done",
-                size: .sm,
-                keyboardShortcut: "esc",
-                action: {
-                    batchTask?.cancel()
-                    dismiss()
-                }
-            )
-        }
-    }
-
-    private var importSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                LinoInput(
-                    text: $importInput,
-                    placeholder: "Paste subscription URL, YAML path, or proxy link...",
-                    size: .sm,
-                    onSubmit: handleSmartImport
-                )
-
-                LinoButton(
-                    label: "Import",
-                    variant: .secondary,
-                    size: .sm,
-                    isDisabled: isImporting || importInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                    isLoading: isImporting,
-                    action: handleSmartImport
-                )
-            }
-
-            if let err = importError {
-                Text(err)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.destructive)
-            }
-        }
-    }
-
-    private func handleSmartImport() {
-        let trimmed = importInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let linkPrefixes = [
-            "vless://", "vmess://", "trojan://", "ss://",
-            "hy2://", "hysteria2://", "anytls://", "socks5://", "socks://"
-        ]
-        let lowercased = trimmed.lowercased()
-        if linkPrefixes.contains(where: { lowercased.hasPrefix($0) }) {
-            importRawLinks(trimmed)
-        } else {
-            importSubscription(trimmed)
-        }
-    }
-
-    private var toolbarSection: some View {
-        HStack(spacing: 8) {
-            LinoInput(
-                text: $searchQuery,
-                placeholder: "Filter nodes...",
-                size: .sm,
-                leadingIcon: "magnifyingglass"
-            )
-            .frame(width: 220)
-
-            Spacer()
-
-            LinoButton(
-                label: sortAscending ? "HTTPS Latency ↑" : "HTTPS Latency ↓",
-                variant: .outline,
-                size: .sm,
-                action: { sortAscending.toggle() }
-            )
-
-            if isTestingBatch {
-                LinoButton(
-                    label: "Cancel Test",
-                    variant: .secondary,
-                    size: .sm,
-                    action: {
-                        batchTask?.cancel()
-                        isTestingBatch = false
-                    }
-                )
-            } else {
-                LinoButton(
-                    label: "Test Current List",
-                    variant: .secondary,
-                    size: .sm,
-                    isDisabled: allNodes.isEmpty,
-                    action: runBatchLatencyTest
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var nodeListSection: some View {
-        if store.savedProxies.isEmpty, store.proxySubscriptions.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "network")
-                    .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(theme.mutedForeground.opacity(0.6))
-                Text("No subscriptions or saved proxies yet")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.mutedForeground)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if !store.savedProxies.isEmpty {
-                        savedProfilesSection
-                    }
-
-                    ForEach(store.proxySubscriptions) { sub in
-                        subscriptionSection(sub)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private var savedProfilesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Saved Profiles (Two-Hop Chain Support)")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.mutedForeground)
-                .padding(.horizontal, 4)
-
-            ForEach($store.savedProxies) { $profile in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(profile.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(theme.foreground)
-                        Text(
-                            "\(profile.primaryNode.protocolType.rawValue.uppercased())"
-                                + " • \(profile.primaryNode.server):\(profile.primaryNode.port)"
-                        )
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.mutedForeground)
-                    }
-
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "desktopcomputer.and.macbook")
+                        .font(.system(size: 12))
+                        .foregroundColor(theme.mutedForeground)
+                    Text("Isolated Environment")
+                        .font(.system(size: 13))
+                        .foregroundColor(theme.foreground)
                     Spacer()
-
-                    Picker("Pre-Hop", selection: preHopSelection(for: $profile)) {
-                        Text("No Pre-Hop (Direct)").tag(PreHopTag.none)
-                        ForEach(allNodes) { node in
-                            Text("Via: \(node.name)").tag(PreHopTag.node(node))
-                        }
-                    }
-                    .frame(width: 200)
-
-                    Button(role: .destructive) {
-                        store.savedProxies.removeAll { $0.id == profile.id }
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12))
-                    }
-                    .buttonStyle(.borderless)
+                    Toggle(
+                        "",
+                        isOn: $settings.isIsolationEnabled.animation(
+                            .spring(response: 0.28, dampingFraction: 0.88)
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(theme.foreground.opacity(0.035))
-                .clipShape(ConditionallyConcentricRectangle(cornerRadius: 9, style: .continuous))
-            }
-        }
-    }
-
-    private func subscriptionSection(_ sub: ProxySubscription) -> some View {
-        let unsavedNodes = filteredAndSortedNodes(sub.nodes).filter { node in
-            !store.savedProxies.contains { $0.primaryNode.id == node.id }
-        }
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("\(sub.name) (\(sub.nodes.count) nodes)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.mutedForeground)
-                Spacer()
-                Button(role: .destructive) {
-                    store.proxySubscriptions.removeAll { $0.id == sub.id }
-                } label: {
-                    Text("Remove")
-                        .font(.system(size: 11.5, weight: .medium))
+                .padding(.vertical, 7)
+                .background(theme.mutedBackground.opacity(0.6))
+                .cornerRadius(8)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(theme.border, lineWidth: 0.5)
                 }
-                .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, 4)
 
-            ForEach(unsavedNodes) { node in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(node.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(theme.foreground)
-                        Text(
-                            "\(node.protocolType.rawValue.uppercased())"
-                                + " • \(node.server):\(node.port)"
-                        )
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.mutedForeground)
-                    }
-
-                    Spacer()
-
-                    latencyBadge(for: node.lastLatencyMs)
-
-                    LinoButton(
-                        label: "Save Profile",
-                        variant: .secondary,
-                        size: .sm,
-                        action: {
-                            let profile = SavedProxyProfile(name: node.name, primaryNode: node)
-                            store.savedProxies.append(profile)
-                        }
-                    )
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(theme.foreground.opacity(0.035))
-                .clipShape(ConditionallyConcentricRectangle(cornerRadius: 9, style: .continuous))
-            }
-        }
-    }
-
-    private var allNodes: [ProxyNode] {
-        store.proxySubscriptions.flatMap(\.nodes)
-    }
-
-    private enum PreHopTag: Hashable {
-        case none
-        case node(ProxyNode)
-    }
-
-    private func preHopSelection(for profile: Binding<SavedProxyProfile>) -> Binding<PreHopTag> {
-        Binding(
-            get: {
-                if case .subscriptionNode(let node) = profile.wrappedValue.preHop {
-                    return .node(node)
-                }
-                return .none
-            },
-            set: { tag in
-                switch tag {
-                case .none:
-                    profile.wrappedValue.preHop = nil
-                case .node(let node):
-                    profile.wrappedValue.preHop = .subscriptionNode(node)
-                }
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func latencyBadge(for ms: Int?) -> some View {
-        if let ms {
-            if ms < 0 {
-                Text("Failed")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            } else {
-                Text("\(ms) ms")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(ms < 400 ? .green : .orange)
-            }
-        } else {
-            Text("—")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func filteredAndSortedNodes(_ nodes: [ProxyNode]) -> [ProxyNode] {
-        let filtered = searchQuery.isEmpty
-            ? nodes
-            : nodes.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) }
-        return filtered.sorted { a, b in
-            let la = a.lastLatencyMs
-            let lb = b.lastLatencyMs
-            switch (la, lb) {
-            case (.some(let x), .some(let y)):
-                if x < 0 && y >= 0 { return false }
-                if x >= 0 && y < 0 { return true }
-                return sortAscending ? x < y : x > y
-            case (.some(let x), .none):
-                return x >= 0
-            case (.none, .some(let y)):
-                return y < 0
-            case (.none, .none):
-                return a.name < b.name
-            }
-        }
-    }
-
-    private func importSubscription(_ rawURL: String) {
-        isImporting = true
-        importError = nil
-        let urlStr = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            do {
-                let nodes = try await ProxySubscriptionParser.fetchAndParse(urlString: urlStr)
-                await MainActor.run {
-                    let sub = ProxySubscription(
-                        name: "Subscription \(store.proxySubscriptions.count + 1)",
-                        sourceURL: urlStr,
-                        isLocalFile: urlStr.hasPrefix("/") || urlStr.hasPrefix("file://"),
-                        lastUpdated: Date(),
-                        nodes: nodes
-                    )
-                    store.proxySubscriptions.append(sub)
-                    importInput = ""
-                    isImporting = false
-                }
-            } catch {
-                await MainActor.run {
-                    importError = error.localizedDescription
-                    isImporting = false
-                }
-            }
-        }
-    }
-
-    private func importRawLinks(_ rawLinks: String) {
-        let nodes = ProxySubscriptionParser.parseContent(rawLinks)
-        guard !nodes.isEmpty else {
-            importError = "No valid proxy links found"
-            return
-        }
-        importError = nil
-        let sub = ProxySubscription(
-            name: "Imported Links \(store.proxySubscriptions.count + 1)",
-            sourceURL: "manual",
-            lastUpdated: Date(),
-            nodes: nodes
-        )
-        store.proxySubscriptions.append(sub)
-        importInput = ""
-    }
-
-    private func runBatchLatencyTest() {
-        batchTask?.cancel()
-        isTestingBatch = true
-        let subsSnapshot = store.proxySubscriptions
-        let query = searchQuery
-        let maxConcurrency = 6
-
-        batchTask = Task {
-            for subIndex in subsSnapshot.indices {
-                if Task.isCancelled { break }
-                let subId = subsSnapshot[subIndex].id
-                let nodes = subsSnapshot[subIndex].nodes.filter {
-                    query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-                }
-                guard !nodes.isEmpty else { continue }
-
-                await withTaskGroup(of: (UUID, Int?).self) { group in
-                    var nextIndex = 0
-                    let initialCount = min(maxConcurrency, nodes.count)
-                    while nextIndex < initialCount {
-                        let node = nodes[nextIndex]
-                        nextIndex += 1
-                        group.addTask {
-                            let ms = await SingBoxManager.shared.testHTTPSLatency(for: node, timeout: 8.0)
-                            return (node.id, ms)
-                        }
-                    }
-
-                    for await (nodeId, ms) in group {
-                        if Task.isCancelled {
-                            group.cancelAll()
-                            break
-                        }
-                        await MainActor.run {
-                            if let sIdx = store.proxySubscriptions.firstIndex(where: { $0.id == subId }),
-                               let nIdx = store.proxySubscriptions[sIdx].nodes.firstIndex(where: { $0.id == nodeId })
-                            {
-                                store.proxySubscriptions[sIdx].nodes[nIdx].lastLatencyMs = ms ?? -1
-                            }
-                        }
-                        if nextIndex < nodes.count, !Task.isCancelled {
-                            let node = nodes[nextIndex]
-                            nextIndex += 1
-                            group.addTask {
-                                let ms = await SingBoxManager.shared.testHTTPSLatency(for: node, timeout: 8.0)
-                                return (node.id, ms)
-                            }
-                        }
-                    }
-                }
-            }
-            await MainActor.run {
-                isTestingBatch = false
+                SpaceEnvironmentEditorView(settings: $settings)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 2)
+                    .frame(height: settings.isIsolationEnabled ? 228 : 0, alignment: .top)
+                    .opacity(settings.isIsolationEnabled ? 1 : 0)
+                    .clipped()
+                    .allowsHitTesting(settings.isIsolationEnabled)
+                    .padding(.top, settings.isIsolationEnabled ? 8 : 0)
+                    .padding(.bottom, settings.isIsolationEnabled ? 10 : 0)
             }
         }
     }

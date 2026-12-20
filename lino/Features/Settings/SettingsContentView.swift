@@ -4,6 +4,7 @@ import SwiftUI
 enum SettingsTab: String, Hashable, CaseIterable {
     case general
     case spaces
+    case proxies
     case passwords
     case shortcuts
     case searchEngines
@@ -12,6 +13,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         switch self {
         case .general: return L10n.string("General")
         case .spaces: return L10n.string("Spaces")
+        case .proxies: return L10n.string("Proxies")
         case .passwords: return L10n.string("Passwords")
         case .shortcuts: return L10n.string("Shortcuts")
         case .searchEngines: return L10n.string("Search")
@@ -22,6 +24,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         switch self {
         case .general: return "gearshape"
         case .spaces: return "rectangle.3.group"
+        case .proxies: return "network"
         case .passwords: return "key.horizontal"
         case .shortcuts: return "command"
         case .searchEngines: return "magnifyingglass"
@@ -33,7 +36,9 @@ enum SettingsTab: String, Hashable, CaseIterable {
         case .general:
             return L10n.string("Browser defaults, app behavior, and software updates.")
         case .spaces:
-            return L10n.string("Space-specific defaults and per-space data controls.")
+            return L10n.string("Space-specific defaults, proxy routing, and isolated environments.")
+        case .proxies:
+            return L10n.string("Manage proxy nodes, then select one per Space in Spaces or the top-right '⋯' menu.")
         case .passwords:
             return L10n.string("Password manager integration, vault access, and autofill behavior.")
         case .shortcuts:
@@ -44,11 +49,35 @@ enum SettingsTab: String, Hashable, CaseIterable {
     }
 }
 
+@MainActor
+func openProxiesSettings() {
+    UserDefaults.standard.set(
+        SettingsTab.proxies.rawValue,
+        forKey: SettingsContentView.selectedTabDefaultsKey
+    )
+
+    if let existingSettings = NSApp.windows.first(where: {
+        $0.identifier?.rawValue.contains("settings") == true
+            || $0.title == "Settings"
+            || $0.title == L10n.string("Settings")
+    }) {
+        existingSettings.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return
+    }
+
+    let hostWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+    NotificationCenter.default.post(name: .openSettingsWindow, object: hostWindow)
+}
+
 struct SettingsWindowRoot: View {
     @ObservedObject private var localizationManager = LocalizationManager.shared
+    @StateObject private var dialogManager = DialogManager()
 
     var body: some View {
         SettingsContentView()
+            .dialogs(manager: dialogManager)
+            .environmentObject(dialogManager)
             .environmentObject(ToastManager.shared)
             .environmentObject(localizationManager)
             .environment(\.locale, localizationManager.locale)
@@ -156,6 +185,8 @@ struct SettingsContentView: View {
             GeneralSettingsView()
         case .spaces:
             SpacesSettingsView()
+        case .proxies:
+            ProxiesSettingsView()
         case .passwords:
             PasswordsSettingsView()
         case .shortcuts:

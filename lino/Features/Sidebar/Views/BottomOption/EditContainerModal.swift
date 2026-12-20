@@ -13,9 +13,12 @@ struct EditContainerModal: View {
     @State private var environmentSettings: SpaceEnvironmentSettings = SpaceEnvironmentSettings()
 
     var body: some View {
-        // Outer frame
-        VStack(alignment: .leading, spacing: 0) {
-            // Inner content
+        LinoDialogCard(
+            width: max(ContainerConstants.UI.newContainerDialogWidth, 440),
+            height: environmentSettings.isIsolationEnabled
+                ? ContainerConstants.UI.newContainerDialogHeight + 215
+                : ContainerConstants.UI.newContainerDialogHeight + 52
+        ) {
             VStack(alignment: .leading, spacing: 0) {
                 headerView
                 containerForm
@@ -26,26 +29,7 @@ struct EditContainerModal: View {
 
                 actionButtons
             }
-            .frame(
-                width: environmentSettings.isIsolationEnabled
-                    ? max(ContainerConstants.UI.newContainerDialogWidth, 480)
-                    : ContainerConstants.UI.newContainerDialogWidth,
-                height: environmentSettings.isIsolationEnabled
-                    ? ContainerConstants.UI.newContainerDialogHeight + 195
-                    : ContainerConstants.UI.newContainerDialogHeight
-            )
-            .padding(12)
-            .background(theme.popoverMutedBackground)
-            .cornerRadius(11)
-            .overlay {
-                ConditionallyConcentricRectangle(cornerRadius: 11)
-                    .stroke(theme.border, lineWidth: 0.5)
-            }
         }
-        .padding(3)
-        .background(theme.popoverBackground)
-        .cornerRadius(14)
-        .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: environmentSettings.isIsolationEnabled)
         .onAppear { setupInitialValues() }
     }
@@ -95,8 +79,7 @@ struct EditContainerModal: View {
         let finalEmoji = emoji.isEmpty ? ContainerConstants.defaultEmoji : emoji
         container.isEphemeral = environmentSettings.isEphemeral
         tabManager.renameContainer(container, name: name, emoji: finalEmoji)
-        SettingsStore.shared.setEnvironmentSettings(environmentSettings, for: container.id)
-        SettingsStore.shared.notifySpaceEnvironmentSettingsChanged(for: container.id, reloadTabs: true)
+        SettingsStore.shared.applyEnvironmentSettings(environmentSettings, for: container.id)
         dismiss()
     }
 }

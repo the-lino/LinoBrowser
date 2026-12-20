@@ -257,6 +257,22 @@
         }
       }
     },
+    "%lld nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个节点"
+          }
+        }
+      }
+    },
     "1 Day": {
       "localizations": {
         "en": {
@@ -625,6 +641,22 @@
         }
       }
     },
+    "ALPN (Optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ALPN (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ALPN（可选）"
+          }
+        }
+      }
+    },
     "About Lino": {
       "localizations": {
         "en": {
@@ -872,6 +904,22 @@
         }
       }
     },
+    "Add HTTP / HTTPS": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add HTTP / HTTPS"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 HTTP / HTTPS"
+          }
+        }
+      }
+    },
     "Add New Search Engine": {
       "localizations": {
         "en": {
@@ -884,6 +932,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加新搜索引擎"
+          }
+        }
+      }
+    },
+    "Add Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加节点"
           }
         }
       }
@@ -904,6 +968,54 @@
         }
       }
     },
+    "Add Proxy Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Proxy Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建代理节点"
+          }
+        }
+      }
+    },
+    "Add Proxy Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Proxy Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加代理订阅"
+          }
+        }
+      }
+    },
+    "Add SOCKS5": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add SOCKS5"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 SOCKS5"
+          }
+        }
+      }
+    },
     "Add Shortcut": {
       "localizations": {
         "en": {
@@ -916,6 +1028,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加快捷方式"
+          }
+        }
+      }
+    },
+    "Add Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加订阅"
+          }
+        }
+      }
+    },
+    "Add a SOCKS5 / HTTP proxy, paste links in bulk, or import a subscription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a SOCKS5 / HTTP proxy, paste links in bulk, or import a subscription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可新建 SOCKS5 / HTTP 节点、批量粘贴导入，或添加远程订阅。"
+          }
+        }
+      }
+    },
+    "Add a SOCKS5 or HTTP proxy, or paste links in bulk.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a SOCKS5 or HTTP proxy, or paste links in bulk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可添加 SOCKS5 / HTTP 代理，或批量粘贴导入。"
           }
         }
       }
@@ -984,6 +1144,22 @@
         }
       }
     },
+    "Added subscription (%lld nodes)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added subscription (%lld nodes)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加订阅（%lld 个节点）"
+          }
+        }
+      }
+    },
     "Ads": {
       "extractionState": "manual",
       "localizations": {
@@ -1013,6 +1189,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "高级"
+          }
+        }
+      }
+    },
+    "Advanced Options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced Options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级选项"
           }
         }
       }
@@ -1299,6 +1491,22 @@
         }
       }
     },
+    "Allow self-signed or mismatched TLS certificates.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow self-signed or mismatched TLS certificates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许自签名或域名不匹配的 TLS 证书。"
+          }
+        }
+      }
+    },
     "Allowed Sites (Paused in this Space)": {
       "extractionState": "manual",
       "localizations": {
@@ -1328,6 +1536,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许本地 AI Agent 通过 Unix Socket 与本地 HTTP/MCP 控制 Lino。"
+          }
+        }
+      }
+    },
+    "Always connect directly to localhost, 127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, and *.local.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always connect directly to localhost, 127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, and *.local."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对 localhost、127.0.0.1、10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 及 *.local 始终直连。"
           }
         }
       }
@@ -1493,6 +1717,22 @@
         }
       }
     },
+    "Assign an independent proxy node or direct route for this Space without needing fingerprint isolation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assign an independent proxy node or direct route for this Space without needing fingerprint isolation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为该 Space 单独指定代理节点或直连，无需开启硬件指纹隔离。"
+          }
+        }
+      }
+    },
     "Authenticate to view saved passwords.": {
       "localizations": {
         "en": {
@@ -1521,6 +1761,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要身份验证"
+          }
+        }
+      }
+    },
+    "Authentication enabled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authentication enabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已配置账号认证"
           }
         }
       }
@@ -1895,6 +2151,22 @@
         }
       }
     },
+    "Browse...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览..."
+          }
+        }
+      }
+    },
     "Browser defaults, app behavior, and software updates.": {
       "localizations": {
         "en": {
@@ -2039,6 +2311,86 @@
         }
       }
     },
+    "Built-in proxy engine is unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in proxy engine is unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置代理引擎不可用"
+          }
+        }
+      }
+    },
+    "Bulk Import": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bulk Import"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批量导入"
+          }
+        }
+      }
+    },
+    "Bypass": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绕过"
+          }
+        }
+      }
+    },
+    "Bypass Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不走代理列表"
+          }
+        }
+      }
+    },
+    "Bypass local & private networks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass local & private networks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绕过局域网与本地地址"
+          }
+        }
+      }
+    },
     "Cache Cleared": {
       "localizations": {
         "en": {
@@ -2151,6 +2503,38 @@
         }
       }
     },
+    "Chain Name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chain Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链式代理名称"
+          }
+        }
+      }
+    },
+    "Chain two nodes: traffic goes through an Entry relay, then exits from a Landing node.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chain two nodes: traffic goes through an Entry relay, then exits from a Landing node."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "串联两个节点：流量先经入口中转，再由出口落地。"
+          }
+        }
+      }
+    },
     "Chain: %@": {
       "localizations": {
         "en": {
@@ -2183,6 +2567,38 @@
         }
       }
     },
+    "Chains": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chains"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链式"
+          }
+        }
+      }
+    },
+    "Check SNI settings or enable 'Skip certificate verification' in Advanced options.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check SNI settings or enable 'Skip certificate verification' in Advanced options."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查 SNI 设置，或在「高级选项」中开启「跳过证书验证」。"
+          }
+        }
+      }
+    },
     "Check for Updates": {
       "localizations": {
         "en": {
@@ -2199,6 +2615,22 @@
         }
       }
     },
+    "Check required fields and JSON syntax.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check required fields and JSON syntax."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查必填项和 JSON 语法是否正确。"
+          }
+        }
+      }
+    },
     "Check your internet connection and try again.": {
       "localizations": {
         "en": {
@@ -2211,6 +2643,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请检查你的网络连接并重试。"
+          }
+        }
+      }
+    },
+    "Check your proxy username and password.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your proxy username and password."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查代理的用户名和密码是否正确。"
           }
         }
       }
@@ -2293,6 +2741,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "中文区域过滤规则"
+          }
+        }
+      }
+    },
+    "Choose File...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose File..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择文件..."
           }
         }
       }
@@ -2469,6 +2933,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chrome"
+          }
+        }
+      }
+    },
+    "Cipher": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cipher"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密方式"
           }
         }
       }
@@ -2803,6 +3283,22 @@
         }
       }
     },
+    "Congestion Control": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Congestion Control"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拥塞控制"
+          }
+        }
+      }
+    },
     "Connect AI Assistant": {
       "localizations": {
         "en": {
@@ -2815,6 +3311,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "连接你的 AI 助手"
+          }
+        }
+      }
+    },
+    "Connect to Wi-Fi or Ethernet, or switch to standard Direct mode.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to Wi-Fi or Ethernet, or switch to standard Direct mode."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请连接 Wi-Fi 或有线网络，或切换为普通直连模式。"
           }
         }
       }
@@ -3245,6 +3757,22 @@
         }
       }
     },
+    "Copy Share Link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Share Link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制分享链接"
+          }
+        }
+      }
+    },
     "Copy URL": {
       "localizations": {
         "en": {
@@ -3337,6 +3865,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "拷贝用户名"
+          }
+        }
+      }
+    },
+    "Could not recognize proxy format. Check link syntax or fill fields below.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not recognize proxy format. Check link syntax or fill fields below."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能识别该代理格式，请检查链接或直接在下方填写。"
+          }
+        }
+      }
+    },
+    "Create Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建链式代理"
           }
         }
       }
@@ -3438,6 +3998,22 @@
         }
       }
     },
+    "Custom Bypass Domains & IP CIDRs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Bypass Domains & IP CIDRs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义绕过域名与 IP / CIDR"
+          }
+        }
+      }
+    },
     "Custom HTTP...": {
       "localizations": {
         "en": {
@@ -3454,6 +4030,22 @@
         }
       }
     },
+    "Custom JSON": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom JSON"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 JSON"
+          }
+        }
+      }
+    },
     "Custom Lists": {
       "localizations": {
         "en": {
@@ -3466,6 +4058,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义规则列表"
+          }
+        }
+      }
+    },
+    "Custom Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义节点"
           }
         }
       }
@@ -3710,6 +4318,22 @@
         }
       }
     },
+    "Defaults to server host": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defaults to server host"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认使用服务器地址"
+          }
+        }
+      }
+    },
     "Delete": {
       "localizations": {
         "en": {
@@ -3738,6 +4362,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除“%@”？"
+          }
+        }
+      }
+    },
+    "Delete Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除链式代理"
           }
         }
       }
@@ -3774,6 +4414,22 @@
         }
       }
     },
+    "Delete Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除节点"
+          }
+        }
+      }
+    },
     "Delete saved password": {
       "localizations": {
         "en": {
@@ -3802,6 +4458,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除已保存的密码？"
+          }
+        }
+      }
+    },
+    "Deleted Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除的链式代理"
+          }
+        }
+      }
+    },
+    "Deleted Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除的节点"
           }
         }
       }
@@ -3866,6 +4554,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入目标"
+          }
+        }
+      }
+    },
+    "Detected %lld valid nodes (%lld unrecognized lines skipped)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected %lld valid nodes (%lld unrecognized lines skipped)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已识别 %lld 个有效节点（已跳过 %lld 行无效文本）"
+          }
+        }
+      }
+    },
+    "Detected %lld valid nodes ready to import": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected %lld valid nodes ready to import"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已识别 %lld 个有效节点，可立即导入"
           }
         }
       }
@@ -3950,6 +4670,38 @@
         }
       }
     },
+    "Direct (Bypass System Proxy)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct (Bypass System Proxy)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连（忽略系统代理）"
+          }
+        }
+      }
+    },
+    "Direct (Bypass TUN)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct (Bypass TUN)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连（穿透 TUN）"
+          }
+        }
+      }
+    },
     "Direct (Normal)": {
       "localizations": {
         "en": {
@@ -3962,6 +4714,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "直连（普通）"
+          }
+        }
+      }
+    },
+    "Direct · TUN": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct · TUN"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连·穿透"
           }
         }
       }
@@ -4059,6 +4827,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "完成"
+          }
+        }
+      }
+    },
+    "Down Mbps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Down Mbps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下行 Mbps"
           }
         }
       }
@@ -4207,6 +4991,22 @@
         }
       }
     },
+    "Duplicate Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制节点"
+          }
+        }
+      }
+    },
     "Duplicate Space": {
       "localizations": {
         "en": {
@@ -4271,6 +5071,22 @@
         }
       }
     },
+    "Edit Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑链式代理"
+          }
+        }
+      }
+    },
     "Edit Container": {
       "localizations": {
         "en": {
@@ -4303,6 +5119,22 @@
         }
       }
     },
+    "Edit Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑节点"
+          }
+        }
+      }
+    },
     "Edit Password": {
       "localizations": {
         "en": {
@@ -4315,6 +5147,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "编辑密码"
+          }
+        }
+      }
+    },
+    "Edit Proxy Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Proxy Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑链式代理"
+          }
+        }
+      }
+    },
+    "Edit Proxy Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Proxy Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑代理节点"
           }
         }
       }
@@ -4399,6 +5263,22 @@
         }
       }
     },
+    "Enable TLS": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable TLS"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用 TLS"
+          }
+        }
+      }
+    },
     "Enable Web Inspector (Developer Tools)": {
       "localizations": {
         "en": {
@@ -4427,6 +5307,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "启用独立环境与代理"
+          }
+        }
+      }
+    },
+    "Enable isolated hardware & fingerprint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable isolated hardware & fingerprint"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用独立硬件与指纹隔离"
           }
         }
       }
@@ -4495,6 +5391,38 @@
         }
       }
     },
+    "Enter a subscription URL (Clash YAML / Base64 / share links) or choose a local config file.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a subscription URL (Clash YAML / Base64 / share links) or choose a local config file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入远程订阅地址（支持 Clash YAML / Base64 / 节点链接），或选择本地配置文件。"
+          }
+        }
+      }
+    },
+    "Enter a subscription URL or select a local config file.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a subscription URL or select a local config file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入订阅链接或选择本地配置文件。"
+          }
+        }
+      }
+    },
     "Enter a username when using a proxy password": {
       "localizations": {
         "en": {
@@ -4555,6 +5483,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "填写服务器信息或导入代理链接；无需认证时，用户名和密码留空。"
+          }
+        }
+      }
+    },
+    "Entry Node (Pre-Hop)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entry Node (Pre-Hop)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入口前置节点（第 1 跳）"
+          }
+        }
+      }
+    },
+    "Entry and Exit nodes must be different.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entry and Exit nodes must be different."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入口前置节点与出口落地节点不能相同。"
           }
         }
       }
@@ -4639,6 +5599,22 @@
         }
       }
     },
+    "Error": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "异常"
+          }
+        }
+      }
+    },
     "Everything is configured and ready. You can revisit or adjust any preference anytime in Settings.": {
       "localizations": {
         "en": {
@@ -4651,6 +5627,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "基础偏好已配置完成，之后随时可以在「设置」中调整，或从「帮助」菜单重新打开此引导。"
+          }
+        }
+      }
+    },
+    "Exit Node (Landing)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Node (Landing)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出口落地节点（第 2 跳）"
           }
         }
       }
@@ -4767,6 +5759,22 @@
         }
       }
     },
+    "Failed to allocate local proxy port": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to allocate local proxy port"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法分配本地代理端口"
+          }
+        }
+      }
+    },
     "Failed to load appcast: %@": {
       "localizations": {
         "en": {
@@ -4831,6 +5839,22 @@
         }
       }
     },
+    "Fetching...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetching..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉取中..."
+          }
+        }
+      }
+    },
     "Files you download will appear here": {
       "localizations": {
         "en": {
@@ -4843,6 +5867,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "你下载的文件将显示在这里"
+          }
+        }
+      }
+    },
+    "Fill in server details or paste a link (socks5://, http://, host:port:user:pass, vless://, etc.).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill in server details or paste a link (socks5://, http://, host:port:user:pass, vless://, etc.)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写服务器信息，或直接粘贴代理链接（支持 socks5://、http://、host:port:user:pass、vless:// 等）。"
           }
         }
       }
@@ -4860,6 +5900,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "过滤规则库"
+          }
+        }
+      }
+    },
+    "Filter by name, server, or protocol...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter by name, server, or protocol..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按名称、地址或协议筛选..."
           }
         }
       }
@@ -4908,6 +5964,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "筛选节点…"
+          }
+        }
+      }
+    },
+    "Final exit IP websites see": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Final exit IP websites see"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站最终看到的出口 IP 节点"
           }
         }
       }
@@ -4988,6 +6060,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在完成设置…"
+          }
+        }
+      }
+    },
+    "First hop your Mac connects to directly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First hop your Mac connects to directly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机首先连接的中转节点"
+          }
+        }
+      }
+    },
+    "Flow (Optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flow (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flow 流控（可选）"
           }
         }
       }
@@ -5232,6 +6336,22 @@
         }
       }
     },
+    "HTTP Path": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP 路径"
+          }
+        }
+      }
+    },
     "HTTP Proxy": {
       "localizations": {
         "en": {
@@ -5458,6 +6578,38 @@
         }
       }
     },
+    "Hop Interval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hop Interval"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳跃间隔"
+          }
+        }
+      }
+    },
+    "Host Header": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host Header"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host 请求头"
+          }
+        }
+      }
+    },
     "Import": {
       "localizations": {
         "en": {
@@ -5470,6 +6622,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入"
+          }
+        }
+      }
+    },
+    "Import %lld Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import %lld Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入 %lld 个节点"
           }
         }
       }
@@ -5634,6 +6802,22 @@
         }
       }
     },
+    "Import Proxy Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Proxy Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批量导入代理节点"
+          }
+        }
+      }
+    },
     "Import Selected": {
       "localizations": {
         "en": {
@@ -5662,6 +6846,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入链接"
+          }
+        }
+      }
+    },
+    "Import a subscription URL or local Clash YAML / JSON file.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import a subscription URL or local Clash YAML / JSON file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入远程订阅链接或本地 Clash YAML / JSON 文件。"
           }
         }
       }
@@ -5742,6 +6942,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入方式"
+          }
+        }
+      }
+    },
+    "Import remote subscription URLs or local Clash YAML / JSON files and refresh them anytime.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import remote subscription URLs or local Clash YAML / JSON files and refresh them anytime."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入远程订阅链接或本地 Clash YAML / JSON 文件，支持随时一键刷新。"
           }
         }
       }
@@ -5870,6 +7086,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已导入 %lld 项到 %lld 个 Space"
+          }
+        }
+      }
+    },
+    "Imported %lld proxy nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %lld proxy nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入 %lld 个代理节点"
           }
         }
       }
@@ -6050,6 +7282,22 @@
         }
       }
     },
+    "Insert Template": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Template"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入模板"
+          }
+        }
+      }
+    },
     "Inspect Page": {
       "localizations": {
         "en": {
@@ -6130,6 +7378,54 @@
         }
       }
     },
+    "Invalid UTF-8 encoding": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid UTF-8 encoding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UTF-8 编码无效"
+          }
+        }
+      }
+    },
+    "Invalid proxy configuration": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid proxy configuration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理配置无效"
+          }
+        }
+      }
+    },
+    "Invalid proxy configuration: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid proxy configuration: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理配置无效：%@"
+          }
+        }
+      }
+    },
     "Invalid subscription URL or file path": {
       "localizations": {
         "en": {
@@ -6158,6 +7454,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "隔离硬件配置、网络代理、时区、语言和字体，使网站将「%@」识别为一台独立的 Mac。"
+          }
+        }
+      }
+    },
+    "Isolate hardware profile, timezone, language, and fonts so websites see %@ as a separate Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isolate hardware profile, timezone, language, and fonts so websites see %@ as a separate Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隔离硬件配置、时区、语言和字体，使网站将 %@ 识别为一台独立的 Mac。"
           }
         }
       }
@@ -6350,6 +7662,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "独立标签、Cookie、代理与环境配置"
+          }
+        }
+      }
+    },
+    "JSON content cannot be empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON content cannot be empty"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON 内容不能为空"
           }
         }
       }
@@ -6994,6 +8322,22 @@
         }
       }
     },
+    "Manage All Proxies...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage All Proxies..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理所有代理..."
+          }
+        }
+      }
+    },
     "Manage Passwords": {
       "localizations": {
         "en": {
@@ -7010,6 +8354,38 @@
         }
       }
     },
+    "Manage SOCKS5, HTTP, subscription nodes, proxy chains, and bypass rules.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage SOCKS5, HTTP, subscription nodes, proxy chains, and bypass rules."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理 SOCKS5、HTTP、订阅节点、链式代理与不走代理列表。"
+          }
+        }
+      }
+    },
+    "Manage proxy nodes, then select one per Space in Spaces or the top-right '⋯' menu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage proxy nodes, then select one per Space in Spaces or the top-right '⋯' menu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理代理节点，在「空间」设置或右上角「⋯」菜单中按空间启用。"
+          }
+        }
+      }
+    },
     "Manage...": {
       "localizations": {
         "en": {
@@ -7022,6 +8398,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "管理..."
+          }
+        }
+      }
+    },
+    "Manual": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动节点"
+          }
+        }
+      }
+    },
+    "Manual Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动节点"
           }
         }
       }
@@ -7138,6 +8546,54 @@
         }
       }
     },
+    "Missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已失效"
+          }
+        }
+      }
+    },
+    "More": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多协议"
+          }
+        }
+      }
+    },
+    "More Actions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多操作"
+          }
+        }
+      }
+    },
     "Move Tab Left": {
       "localizations": {
         "en": {
@@ -7214,6 +8670,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已移动到 %@ %@"
+          }
+        }
+      }
+    },
+    "Multiplexing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multiplexing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多路复用"
           }
         }
       }
@@ -7330,6 +8802,22 @@
         }
       }
     },
+    "Network Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络代理"
+          }
+        }
+      }
+    },
     "Never": {
       "localizations": {
         "en": {
@@ -7378,6 +8866,22 @@
         }
       }
     },
+    "New Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建链式代理"
+          }
+        }
+      }
+    },
     "New Ephemeral Space": {
       "localizations": {
         "en": {
@@ -7394,6 +8898,38 @@
         }
       }
     },
+    "New HTTP / HTTPS Proxy...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New HTTP / HTTPS Proxy..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 HTTP / HTTPS 代理..."
+          }
+        }
+      }
+    },
+    "New Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建节点"
+          }
+        }
+      }
+    },
     "New Private Window": {
       "localizations": {
         "en": {
@@ -7406,6 +8942,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建无痕窗口"
+          }
+        }
+      }
+    },
+    "New Proxy Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Proxy Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建链式代理"
+          }
+        }
+      }
+    },
+    "New SOCKS5 Proxy...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New SOCKS5 Proxy..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 SOCKS5 代理..."
           }
         }
       }
@@ -7570,6 +9138,22 @@
         }
       }
     },
+    "No active physical network interface found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active physical network interface found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未检测到可用物理网卡"
+          }
+        }
+      }
+    },
     "No autofill suggestions available.": {
       "localizations": {
         "en": {
@@ -7666,6 +9250,70 @@
         }
       }
     },
+    "No custom bypass rules added.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No custom bypass rules added."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未添加自定义绕过规则。"
+          }
+        }
+      }
+    },
+    "No custom nodes match your search.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No custom nodes match your search."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配搜索条件的自定义节点。"
+          }
+        }
+      }
+    },
+    "No custom nodes yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No custom nodes yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无自定义节点"
+          }
+        }
+      }
+    },
+    "No custom proxy nodes yet. Add a SOCKS5 or HTTP proxy in seconds, or paste a list.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No custom proxy nodes yet. Add a SOCKS5 or HTTP proxy in seconds, or paste a list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无自定义节点。可快速添加 SOCKS5 / HTTP 代理，或批量粘贴导入。"
+          }
+        }
+      }
+    },
     "No data found": {
       "localizations": {
         "en": {
@@ -7758,6 +9406,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "无匹配项"
+          }
+        }
+      }
+    },
+    "No nodes match your filter.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No nodes match your filter."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配筛选条件的节点。"
+          }
+        }
+      }
+    },
+    "No proxy chains configured yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No proxy chains configured yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未配置链式代理。"
+          }
+        }
+      }
+    },
+    "No proxy chains yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No proxy chains yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无链式代理"
+          }
+        }
+      }
+    },
+    "No proxy nodes yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No proxy nodes yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无代理节点"
           }
         }
       }
@@ -7875,6 +9587,22 @@
         }
       }
     },
+    "No subscriptions added yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No subscriptions added yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未添加任何订阅。"
+          }
+        }
+      }
+    },
     "No subscriptions or saved proxies yet": {
       "localizations": {
         "en": {
@@ -7887,6 +9615,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂无订阅或已保存的代理"
+          }
+        }
+      }
+    },
+    "No subscriptions yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No subscriptions yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无订阅"
+          }
+        }
+      }
+    },
+    "No supported proxy nodes detected in the input.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No supported proxy nodes detected in the input."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在输入内容中识别到支持的代理节点。"
           }
         }
       }
@@ -7923,6 +9683,22 @@
         }
       }
     },
+    "Node duplicated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Node duplicated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制节点"
+          }
+        }
+      }
+    },
     "Node: %@": {
       "localizations": {
         "en": {
@@ -7935,6 +9711,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "节点: %@"
+          }
+        }
+      }
+    },
+    "Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "节点"
+          }
+        }
+      }
+    },
+    "None": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无"
           }
         }
       }
@@ -8047,6 +9855,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "Obfs Password": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obfs Password"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "混淆密码"
+          }
+        }
+      }
+    },
+    "Obfs Type": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obfs Type"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "混淆类型"
           }
         }
       }
@@ -8227,6 +10067,38 @@
         }
       }
     },
+    "Optional (defaults to host:port)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional (defaults to host:port)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选（默认使用 服务器:端口）"
+          }
+        }
+      }
+    },
+    "Optional (e.g. Work Airport)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional (e.g. Work Airport)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选（例如：工作订阅）"
+          }
+        }
+      }
+    },
     "Optional notes": {
       "localizations": {
         "en": {
@@ -8317,6 +10189,38 @@
         }
       }
     },
+    "Outbound JSON must be a JSON object": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outbound JSON must be a JSON object"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出站 JSON 必须是一个 JSON 对象"
+          }
+        }
+      }
+    },
+    "Outbound JSON must include a non-empty \"type\" field": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outbound JSON must include a non-empty \"type\" field"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出站 JSON 必须包含非空的 \"type\" 字段"
+          }
+        }
+      }
+    },
     "Page Not Found": {
       "localizations": {
         "en": {
@@ -8365,6 +10269,22 @@
         }
       }
     },
+    "Parse": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parse"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解析"
+          }
+        }
+      }
+    },
     "Password": {
       "localizations": {
         "en": {
@@ -8377,6 +10297,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "密码"
+          }
+        }
+      }
+    },
+    "Password (optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码（可选）"
           }
         }
       }
@@ -8525,6 +10461,38 @@
         }
       }
     },
+    "Paste links, host:port:user:pass, YAML, or JSON": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste links, host:port:user:pass, YAML, or JSON"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴多行链接、YAML 或 JSON"
+          }
+        }
+      }
+    },
+    "Paste one or more lines: socks5://, http(s)://, host:port:user:pass, vless://, ss://, Base64, Clash YAML, or sing-box JSON.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste one or more lines: socks5://, http(s)://, host:port:user:pass, vless://, ss://, Base64, Clash YAML, or sing-box JSON."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持粘贴一行或多行：socks5://、http(s)://、host:port:user:pass、vless://、ss://、Base64、Clash YAML 或 sing-box JSON。"
+          }
+        }
+      }
+    },
     "Paste subscription URL, YAML path, or proxy link...": {
       "localizations": {
         "en": {
@@ -8569,6 +10537,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "粘贴 vless://、vmess://、trojan://、ss://、hy2://、socks5:// 链接"
+          }
+        }
+      }
+    },
+    "Path": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "路径"
           }
         }
       }
@@ -8783,6 +10767,22 @@
         }
       }
     },
+    "Plain host:port lines as:": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plain host:port lines as:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无协议头行默认识别为："
+          }
+        }
+      }
+    },
     "Playing audio": {
       "localizations": {
         "en": {
@@ -8815,6 +10815,38 @@
         }
       }
     },
+    "Plugin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件"
+          }
+        }
+      }
+    },
+    "Plugin Options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugin Options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件参数"
+          }
+        }
+      }
+    },
     "Port": {
       "localizations": {
         "en": {
@@ -8827,6 +10859,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "端口"
+          }
+        }
+      }
+    },
+    "Port Hopping (Optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port Hopping (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端口跳跃（可选）"
+          }
+        }
+      }
+    },
+    "Port Range (Optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port Range (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端口范围（可选）"
           }
         }
       }
@@ -9153,6 +11217,70 @@
         }
       }
     },
+    "Proxies": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxies"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
+          }
+        }
+      }
+    },
+    "Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
+          }
+        }
+      }
+    },
+    "Proxy Chains": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy Chains"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链式代理"
+          }
+        }
+      }
+    },
+    "Proxy DNS resolution failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy DNS resolution failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理域名解析失败"
+          }
+        }
+      }
+    },
     "Proxy Link": {
       "localizations": {
         "en": {
@@ -9201,6 +11329,70 @@
         }
       }
     },
+    "Proxy authentication failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy authentication failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理认证失败"
+          }
+        }
+      }
+    },
+    "Proxy chain created": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy chain created"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建链式代理"
+          }
+        }
+      }
+    },
+    "Proxy chain updated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy chain updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新链式代理"
+          }
+        }
+      }
+    },
+    "Proxy connection timed out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy connection timed out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理连接超时"
+          }
+        }
+      }
+    },
     "Proxy credentials contain unsupported characters": {
       "localizations": {
         "en": {
@@ -9233,6 +11425,22 @@
         }
       }
     },
+    "Proxy link copied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy link copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制代理链接"
+          }
+        }
+      }
+    },
     "Proxy links cannot contain a path or query": {
       "localizations": {
         "en": {
@@ -9245,6 +11453,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "代理链接不能包含路径或查询参数"
+          }
+        }
+      }
+    },
+    "Proxy node added": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy node added"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加代理节点"
+          }
+        }
+      }
+    },
+    "Proxy node updated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy node updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新代理节点"
           }
         }
       }
@@ -9271,6 +11511,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "纯原生 WebKit 内容拦截器，页面零 JS 注入开销。"
+          }
+        }
+      }
+    },
+    "Quick Add Proxy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Add Proxy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速添加代理"
+          }
+        }
+      }
+    },
+    "Quick Add SOCKS5 / HTTP...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Add SOCKS5 / HTTP..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速添加 SOCKS5 / HTTP..."
           }
         }
       }
@@ -9303,6 +11575,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "快速启动器与搜索引擎别名"
+          }
+        }
+      }
+    },
+    "Quick Parse Link or Text": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Parse Link or Text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速粘贴解析（链接或文本）"
           }
         }
       }
@@ -9483,6 +11771,38 @@
         }
       }
     },
+    "Reality Public Key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reality Public Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reality 公钥 (pbk)"
+          }
+        }
+      }
+    },
+    "Reality Short ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reality Short ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reality Short ID (sid)"
+          }
+        }
+      }
+    },
     "Reduces browser and device fingerprint surface for this space. This does not block cookies or other storage by itself.": {
       "localizations": {
         "en": {
@@ -9515,6 +11835,22 @@
         }
       }
     },
+    "Refresh Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新订阅"
+          }
+        }
+      }
+    },
     "Refresh trending searches": {
       "localizations": {
         "en": {
@@ -9543,6 +11879,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新生成"
+          }
+        }
+      }
+    },
+    "Reinstall Lino Browser to restore the sing-box binary.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reinstall Lino Browser to restore the sing-box binary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请重新安装 Lino 浏览器以恢复内置 sing-box 组件。"
           }
         }
       }
@@ -9595,6 +11947,38 @@
         }
       }
     },
+    "Remark / Name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remark / Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备注名称"
+          }
+        }
+      }
+    },
+    "Remark / Name (optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remark / Name (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备注名称（可选）"
+          }
+        }
+      }
+    },
     "Remember this decision for this site": {
       "localizations": {
         "en": {
@@ -9607,6 +11991,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "为此网站记住此决定"
+          }
+        }
+      }
+    },
+    "Remote subscription URL or local file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote subscription URL or local file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入远程订阅链接或本地文件"
           }
         }
       }
@@ -9639,6 +12039,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除快捷方式"
+          }
+        }
+      }
+    },
+    "Remove Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除订阅"
           }
         }
       }
@@ -9739,6 +12155,22 @@
         }
       }
     },
+    "Rename Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名订阅"
+          }
+        }
+      }
+    },
     "Reopen Closed Tab": {
       "localizations": {
         "en": {
@@ -9767,6 +12199,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请求超时"
+          }
+        }
+      }
+    },
+    "Requests matching these addresses connect directly even when a Space uses a proxy node.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requests matching these addresses connect directly even when a Space uses a proxy node."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即使当前 Space 使用了代理节点，匹配以下地址的请求也会直接连接。"
           }
         }
       }
@@ -9884,6 +12332,22 @@
         }
       }
     },
+    "Reusable SOCKS5, HTTP/HTTPS, and custom protocol nodes available to all Spaces and chains.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reusable SOCKS5, HTTP/HTTPS, and custom protocol nodes available to all Spaces and chains."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可复用的 SOCKS5、HTTP/HTTPS 及其他协议节点，支持所有 Space 与链式代理调用。"
+          }
+        }
+      }
+    },
     "Reveal password": {
       "localizations": {
         "en": {
@@ -9916,6 +12380,22 @@
         }
       }
     },
+    "Route traffic through an Entry relay first, then exit from a Landing node (e.g. Subscription -> Residential SOCKS5).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Route traffic through an Entry relay first, then exit from a Landing node (e.g. Subscription -> Residential SOCKS5)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流量先经「入口前置」中转，再由「出口落地」访问目标网站（例如：机场节点 → 住宅 SOCKS5）。"
+          }
+        }
+      }
+    },
     "Run \"%@\" setup to install Lino Browser control for yourself, then let me know when it's ready.": {
       "localizations": {
         "en": {
@@ -9932,6 +12412,22 @@
         }
       }
     },
+    "SOCKS Version": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOCKS Version"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOCKS 版本"
+          }
+        }
+      }
+    },
     "SOCKS5 Proxy": {
       "localizations": {
         "en": {
@@ -9944,6 +12440,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "SOCKS5 代理"
+          }
+        }
+      }
+    },
+    "SOCKS5, HTTP/HTTPS, VLESS, etc.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOCKS5, HTTP/HTTPS, VLESS, etc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动配置 SOCKS5、HTTP/HTTPS、VLESS 等"
           }
         }
       }
@@ -9980,6 +12492,54 @@
         }
       }
     },
+    "Save & Use": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save & Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存并启用"
+          }
+        }
+      }
+    },
+    "Save & Use HTTP": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save & Use HTTP"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存并启用 HTTP"
+          }
+        }
+      }
+    },
+    "Save & Use SOCKS5": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save & Use SOCKS5"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存并启用 SOCKS5"
+          }
+        }
+      }
+    },
     "Save Anyway": {
       "localizations": {
         "en": {
@@ -10008,6 +12568,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存更改"
+          }
+        }
+      }
+    },
+    "Save Copy to Custom Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Copy to Custom Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存为自定义节点"
           }
         }
       }
@@ -10216,6 +12792,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已保存的配置（支持双跳链式代理）"
+          }
+        }
+      }
+    },
+    "Saved copy to Custom Nodes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved copy to Custom Nodes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制一份到「自定义节点」"
           }
         }
       }
@@ -10460,6 +13052,38 @@
         }
       }
     },
+    "Seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seconds"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秒"
+          }
+        }
+      }
+    },
+    "Security": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Security"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密方式"
+          }
+        }
+      }
+    },
     "Select Safari Bookmarks": {
       "localizations": {
         "en": {
@@ -10492,6 +13116,22 @@
         }
       }
     },
+    "Select a Clash YAML, sing-box JSON, or proxy list file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a Clash YAML, sing-box JSON, or proxy list file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Clash YAML、sing-box JSON 或代理列表文件"
+          }
+        }
+      }
+    },
     "Select a browser on the left to preview how your Spaces will be organized": {
       "localizations": {
         "en": {
@@ -10520,6 +13160,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择浏览器后将自动导入"
+          }
+        }
+      }
+    },
+    "Select a node...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a node..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择节点..."
           }
         }
       }
@@ -10616,6 +13272,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "把下面这句简短指令发给任意 AI Agent（Claude Code、Codex、Cursor、Antigravity、OpenClaw 等），即可自动完成安装。"
+          }
+        }
+      }
+    },
+    "Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器地址"
           }
         }
       }
@@ -11104,6 +13776,22 @@
         }
       }
     },
+    "Skip certificate verification": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip certificate verification"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过证书验证"
+          }
+        }
+      }
+    },
     "Something Went Wrong": {
       "localizations": {
         "en": {
@@ -11164,6 +13852,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "空间专属默认项与各空间的数据控制。"
+          }
+        }
+      }
+    },
+    "Space-specific defaults, proxy routing, and isolated environments.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space-specific defaults, proxy routing, and isolated environments."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Space 配置默认项、代理路由与独立环境。"
           }
         }
       }
@@ -11280,6 +13984,22 @@
         }
       }
     },
+    "Stop": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
     "Store encrypted credentials in Lino and show Lino's autofill overlay.": {
       "localizations": {
         "en": {
@@ -11296,6 +14016,22 @@
         }
       }
     },
+    "Subscription %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscription %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅 %lld"
+          }
+        }
+      }
+    },
     "Subscription / YAML": {
       "localizations": {
         "en": {
@@ -11308,6 +14044,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "订阅 / YAML"
+          }
+        }
+      }
+    },
+    "Subscription Name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscription Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅名称"
+          }
+        }
+      }
+    },
+    "Subscription URL or File Path": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscription URL or File Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅链接或本地路径"
           }
         }
       }
@@ -11356,6 +14124,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "订阅返回内容为空"
+          }
+        }
+      }
+    },
+    "Subscriptions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscriptions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅"
           }
         }
       }
@@ -11568,6 +14352,38 @@
         }
       }
     },
+    "TLS SNI": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS SNI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS SNI"
+          }
+        }
+      }
+    },
+    "TLS handshake failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS handshake failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS 握手失败"
+          }
+        }
+      }
+    },
     "Tab %lld": {
       "localizations": {
         "en": {
@@ -11776,6 +14592,38 @@
         }
       }
     },
+    "Test All Nodes in Subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test All Nodes in Subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试本组全部节点"
+          }
+        }
+      }
+    },
+    "Test Chain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Chain"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试链路"
+          }
+        }
+      }
+    },
     "Test Connection": {
       "localizations": {
         "en": {
@@ -11804,6 +14652,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "测试当前列表"
+          }
+        }
+      }
+    },
+    "Test Node": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Node"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试节点"
+          }
+        }
+      }
+    },
+    "Testing...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Testing..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试中..."
           }
         }
       }
@@ -11900,6 +14780,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "你访问的页面不存在或已被移动。"
+          }
+        }
+      }
+    },
+    "The server did not respond in time. Check network connectivity or try another node.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server did not respond in time. Check network connectivity or try another node."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器长时间未响应，请检查网络连接或更换其他节点。"
           }
         }
       }
@@ -12177,6 +15073,22 @@
         }
       }
     },
+    "Transport": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transport"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传输协议"
+          }
+        }
+      }
+    },
     "Travel": {
       "localizations": {
         "en": {
@@ -12273,6 +15185,38 @@
         }
       }
     },
+    "Tunnel UDP packets over TCP if supported by the proxy server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tunnel UDP packets over TCP if supported by the proxy server."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在服务端支持时，通过 TCP 隧道转发 UDP 流量。"
+          }
+        }
+      }
+    },
+    "Two-hop relays combining an Entry node with a Landing exit node (for example, a fast relay into a static residential SOCKS5 proxy).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-hop relays combining an Entry node with a Landing exit node (for example, a fast relay into a static residential SOCKS5 proxy)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将入口中转节点与出口落地节点组合成两跳链路（例如：高速订阅节点 → 静态住宅 SOCKS5）。"
+          }
+        }
+      }
+    },
     "Type alias +": {
       "localizations": {
         "en": {
@@ -12321,6 +15265,38 @@
         }
       }
     },
+    "UDP Relay Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP Relay Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP 转发模式"
+          }
+        }
+      }
+    },
+    "UDP over TCP": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP over TCP"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP over TCP"
+          }
+        }
+      }
+    },
     "URL Copied": {
       "localizations": {
         "en": {
@@ -12365,6 +15341,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "网址："
+          }
+        }
+      }
+    },
+    "Unable to reach proxy server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to reach proxy server"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接到代理服务器"
           }
         }
       }
@@ -12477,6 +15469,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消固定标签页"
+          }
+        }
+      }
+    },
+    "Up Mbps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up Mbps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上行 Mbps"
           }
         }
       }
@@ -12690,6 +15698,38 @@
         }
       }
     },
+    "Updated %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新于 %@"
+          }
+        }
+      }
+    },
+    "Updated %@ (%lld nodes)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated %@ (%lld nodes)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新 %@（%lld 个节点）"
+          }
+        }
+      }
+    },
     "Updates": {
       "localizations": {
         "en": {
@@ -12898,6 +15938,22 @@
         }
       }
     },
+    "Username (optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户名（可选）"
+          }
+        }
+      }
+    },
     "Username copied": {
       "localizations": {
         "en": {
@@ -12926,6 +15982,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "用户名或邮箱"
+          }
+        }
+      }
+    },
+    "Valid JSON outbound (type: %@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valid JSON outbound (type: %@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON 合法（类型：%@）"
+          }
+        }
+      }
+    },
+    "Verify the proxy hostname or try using an IP address.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the proxy hostname or try using an IP address."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查代理域名拼写，或尝试直接填写 IP 地址。"
+          }
+        }
+      }
+    },
+    "Verify the server address, port, and that the proxy is running.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the server address, port, and that the proxy is running."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查服务器地址、端口，以及代理服务是否已启动。"
           }
         }
       }
@@ -13266,6 +16370,38 @@
         }
       }
     },
+    "e.g. *.internal.company, 192.168.50.0/24": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. *.internal.company, 192.168.50.0/24"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：*.internal.company、192.168.50.0/24"
+          }
+        }
+      }
+    },
+    "e.g. *.internal.company, example.local, 192.168.50.0/24": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. *.internal.company, example.local, 192.168.50.0/24"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：*.internal.company、example.local、192.168.50.0/24"
+          }
+        }
+      }
+    },
     "e.g., ddg, duck": {
       "localizations": {
         "en": {
@@ -13294,6 +16430,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "例如：工作、影音、财务…"
+          }
+        }
+      }
+    },
+    "gRPC Service Name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gRPC Service Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gRPC 服务名"
+          }
+        }
+      }
+    },
+    "host:port, host:port:user:pass, or link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "host:port, host:port:user:pass, or link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器:端口、服务器:端口:用户:密码 或链接"
           }
         }
       }
@@ -13330,6 +16498,22 @@
         }
       }
     },
+    "localhost, 127.0.0.1, private LAN ranges, and *.local always connect directly.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "localhost, 127.0.0.1, private LAN ranges, and *.local always connect directly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "localhost、127.0.0.1、私有网段与 *.local 始终直连。"
+          }
+        }
+      }
+    },
     "macOS native WebKit browser": {
       "localizations": {
         "en": {
@@ -13358,6 +16542,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "proxy.example.com 或 127.0.0.1"
+          }
+        }
+      }
+    },
+    "sing-box JSON": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sing-box JSON"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sing-box JSON"
+          }
+        }
+      }
+    },
+    "sing-box Outbound JSON": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sing-box Outbound JSON"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sing-box 出站 JSON"
+          }
+        }
+      }
+    },
+    "uTLS Fingerprint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTLS Fingerprint"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uTLS 指纹"
           }
         }
       }

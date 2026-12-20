@@ -212,16 +212,22 @@ struct SpacesSettingsView: View {
                     container.isEphemeral = newValue.isEphemeral
                     try? modelContext.save()
                 }
-                settings.setEnvironmentSettings(newValue, for: container.id)
-                settings.notifySpaceEnvironmentSettingsChanged(for: container.id)
+                settings.applyEnvironmentSettings(newValue, for: container.id)
             }
         )
 
-        SettingsCard(header: "Environment & Proxy") {
+        SettingsCard(
+            header: "Network Proxy",
+            description: "Assign an independent proxy node or direct route for this Space without needing fingerprint isolation."
+        ) {
+            SpaceProxyPickerRow(settings: envBinding, showsManageButton: true)
+        }
+
+        SettingsCard(header: "Isolated Environment") {
             SettingsToggleRow(
-                title: L10n.string("Enable independent environment & proxy"),
+                title: L10n.string("Enable isolated hardware & fingerprint"),
                 subtitle: L10n.format(
-                    "Isolate hardware profile, network proxy, timezone, language, and fonts so websites see %@ as a separate Mac.",
+                    "Isolate hardware profile, timezone, language, and fonts so websites see %@ as a separate Mac.",
                     container.name
                 ),
                 isLocalized: false,
