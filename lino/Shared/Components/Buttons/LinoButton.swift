@@ -24,6 +24,7 @@ struct LinoButton: View {
     var leadingIcon: String?
     var trailingIcon: String?
     var labelColorOverride: Color?
+    var height: CGFloat?
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -155,7 +156,8 @@ struct LinoButton: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, hPadding)
-            .padding(.vertical, vPadding)
+            .padding(.vertical, height == nil ? vPadding : 0)
+            .frame(height: height)
             .background(backgroundColor)
             .overlay {
                 ConditionallyConcentricRectangle(cornerRadius: cornerRadius)

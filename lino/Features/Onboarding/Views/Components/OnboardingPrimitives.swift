@@ -160,11 +160,15 @@ struct OnboardingSegmentControl<Item: Hashable & Identifiable>: View {
     @Binding var selection: Item
     let title: (Item) -> String
     var icon: ((Item) -> String?)?
+    var compact: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var thumbNamespace
 
     private var colors: OnboardingColors { OnboardingColors(colorScheme: colorScheme) }
+    private var innerCornerRadius: CGFloat { compact ? 6 : 7 }
+    private var outerCornerRadius: CGFloat { compact ? 8.5 : 10 }
+    private var trackPadding: CGFloat { compact ? 2.5 : 3 }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -180,26 +184,32 @@ struct OnboardingSegmentControl<Item: Hashable & Identifiable>: View {
                     HStack(spacing: 6) {
                         if let iconName = icon?(item) {
                             Image(systemName: iconName)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                         }
                         Text(LocalizedStringKey(title(item)))
-                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                            .font(.system(size: compact ? 12 : 12.5, weight: isSelected ? .medium : .regular))
                             .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? colors.textPrimary : colors.textSecondary)
-                    .padding(.horizontal, 13)
-                    .frame(height: 30)
+                    .padding(.horizontal, compact ? 10 : 13)
+                    .frame(height: compact ? 25 : 30)
                     .background {
                         if isSelected {
-                            ConditionallyConcentricRectangle(cornerRadius: 7, style: .continuous)
+                            ConditionallyConcentricRectangle(cornerRadius: innerCornerRadius, style: .continuous)
                                 .fill(colors.isDark ? Color.white.opacity(0.14) : Color.white)
                                 .overlay(
-                                    ConditionallyConcentricRectangle(cornerRadius: 7, style: .continuous)
-                                        .stroke(colors.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05), lineWidth: 0.75)
+                                    ConditionallyConcentricRectangle(
+                                        cornerRadius: innerCornerRadius,
+                                        style: .continuous
+                                    )
+                                    .stroke(
+                                        colors.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                                        lineWidth: 0.75
+                                    )
                                 )
                                 .shadow(
                                     color: colors.isDark ? .clear : Color.black.opacity(0.07),
-                                    radius: 4,
+                                    radius: compact ? 2.5 : 4,
                                     y: 1
                                 )
                                 .matchedGeometryEffect(id: "segmentThumb", in: thumbNamespace)
@@ -210,13 +220,13 @@ struct OnboardingSegmentControl<Item: Hashable & Identifiable>: View {
                 .buttonStyle(SubtlePressStyle())
             }
         }
-        .padding(3)
+        .padding(trackPadding)
         .background(
-            ConditionallyConcentricRectangle(cornerRadius: 10, style: .continuous)
+            ConditionallyConcentricRectangle(cornerRadius: outerCornerRadius, style: .continuous)
                 .fill(colors.recessed)
         )
         .overlay(
-            ConditionallyConcentricRectangle(cornerRadius: 10, style: .continuous)
+            ConditionallyConcentricRectangle(cornerRadius: outerCornerRadius, style: .continuous)
                 .stroke(colors.hairline, lineWidth: 0.75)
         )
     }

@@ -1,5 +1,35 @@
 import SwiftUI
 
+// MARK: - Shared Dialog Card Shell
+
+struct LinoDialogCard<Content: View>: View {
+    var width: CGFloat?
+    var height: CGFloat?
+    var padding: CGFloat = 12
+    var showsShadow: Bool = true
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+                .frame(width: width, height: height, alignment: .topLeading)
+                .padding(padding)
+                .background(theme.popoverMutedBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(theme.border, lineWidth: 0.5)
+                }
+        }
+        .padding(3)
+        .background(theme.popoverBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: showsShadow ? .black.opacity(0.25) : .clear, radius: 20, y: 8)
+    }
+}
+
 // MARK: - Confirm Dialog
 
 struct ConfirmDialogView: View {
@@ -16,9 +46,10 @@ struct ConfirmDialogView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        // Outer frame
-        VStack(alignment: .leading, spacing: 0) {
-            // Inner content
+        LinoDialogCard(
+            width: ContainerConstants.UI.minDialogWidth,
+            height: ContainerConstants.UI.minDialogHeight
+        ) {
             VStack(alignment: .leading, spacing: 0) {
                 if let iconImage {
                     Group {
@@ -59,19 +90,7 @@ struct ConfirmDialogView: View {
                     }
                 }
             }
-            .frame(width: ContainerConstants.UI.minDialogWidth, height: ContainerConstants.UI.minDialogHeight)
-            .padding(12)
-            .background(theme.popoverMutedBackground)
-            .cornerRadius(11)
-            .overlay {
-                ConditionallyConcentricRectangle(cornerRadius: 11)
-                    .stroke(theme.border, lineWidth: 0.5)
-            }
         }
-        .padding(3)
-        .background(theme.popoverBackground)
-        .cornerRadius(14)
-        .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
     }
 }
 
@@ -107,6 +126,7 @@ private struct DialogsOverlay: View {
                 .transition(.opacity)
 
                 DialogContentView(content: dialog.content)
+                    .environmentObject(manager)
                     .id(dialog.id)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named("dialogsOverlaySpace"))
