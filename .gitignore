@@ -100,6 +100,9 @@ codesign*
 Vendor/CEF
 Vendor/Extensions
 
+# Rust build artifacts
+rust/*/target/
+
 # Local agent instructions/skills
 AGENTS.md
 .agents/

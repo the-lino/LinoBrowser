@@ -35,6 +35,7 @@ struct PasswordAutofillOverlayView: View {
                 .frame(width: overlayWidth)
                 .background {
                     ZStack {
+                        InteractiveHitRegion()
                         BlurEffectView(material: .popover, blendingMode: .withinWindow)
                         Color(nsColor: .windowBackgroundColor).opacity(0.5)
                     }
@@ -189,6 +190,7 @@ struct PasswordAutofillTriggerView: View {
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
+            .background(InteractiveHitRegion())
             .onHover { isHovering = $0 }
             .offset(
                 x: triggerX(in: proxy.size),

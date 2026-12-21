@@ -7,6 +7,7 @@ struct PasswordsSettingsView: View {
 
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
+    @ObservedObject private var passkeyAuthenticator = LinoPasskeyAuthenticator.shared
     private let providers = PasswordManagerProviderRegistry.shared
 
     @State private var searchText = ""
@@ -17,6 +18,7 @@ struct PasswordsSettingsView: View {
     @State private var revealedPasswordIDs: [String: String] = [:]
     @State private var hoveredEntryID: String?
     @State private var pendingDelete: SavedPasswordSummary?
+    @State private var pendingDeletePasskey: StoredPasskeySummary?
     @State private var editorMode: PasswordEditorMode?
     @State private var transferStatusTitle: String?
     @State private var transferStatusMessage: String?
@@ -48,9 +50,14 @@ struct PasswordsSettingsView: View {
         settings.suppressedPasswordSavePromptHosts.sorted()
     }
 
+    private var visiblePasskeys: [StoredPasskeySummary] {
+        passkeyAuthenticator.passkeys(for: spaceFilter.containerID)
+    }
+
     var body: some View {
         SettingsSection {
             passwordsOverview
+            passkeysSection
             if !suppressedHosts.isEmpty {
                 suppressedHostsSection
             }
@@ -127,6 +134,28 @@ struct PasswordsSettingsView: View {
                 Text("Remove the saved credential for \(pendingDelete.displayUsername) on \(pendingDelete.host)?")
             }
         }
+        .alert(L10n.string("Delete saved passkey?"), isPresented: Binding(
+            get: { pendingDeletePasskey != nil },
+            set: { if !$0 { pendingDeletePasskey = nil } }
+        )) {
+            Button(L10n.string("Delete"), role: .destructive) {
+                if let pendingDeletePasskey {
+                    passkeyAuthenticator.deletePasskey(pendingDeletePasskey)
+                }
+                pendingDeletePasskey = nil
+            }
+            Button(L10n.string("Cancel"), role: .cancel) {
+                pendingDeletePasskey = nil
+            }
+        } message: {
+            if let pendingDeletePasskey {
+                Text(L10n.format(
+                    "Remove the local passkey for %@ (%@)? You will no longer be able to sign in with it on this Mac.",
+                    pendingDeletePasskey.rpID,
+                    pendingDeletePasskey.displayAccount
+                ))
+            }
+        }
     }
 
     private var passwordsOverview: some View {
@@ -149,6 +178,11 @@ struct PasswordsSettingsView: View {
             SettingsToggleRow(
                 title: "Enable password manager",
                 isOn: $settings.passwordsEnabled
+            )
+
+            SettingsToggleRow(
+                title: "Enable built-in passkeys (Touch ID & Phone QR)",
+                isOn: $settings.passkeyInterceptionEnabled
             )
 
             if settings.passwordsEnabled {
@@ -176,6 +210,79 @@ struct PasswordsSettingsView: View {
                 Text("\(L10n.string(selectedProvider.title)) is not yet integrated.")
                     .font(.caption)
                     .foregroundStyle(theme.mutedForeground)
+            }
+        }
+    }
+
+    private var passkeysSection: some View {
+        SettingsCard(showDivider: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.string("Passkeys (This Mac)"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.foreground)
+                        Text(L10n.string("Local Touch ID passkeys stored in Apple Silicon Secure Enclave. Phone QR passkeys stay on your iPhone or Android device."))
+                            .font(.caption)
+                            .foregroundStyle(theme.mutedForeground)
+                    }
+                    Spacer()
+                }
+
+                if visiblePasskeys.isEmpty {
+                    Text(L10n.string("No local passkeys saved in this Space yet."))
+                        .font(.caption)
+                        .foregroundStyle(theme.mutedForeground)
+                        .padding(.vertical, 6)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(visiblePasskeys) { item in
+                            HStack(spacing: 10) {
+                                SiteFaviconView(host: item.rpID, size: 18, cornerRadius: 4)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(item.rpID)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(theme.foreground)
+                                        if item.effectiveStorageKind == .secureEnclave {
+                                            Text(L10n.string("Secure Enclave"))
+                                                .font(.system(size: 10, weight: .medium))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Color.accentColor.opacity(0.12))
+                                                .foregroundStyle(Color.accentColor)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text(item.displayAccount)
+                                        .font(.caption)
+                                        .foregroundStyle(theme.mutedForeground)
+                                }
+                                Spacer()
+                                Button {
+                                    pendingDeletePasskey = item
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(L10n.string("Delete passkey"))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+
+                            if item.id != visiblePasskeys.last?.id {
+                                Divider()
+                            }
+                        }
+                    }
+                    .background(Color(.controlBackgroundColor).opacity(0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color(.separatorColor).opacity(0.45), lineWidth: 1)
+                    }
+                }
             }
         }
     }

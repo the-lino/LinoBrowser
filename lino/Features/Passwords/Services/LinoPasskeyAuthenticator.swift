@@ -4,6 +4,11 @@ import Foundation
 import LocalAuthentication
 import Security
 
+enum PasskeyStorageKind: String, Codable, Equatable, Hashable {
+    case secureEnclave
+    case software
+}
+
 struct StoredPasskeySummary: Identifiable, Codable, Equatable, Hashable {
     var id: String { credentialIDBase64URL }
     let credentialIDBase64URL: String
@@ -16,6 +21,11 @@ struct StoredPasskeySummary: Identifiable, Codable, Equatable, Hashable {
     let createdAt: Date
     var lastUsedAt: Date?
     let containerID: UUID?
+    var storageKind: PasskeyStorageKind?
+
+    var effectiveStorageKind: PasskeyStorageKind {
+        storageKind ?? .software
+    }
 
     var displayAccount: String {
         if let display = userDisplayName, !display.isEmpty, display != userName {
@@ -128,8 +138,9 @@ enum Base64URL {
 }
 
 /// Lino's built-in local Touch ID Passkey (WebAuthn Platform Authenticator) for unsigned / ad-hoc builds.
-/// Uses macOS `LAContext` biometrics + `CryptoKit` P-256 keys stored in Lino's local Keychain,
-/// seamlessly coexisting with CEF's native USB security keys and QR hybrid passkeys.
+/// On Apple Silicon, stores non-exportable P-256 keys inside the Secure Enclave via opaque
+/// `dataRepresentation` blob files (0600) + `LAContext` Touch ID, avoiding Data Protection Keychain
+/// `OSStatus -34018` errors. Automatically falls back to software P-256 keys in VMs or unit tests.
 @MainActor
 final class LinoPasskeyAuthenticator: ObservableObject {
     static let shared = LinoPasskeyAuthenticator()
@@ -138,14 +149,26 @@ final class LinoPasskeyAuthenticator: ObservableObject {
 
     private let keychainService = "com.linobrowser.app.passkeys"
     private let metadataURL: URL
+    private let keysDirectoryURL: URL
+    private let forceSoftwareKeys: Bool
 
-    init(metadataURL: URL? = nil) {
+    init(
+        metadataURL: URL? = nil,
+        keysDirectoryURL: URL? = nil,
+        forceSoftwareKeys: Bool? = nil
+    ) {
         if let metadataURL {
             self.metadataURL = metadataURL
+            self.keysDirectoryURL = keysDirectoryURL
+                ?? metadataURL.deletingLastPathComponent().appendingPathComponent("passkeys", isDirectory: true)
+            self.forceSoftwareKeys = forceSoftwareKeys ?? true
         } else {
             let dir = AppSupportMigrator.migrateIfNeeded()
             self.metadataURL = dir.appendingPathComponent("passkeys-metadata.json")
+            self.keysDirectoryURL = keysDirectoryURL ?? dir.appendingPathComponent("passkeys", isDirectory: true)
+            self.forceSoftwareKeys = forceSoftwareKeys ?? false
         }
+        ensureKeysDirectory()
         self.passkeys = loadMetadataFromDisk()
     }
 
@@ -154,6 +177,10 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         var error: NSError?
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
             || context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    }
+
+    var usesSecureEnclave: Bool {
+        !forceSoftwareKeys && SecureEnclave.isAvailable
     }
 
     func passkeys(for containerID: UUID?) -> [StoredPasskeySummary] {
@@ -166,7 +193,7 @@ final class LinoPasskeyAuthenticator: ObservableObject {
     }
 
     func deletePasskey(_ summary: StoredPasskeySummary) {
-        deletePrivateKeyFromKeychain(credentialID: summary.credentialIDBase64URL)
+        deleteStoredKeyMaterial(credentialID: summary.credentialIDBase64URL)
         passkeys.removeAll { $0.credentialIDBase64URL == summary.credentialIDBase64URL }
         saveMetadataToDisk(passkeys)
     }
@@ -175,7 +202,7 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         let matching = passkeys.filter { $0.containerID == spaceID }
         guard !matching.isEmpty else { return }
         for summary in matching {
-            deletePrivateKeyFromKeychain(credentialID: summary.credentialIDBase64URL)
+            deleteStoredKeyMaterial(credentialID: summary.credentialIDBase64URL)
         }
         passkeys.removeAll { $0.containerID == spaceID }
         saveMetadataToDisk(passkeys)
@@ -245,124 +272,127 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         return normalizedHost.hasSuffix(".\(normalizedRP)") && normalizedRP.contains(".")
     }
 
-    // MARK: - Bridge Dispatcher
+    // MARK: - Candidate Matching
 
-    func handleBridgeRequest(
-        _ payload: [String: Any],
-        pageURL: URL?,
-        spaceID: UUID
-    ) async -> [String: Any] {
-        guard let action = payload["action"] as? String else {
-            return ["error": "InvalidStateError", "message": "Missing action"]
-        }
-
-        switch action {
-        case "isAvailable":
-            return ["ok": true, "available": isTouchIDAvailable]
-        case "create":
-            return await handleCreate(payload, pageURL: pageURL, spaceID: spaceID)
-        case "get":
-            return await handleGet(payload, pageURL: pageURL, spaceID: spaceID)
-        default:
-            return ["fallback": true]
+    func matchingCandidates(
+        rpID: String,
+        spaceID: UUID,
+        allowCredentialIDs: Set<String>
+    ) -> [StoredPasskeySummary] {
+        let normalizedRP = rpID.lowercased()
+        return passkeys.filter { entry in
+            guard entry.rpID == normalizedRP else { return false }
+            if let entryContainer = entry.containerID, entryContainer != spaceID {
+                return false
+            }
+            if !allowCredentialIDs.isEmpty {
+                return allowCredentialIDs.contains(entry.credentialIDBase64URL)
+            }
+            return true
         }
     }
 
-    // MARK: - Registration (navigator.credentials.create)
+    func hasExcludedCredential(
+        rpID: String,
+        spaceID: UUID,
+        excludeCredentialIDs: Set<String>
+    ) -> Bool {
+        guard !excludeCredentialIDs.isEmpty else { return false }
+        let normalizedRP = rpID.lowercased()
+        return passkeys.contains { entry in
+            entry.rpID == normalizedRP
+                && (entry.containerID == nil || entry.containerID == spaceID)
+                && excludeCredentialIDs.contains(entry.credentialIDBase64URL)
+        }
+    }
 
-    private func handleCreate(
-        _ payload: [String: Any],
-        pageURL: URL?,
+    // MARK: - Touch ID Authenticated Operations
+
+    func createCredentialWithTouchID(
+        rpID: String,
+        rpName: String?,
+        origin: String,
+        crossOrigin: Bool = false,
+        challengeBase64URL: String,
+        userIDBase64URL: String,
+        userName: String,
+        userDisplayName: String?,
         spaceID: UUID
     ) async -> [String: Any] {
-        guard isTouchIDAvailable,
-              let challengeB64 = payload["challenge"] as? String
-        else {
-            return ["fallback": true]
-        }
-
-        guard let (origin, pageHost) = Self.authoritativeSecureOrigin(from: pageURL) else {
-            return ["error": "SecurityError", "message": "Passkeys require a secure origin."]
-        }
-
-        let rpID = ((payload["rpId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
-            $0.isEmpty ? nil : $0.lowercased()
-        } ?? pageHost.lowercased()
-
-        guard Self.isValidRPID(rpID, forPageHost: pageHost) else {
-            return ["error": "SecurityError", "message": "Invalid RP ID for origin"]
-        }
-
-        let rpName = payload["rpName"] as? String
-        let userName = (payload["userName"] as? String) ?? ""
-        let userDisplayName = payload["userDisplayName"] as? String
-        let userIDB64 = (payload["userId"] as? String) ?? Base64URL.encode(Data(UUID().uuidString.utf8))
-
-        let excludeIDs = Set(payload["excludeCredentialIds"] as? [String] ?? [])
-        if !excludeIDs.isEmpty, passkeys.contains(where: { entry in
-            entry.rpID == rpID
-                && (entry.containerID == nil || entry.containerID == spaceID)
-                && excludeIDs.contains(entry.credentialIDBase64URL)
-        }) {
-            return ["error": "InvalidStateError", "message": "A matching passkey already exists on this device."]
-        }
-
-        let choice = promptCreateChoice(rpID: rpID, userName: userName)
-        switch choice {
-        case .useNativeFallback:
-            return ["fallback": true]
-        case .cancel:
-            return ["error": "NotAllowedError", "message": "Passkey creation cancelled by user."]
-        case .useLinoTouchID:
-            break
-        }
-
-        let authReason = "Create a passkey for \(rpID)"
-        let authenticated = await authenticateWithTouchID(reason: authReason)
-        guard authenticated else {
+        let authReason = L10n.format("Create a passkey for %@", rpID)
+        guard let authContext = await evaluateBiometricContext(reason: authReason) else {
             return ["error": "NotAllowedError", "message": "Touch ID authentication failed or cancelled."]
         }
 
         do {
-            let result = try createCredential(
+            return try createCredential(
                 rpID: rpID,
                 rpName: rpName,
                 origin: origin,
-                challengeBase64URL: challengeB64,
-                userIDBase64URL: userIDB64,
+                crossOrigin: crossOrigin,
+                challengeBase64URL: challengeBase64URL,
+                userIDBase64URL: userIDBase64URL,
                 userName: userName,
                 userDisplayName: userDisplayName,
-                spaceID: spaceID
+                spaceID: spaceID,
+                authenticationContext: authContext
             )
-            return result
         } catch {
             return ["error": "UnknownError", "message": error.localizedDescription]
         }
     }
 
+    func signAssertionWithTouchID(
+        for summary: StoredPasskeySummary,
+        origin: String,
+        crossOrigin: Bool = false,
+        challengeBase64URL: String
+    ) async -> [String: Any] {
+        let authReason = L10n.format("Sign in to %@ as %@", summary.rpID, summary.displayAccount)
+        guard let authContext = await evaluateBiometricContext(reason: authReason) else {
+            return ["error": "NotAllowedError", "message": "Touch ID authentication failed or cancelled."]
+        }
+
+        do {
+            return try signAssertion(
+                for: summary,
+                origin: origin,
+                crossOrigin: crossOrigin,
+                challengeBase64URL: challengeBase64URL,
+                authenticationContext: authContext
+            )
+        } catch {
+            return ["error": "UnknownError", "message": error.localizedDescription]
+        }
+    }
+
+    // MARK: - Core WebAuthn Cryptographic Operations
+
     func createCredential(
         rpID: String,
         rpName: String?,
         origin: String,
+        crossOrigin: Bool = false,
         challengeBase64URL: String,
         userIDBase64URL: String,
         userName: String,
         userDisplayName: String?,
-        spaceID: UUID?
+        spaceID: UUID?,
+        authenticationContext: LAContext? = nil
     ) throws -> [String: Any] {
-        let privateKey = P256.Signing.PrivateKey()
-        var randomBytes = [UInt8](repeating: 0, count: 32)
-        let status = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
-        let credIDData = status == errSecSuccess ? Data(randomBytes) : Data(SHA256.hash(data: privateKey.publicKey.rawRepresentation))
-        let credIDB64 = Base64URL.encode(credIDData)
+        let generated = try generateAndPersistKeyPair(authenticationContext: authenticationContext)
+        let credIDB64 = generated.credentialIDBase64URL
+        let credIDData = generated.credentialIDData
 
-        let rawPub = privateKey.publicKey.rawRepresentation
+        let rawPub = generated.publicKeyRawRepresentation
         let xCoord = rawPub.prefix(32)
         let yCoord = rawPub.suffix(32)
         let coseKey = WebAuthnCBOREncoder.encodeCOSEP256PublicKey(x: Data(xCoord), y: Data(yCoord))
 
         let rpIDHash = Data(SHA256.hash(data: Data(rpID.utf8)))
-        let flags: UInt8 = 0x5D
+        // UP (0x01) | UV (0x04) | BE (0x08) | BS (0x10) | AT (0x40) = 0x5D (or 0x45 for device-bound)
+        // Secure Enclave passkeys are device-bound (non-synced), so UP|UV|AT = 0x45.
+        let flags: UInt8 = 0x45
         var signCountBE = UInt32(0).bigEndian
         let aaguid = Data(repeating: 0, count: 16)
         var credLenBE = UInt16(credIDData.count).bigEndian
@@ -380,15 +410,14 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         let clientDataJSON = try Self.encodeClientDataJSON(
             type: "webauthn.create",
             challenge: challengeBase64URL,
-            origin: origin
+            origin: origin,
+            crossOrigin: crossOrigin
         )
-        let spkiData = privateKey.publicKey.derRepresentation
-
-        try savePrivateKeyToKeychain(privateKey.rawRepresentation, credentialID: credIDB64)
+        let spkiData = generated.publicKeyDERRepresentation
 
         let summary = StoredPasskeySummary(
             credentialIDBase64URL: credIDB64,
-            rpID: rpID,
+            rpID: rpID.lowercased(),
             rpName: rpName,
             userIDBase64URL: userIDBase64URL,
             userName: userName,
@@ -396,15 +425,16 @@ final class LinoPasskeyAuthenticator: ObservableObject {
             signCount: 0,
             createdAt: Date(),
             lastUsedAt: Date(),
-            containerID: spaceID
+            containerID: spaceID,
+            storageKind: generated.storageKind
         )
         let replacedPasskeys = passkeys.filter {
-            $0.rpID == rpID && $0.userIDBase64URL == userIDBase64URL && $0.containerID == spaceID
+            $0.rpID == summary.rpID && $0.userIDBase64URL == userIDBase64URL && $0.containerID == spaceID
         }
         for replaced in replacedPasskeys {
-            deletePrivateKeyFromKeychain(credentialID: replaced.credentialIDBase64URL)
+            deleteStoredKeyMaterial(credentialID: replaced.credentialIDBase64URL)
         }
-        passkeys.removeAll { $0.rpID == rpID && $0.userIDBase64URL == userIDBase64URL && $0.containerID == spaceID }
+        passkeys.removeAll { $0.rpID == summary.rpID && $0.userIDBase64URL == userIDBase64URL && $0.containerID == spaceID }
         passkeys.insert(summary, at: 0)
         saveMetadataToDisk(passkeys)
 
@@ -417,90 +447,22 @@ final class LinoPasskeyAuthenticator: ObservableObject {
             "authenticatorData": Base64URL.encode(authData),
             "publicKey": Base64URL.encode(spkiData),
             "publicKeyAlgorithm": -7,
-            "transports": ["internal"]
+            "transports": ["internal"],
+            "authenticatorAttachment": "platform"
         ]
-    }
-
-    // MARK: - Assertion (navigator.credentials.get)
-
-    private func handleGet(
-        _ payload: [String: Any],
-        pageURL: URL?,
-        spaceID: UUID
-    ) async -> [String: Any] {
-        guard isTouchIDAvailable,
-              let challengeB64 = payload["challenge"] as? String
-        else {
-            return ["fallback": true]
-        }
-
-        guard let (origin, pageHost) = Self.authoritativeSecureOrigin(from: pageURL) else {
-            return ["error": "SecurityError", "message": "Passkeys require a secure origin."]
-        }
-
-        let rpID = ((payload["rpId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
-            $0.isEmpty ? nil : $0.lowercased()
-        } ?? pageHost.lowercased()
-
-        guard Self.isValidRPID(rpID, forPageHost: pageHost) else {
-            return ["error": "SecurityError", "message": "Invalid RP ID for origin"]
-        }
-
-        let allowIDs = Set(payload["allowCredentialIds"] as? [String] ?? [])
-        let candidates = passkeys.filter { entry in
-            guard entry.rpID == rpID else { return false }
-            if let entryContainer = entry.containerID, entryContainer != spaceID {
-                return false
-            }
-            if !allowIDs.isEmpty {
-                return allowIDs.contains(entry.credentialIDBase64URL)
-            }
-            return true
-        }
-
-        guard !candidates.isEmpty else {
-            return ["fallback": true]
-        }
-
-        let selection = promptAssertionChoice(rpID: rpID, candidates: candidates)
-        let chosen: StoredPasskeySummary
-        switch selection {
-        case .useNativeFallback:
-            return ["fallback": true]
-        case .cancel:
-            return ["error": "NotAllowedError", "message": "Passkey sign-in cancelled by user."]
-        case .selected(let candidate):
-            chosen = candidate
-        }
-
-        let authReason = "Sign in to \(rpID) as \(chosen.displayAccount)"
-        let authenticated = await authenticateWithTouchID(reason: authReason)
-        guard authenticated else {
-            return ["error": "NotAllowedError", "message": "Touch ID authentication failed or cancelled."]
-        }
-
-        do {
-            return try signAssertion(
-                for: chosen,
-                origin: origin,
-                challengeBase64URL: challengeB64
-            )
-        } catch {
-            return ["error": "UnknownError", "message": error.localizedDescription]
-        }
     }
 
     func signAssertion(
         for summary: StoredPasskeySummary,
         origin: String,
-        challengeBase64URL: String
+        crossOrigin: Bool = false,
+        challengeBase64URL: String,
+        authenticationContext: LAContext? = nil
     ) throws -> [String: Any] {
-        let keyData = try loadPrivateKeyFromKeychain(credentialID: summary.credentialIDBase64URL)
-        let privateKey = try P256.Signing.PrivateKey(rawRepresentation: keyData)
-
         let nextSignCount = summary.signCount &+ 1
         let rpIDHash = Data(SHA256.hash(data: Data(summary.rpID.utf8)))
-        let flags: UInt8 = 0x1D
+        // UP (0x01) | UV (0x04) = 0x05 (device-bound platform authenticator)
+        let flags: UInt8 = 0x05
         var signCountBE = nextSignCount.bigEndian
 
         var authData = Data()
@@ -511,7 +473,8 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         let clientDataJSON = try Self.encodeClientDataJSON(
             type: "webauthn.get",
             challenge: challengeBase64URL,
-            origin: origin
+            origin: origin,
+            crossOrigin: crossOrigin
         )
         let clientDataHash = Data(SHA256.hash(data: clientDataJSON))
 
@@ -519,7 +482,12 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         signedPayload.append(authData)
         signedPayload.append(clientDataHash)
 
-        let signatureDER = try privateKey.signature(for: signedPayload).derRepresentation
+        let signatureDER = try signPayload(
+            signedPayload,
+            credentialID: summary.credentialIDBase64URL,
+            storageKind: summary.effectiveStorageKind,
+            authenticationContext: authenticationContext
+        )
 
         if let idx = passkeys.firstIndex(where: { $0.credentialIDBase64URL == summary.credentialIDBase64URL }) {
             passkeys[idx].signCount = nextSignCount
@@ -534,123 +502,166 @@ final class LinoPasskeyAuthenticator: ObservableObject {
             "clientDataJSON": Base64URL.encode(clientDataJSON),
             "authenticatorData": Base64URL.encode(authData),
             "signature": Base64URL.encode(signatureDER),
-            "userHandle": summary.userIDBase64URL
+            "userHandle": summary.userIDBase64URL,
+            "authenticatorAttachment": "platform"
         ]
     }
 
-    private static func encodeClientDataJSON(type: String, challenge: String, origin: String) throws -> Data {
+    private static func encodeClientDataJSON(
+        type: String,
+        challenge: String,
+        origin: String,
+        crossOrigin: Bool
+    ) throws -> Data {
         let obj: [String: Any] = [
             "type": type,
             "challenge": challenge,
             "origin": origin,
-            "crossOrigin": false
+            "crossOrigin": crossOrigin
         ]
         return try JSONSerialization.data(withJSONObject: obj, options: [.withoutEscapingSlashes])
     }
 
-    // MARK: - Native UI Prompts & Biometrics
+    // MARK: - Biometrics
 
-    private enum CreateChoice {
-        case useLinoTouchID
-        case useNativeFallback
-        case cancel
-    }
-
-    private enum AssertionChoice {
-        case selected(StoredPasskeySummary)
-        case useNativeFallback
-        case cancel
-    }
-
-    private func promptCreateChoice(rpID: String, userName: String) -> CreateChoice {
-        let alert = NSAlert()
-        alert.messageText = L10n.format("Create Passkey for %@", rpID)
-        let accountLine = userName.isEmpty ? "" : "\(userName)\n\n"
-        alert.informativeText = "\(accountLine)\(L10n.string("Save a local Touch ID passkey in Lino, or continue with a phone QR code or USB security key."))"
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: L10n.string("Use Touch ID (Lino)"))
-        alert.addButton(withTitle: L10n.string("Phone QR / Security Key"))
-        alert.addButton(withTitle: L10n.string("Cancel"))
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            return .useLinoTouchID
-        case .alertSecondButtonReturn:
-            return .useNativeFallback
-        default:
-            return .cancel
-        }
-    }
-
-    private func promptAssertionChoice(rpID: String, candidates: [StoredPasskeySummary]) -> AssertionChoice {
-        let alert = NSAlert()
-        alert.messageText = L10n.format("Sign in to %@ with Passkey", rpID)
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: L10n.string("Use Touch ID"))
-        alert.addButton(withTitle: L10n.string("Phone QR / Security Key"))
-        alert.addButton(withTitle: L10n.string("Cancel"))
-
-        var popup: NSPopUpButton?
-        if candidates.count > 1 {
-            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
-            for candidate in candidates {
-                picker.addItem(withTitle: candidate.displayAccount)
-            }
-            alert.accessoryView = picker
-            alert.informativeText = L10n.string("Choose a Lino Touch ID passkey or use a phone QR code / USB security key.")
-            popup = picker
-        } else {
-            alert.informativeText = L10n.format(
-                "Sign in as %@ with Touch ID, or use another device.",
-                candidates[0].displayAccount
-            )
-        }
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            let idx = popup?.indexOfSelectedItem ?? 0
-            let safeIdx = max(0, min(idx, candidates.count - 1))
-            return .selected(candidates[safeIdx])
-        case .alertSecondButtonReturn:
-            return .useNativeFallback
-        default:
-            return .cancel
-        }
-    }
-
-    private func authenticateWithTouchID(reason: String) async -> Bool {
+    private func evaluateBiometricContext(reason: String) async -> LAContext? {
         let context = LAContext()
         var error: NSError?
         let policy: LAPolicy = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
             ? .deviceOwnerAuthenticationWithBiometrics
             : .deviceOwnerAuthentication
         do {
-            return try await context.evaluatePolicy(policy, localizedReason: reason)
+            let ok = try await context.evaluatePolicy(policy, localizedReason: reason)
+            return ok ? context : nil
         } catch {
-            return false
+            return nil
         }
     }
 
-    // MARK: - Keychain & Disk Persistence
+    // MARK: - Secure Enclave Blob & Software Key Persistence
 
-    private func savePrivateKeyToKeychain(_ keyData: Data, credentialID: String) throws {
-        deletePrivateKeyFromKeychain(credentialID: credentialID)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: credentialID,
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: [
-                NSLocalizedDescriptionKey: "Failed to store passkey in Keychain (OSStatus \(status))."
-            ])
-        }
+    private struct GeneratedKeyPair {
+        let credentialIDData: Data
+        let credentialIDBase64URL: String
+        let publicKeyRawRepresentation: Data
+        let publicKeyDERRepresentation: Data
+        let storageKind: PasskeyStorageKind
     }
 
-    private func loadPrivateKeyFromKeychain(credentialID: String) throws -> Data {
+    private func generateAndPersistKeyPair(authenticationContext: LAContext?) throws -> GeneratedKeyPair {
+        var randomBytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
+
+        if usesSecureEnclave, let seKey = try? makeSecureEnclaveKey(authenticationContext: authenticationContext) {
+            let credIDData = status == errSecSuccess
+                ? Data(randomBytes)
+                : Data(SHA256.hash(data: seKey.publicKey.rawRepresentation))
+            let credIDB64 = Base64URL.encode(credIDData)
+            try writeProtectedKeyFile(seKey.dataRepresentation, url: secureEnclaveKeyURL(for: credIDB64))
+            return GeneratedKeyPair(
+                credentialIDData: credIDData,
+                credentialIDBase64URL: credIDB64,
+                publicKeyRawRepresentation: seKey.publicKey.rawRepresentation,
+                publicKeyDERRepresentation: seKey.publicKey.derRepresentation,
+                storageKind: .secureEnclave
+            )
+        }
+
+        // Software fallback for VMs without Secure Enclave passthrough or unit tests.
+        let swKey = P256.Signing.PrivateKey()
+        let credIDData = status == errSecSuccess
+            ? Data(randomBytes)
+            : Data(SHA256.hash(data: swKey.publicKey.rawRepresentation))
+        let credIDB64 = Base64URL.encode(credIDData)
+        try writeProtectedKeyFile(swKey.rawRepresentation, url: softwareKeyURL(for: credIDB64))
+        return GeneratedKeyPair(
+            credentialIDData: credIDData,
+            credentialIDBase64URL: credIDB64,
+            publicKeyRawRepresentation: swKey.publicKey.rawRepresentation,
+            publicKeyDERRepresentation: swKey.publicKey.derRepresentation,
+            storageKind: .software
+        )
+    }
+
+    private func makeSecureEnclaveKey(authenticationContext: LAContext?) throws -> SecureEnclave.P256.Signing.PrivateKey {
+        var accessError: Unmanaged<CFError>?
+        let accessControl = SecAccessControlCreateWithFlags(
+            nil,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            [.privateKeyUsage, .biometryCurrentSet],
+            &accessError
+        ) ?? SecAccessControlCreateWithFlags(
+            nil,
+            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            [.privateKeyUsage, .userPresence],
+            nil
+        )
+
+        if let accessControl {
+            return try SecureEnclave.P256.Signing.PrivateKey(
+                accessControl: accessControl,
+                authenticationContext: authenticationContext
+            )
+        }
+        return try SecureEnclave.P256.Signing.PrivateKey(
+            compactRepresentable: false,
+            authenticationContext: authenticationContext
+        )
+    }
+
+    private func signPayload(
+        _ payload: Data,
+        credentialID: String,
+        storageKind: PasskeyStorageKind,
+        authenticationContext: LAContext?
+    ) throws -> Data {
+        let seURL = secureEnclaveKeyURL(for: credentialID)
+        if storageKind == .secureEnclave || FileManager.default.fileExists(atPath: seURL.path) {
+            let blob = try Data(contentsOf: seURL)
+            let seKey = try SecureEnclave.P256.Signing.PrivateKey(
+                dataRepresentation: blob,
+                authenticationContext: authenticationContext
+            )
+            return try seKey.signature(for: payload).derRepresentation
+        }
+
+        let swURL = softwareKeyURL(for: credentialID)
+        let keyData: Data
+        if FileManager.default.fileExists(atPath: swURL.path) {
+            keyData = try Data(contentsOf: swURL)
+        } else {
+            keyData = try loadLegacyKeyFromKeychain(credentialID: credentialID)
+        }
+        let swKey = try P256.Signing.PrivateKey(rawRepresentation: keyData)
+        return try swKey.signature(for: payload).derRepresentation
+    }
+
+    private func secureEnclaveKeyURL(for credentialID: String) -> URL {
+        keysDirectoryURL.appendingPathComponent("\(credentialID).sekey")
+    }
+
+    private func softwareKeyURL(for credentialID: String) -> URL {
+        keysDirectoryURL.appendingPathComponent("\(credentialID).key")
+    }
+
+    private func ensureKeysDirectory() {
+        try? FileManager.default.createDirectory(at: keysDirectoryURL, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: keysDirectoryURL.path)
+    }
+
+    private func writeProtectedKeyFile(_ data: Data, url: URL) throws {
+        ensureKeysDirectory()
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private func deleteStoredKeyMaterial(credentialID: String) {
+        try? FileManager.default.removeItem(at: secureEnclaveKeyURL(for: credentialID))
+        try? FileManager.default.removeItem(at: softwareKeyURL(for: credentialID))
+        deleteLegacyKeyFromKeychain(credentialID: credentialID)
+    }
+
+    private func loadLegacyKeyFromKeychain(credentialID: String) throws -> Data {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -662,13 +673,13 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: [
-                NSLocalizedDescriptionKey: "Passkey private key not found in Keychain (OSStatus \(status))."
+                NSLocalizedDescriptionKey: "Passkey private key not found (OSStatus \(status))."
             ])
         }
         return data
     }
 
-    private func deletePrivateKeyFromKeychain(credentialID: String) {
+    private func deleteLegacyKeyFromKeychain(credentialID: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,

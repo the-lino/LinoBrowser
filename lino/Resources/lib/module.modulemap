@@ -1,0 +1,4 @@
+module LinoCable {
+    header "lino_cable.h"
+    export *
+}

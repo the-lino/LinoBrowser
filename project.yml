@@ -28,6 +28,7 @@ targets:
         excludes:
           - "Assets/Icons/**"
           - "Resources/bin/**"
+          - "Resources/lib/**"
           - "Preview Content/**"
       - path: lino/Assets/Icons/LinoIcon.icon
         type: file
@@ -40,6 +41,7 @@ targets:
       - path: lino/Resources
         excludes:
           - "bin/**"
+          - "lib/**"
         optional: true
     dependencies:
       - target: lino-agent
@@ -52,6 +54,8 @@ targets:
       - sdk: AuthenticationServices.framework
       - sdk: Network.framework
       - sdk: LocalAuthentication.framework
+      - sdk: CoreBluetooth.framework
+      - sdk: Security.framework
 
     preBuildScripts:
       - name: "Copy sing-box Binary"
@@ -191,6 +195,15 @@ targets:
         VALIDATE_PRODUCT: NO
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEVELOPMENT_ASSET_PATHS: "\"lino/Preview Content\""
+        SWIFT_INCLUDE_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/lino/Resources/lib"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/lino/Resources/lib"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-llino_cable"
       configs:
         Debug:
           ASSETCATALOG_COMPILER_APPICON_NAME: LinoIconDev
@@ -200,6 +213,7 @@ targets:
           EMIT_FRONTEND_COMMAND_LINES: YES
           OTHER_LDFLAGS:
             - "$(inherited)"
+            - "-llino_cable"
             - "-Xlinker"
             - "-interposable"
           ENABLE_HARDENED_RUNTIME: NO
@@ -268,6 +282,9 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Lino.app/Contents/MacOS/Lino"
         BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_INCLUDE_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/lino/Resources/lib"
 
 schemes:
   lino:

@@ -1,0 +1,29 @@
+[package]
+name = "lino-cable"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "lino_cable"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+btleplug = "0.11.8"
+crypto-glue = "0.2.3"
+futures = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_cbor_2 = "0.13.0"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.28.0", features = ["native-tls"] }
+url = "2"
+uuid = "1"
+
+[profile.release]
+opt-level = "z"
+lto = false
+codegen-units = 1
+panic = "abort"
+debug = false

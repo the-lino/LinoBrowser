@@ -224,16 +224,18 @@ final class PasswordAutofillCoordinator {
             replyHandler(json, nil)
 
         case "showAutofillParent":
-            Task { @MainActor [weak self] in
+            runOnMainActor({ [weak self] in
                 self?.handleShowAutofillParent(dict, effectiveURL: effectiveURL)
-            }
-            replyHandler("{}", nil)
+            }, completion: {
+                replyHandler("{}", nil)
+            })
 
         case "closeAutofillParent":
-            Task { @MainActor [weak self] in
+            runOnMainActor({ [weak self] in
                 self?.dismissOverlay(notifyStop: true)
-            }
-            replyHandler("{}", nil)
+            }, completion: {
+                replyHandler("{}", nil)
+            })
 
         case "getSelectedCredentials":
             replyHandler(consumeSelectedCredentialsReply(), nil)
@@ -261,6 +263,23 @@ final class PasswordAutofillCoordinator {
 
         default:
             replyHandler("{}", nil)
+        }
+    }
+
+    private func runOnMainActor(
+        _ work: @escaping @MainActor () -> Void,
+        completion: @escaping () -> Void
+    ) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                work()
+            }
+            completion()
+        } else {
+            Task { @MainActor in
+                work()
+                completion()
+            }
         }
     }
 

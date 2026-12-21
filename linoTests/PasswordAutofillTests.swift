@@ -1143,7 +1143,29 @@ struct PasswordAutofillTests {
             tab.passwordOverlayState?.focus.action == .createAccount && tab.passwordOverlayState?.generatedPassword != nil
         }
         #expect(regGenShown)
-        coordinator.dismissOverlay(notifyStop: true)
+        if let overlay = tab.passwordOverlayState,
+           let expectedGenerated = overlay.generatedPassword
+        {
+            coordinator.fillGeneratedPassword(for: overlay)
+            var genValues: [String: Any]?
+            let genDeadline = Date().addingTimeInterval(2.5)
+            while Date() < genDeadline {
+                genValues = try await page.callPageJavaScript("""
+                return {
+                    pw1: document.getElementById('cn-pw1').value,
+                    pw2: document.getElementById('cn-pw2').value
+                };
+                """) as? [String: Any]
+                if (genValues?["pw1"] as? String) == expectedGenerated,
+                   (genValues?["pw2"] as? String) == expectedGenerated
+                {
+                    break
+                }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            #expect(genValues?["pw1"] as? String == expectedGenerated)
+            #expect(genValues?["pw2"] as? String == expectedGenerated)
+        }
 
         _ = try await page.callPageJavaScript("""
         const phone = document.getElementById('cn-phone');
@@ -1326,6 +1348,117 @@ struct PasswordAutofillTests {
         #expect(autoDismissed)
         // Pending credential must stay alive so the key icon remains visible for manual re-open.
         #expect(tab.pendingPasswordSave?.username == "alice@example.com")
+    }
+
+    @Test @MainActor func passThroughHostingViewClaimsPasswordAutofillOverlayAndTriggerHits() throws {
+        let (tab, _) = try makeTestTab()
+        let focus = PasswordBridgeFocusPayload(
+            fieldID: "field-1",
+            hostname: "example.com",
+            action: .createAccount,
+            fieldKind: .password,
+            usernameFieldID: nil,
+            passwordFieldIDs: [],
+            rect: PasswordBridgeRect(originX: 120, originY: 140, width: 280, height: 40)
+        )
+        let overlay = PasswordAutofillOverlayState(
+            focus: focus,
+            savedPasswordEntries: [],
+            emailSuggestions: [],
+            generatedPassword: "Strong!Password123",
+            selectedSuggestionIndex: 0
+        )
+
+        let root = Color.clear
+            .allowsHitTesting(false)
+            .overlay(alignment: .topLeading) {
+                PasswordAutofillOverlayView(overlay: overlay, tab: tab)
+            }
+            .frame(width: 800, height: 600)
+
+        let hosting = PassThroughHostingView(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        hosting.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        hosting.layoutSubtreeIfNeeded()
+
+        // Overlay is placed at x=120..440, SwiftUI y=188..~294 (AppKit y = 600 - y ≈ 306..412).
+        let insideOverlay = NSPoint(x: 200, y: 600 - 220)
+        let outsideOverlay = NSPoint(x: 650, y: 600 - 450)
+        #expect(hosting.hitTest(insideOverlay) != nil)
+        #expect(hosting.hitTest(outsideOverlay) == nil)
+
+        // Trigger button sits inside the right edge of the input rect: x ≈ 367..391, SwiftUI y ≈ 148..172.
+        let triggerRoot = Color.clear
+            .allowsHitTesting(false)
+            .overlay(alignment: .topLeading) {
+                PasswordAutofillTriggerView(overlay: overlay, tab: tab)
+            }
+            .frame(width: 800, height: 600)
+        let triggerHosting = PassThroughHostingView(rootView: triggerRoot)
+        window.contentView = triggerHosting
+        triggerHosting.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        triggerHosting.layoutSubtreeIfNeeded()
+
+        let insideTrigger = NSPoint(x: 379, y: 600 - 160)
+        let outsideTrigger = NSPoint(x: 50, y: 600 - 50)
+        #expect(triggerHosting.hitTest(insideTrigger) != nil)
+        #expect(triggerHosting.hitTest(outsideTrigger) == nil)
+    }
+
+    @Test @MainActor func showAutofillParentTransitionsPendingSelectionBeforeReply() throws {
+        let (tab, _) = try makeTestTab()
+        let service = PasswordManagerService(
+            serviceName: "com.linobrowser.tests.race.\(UUID().uuidString)",
+            preload: false
+        )
+        let coordinator = PasswordAutofillCoordinator(tab: tab, passwordManager: service)
+        let signupURL = try #require(URL(string: "https://example.com/signup"))
+
+        let previousEnabled = SettingsStore.shared.passwordsEnabled
+        let previousAutofill = SettingsStore.shared.passwordAutofillEnabled
+        let previousProvider = SettingsStore.shared.passwordManagerProvider
+        SettingsStore.shared.passwordsEnabled = true
+        SettingsStore.shared.passwordAutofillEnabled = true
+        SettingsStore.shared.passwordManagerProvider = .lino
+        defer {
+            SettingsStore.shared.passwordsEnabled = previousEnabled
+            SettingsStore.shared.passwordAutofillEnabled = previousAutofill
+            SettingsStore.shared.passwordManagerProvider = previousProvider
+        }
+
+        var pollReply: String?
+        coordinator.handleAutofillMessage(
+            name: "showAutofillParent",
+            body: [
+                "serializedInputContext": "{\"inputType\":\"credentials.password.new\"}",
+                "inputLeft": 100,
+                "inputTop": 100,
+                "inputWidth": 240,
+                "inputHeight": 36
+            ],
+            frameURL: signupURL,
+            pageURL: signupURL,
+            isMainFrame: true
+        ) { _, _ in
+            coordinator.handleAutofillMessage(
+                name: "getSelectedCredentials",
+                body: [:],
+                frameURL: signupURL,
+                pageURL: signupURL,
+                isMainFrame: true
+            ) { reply, _ in
+                pollReply = reply as? String
+            }
+        }
+
+        #expect(tab.passwordOverlayState?.generatedPassword != nil)
+        #expect(pollReply == "{\"type\":\"none\"}")
     }
 
     // MARK: - Helpers
