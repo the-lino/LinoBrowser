@@ -15,6 +15,7 @@ final class BrowserEngineProfile {
     let identifier: UUID
     let isPrivate: Bool
     let dataStore: WKWebsiteDataStore
+    let fingerprintSeed: UInt32
     private var lastAppliedCookiePolicy: CookiesPolicy?
     private let cookiePolicyLock = NSLock()
     private var lastAppliedProxyState: AppliedProxyState = .unset
@@ -28,8 +29,10 @@ final class BrowserEngineProfile {
         self.isPrivate = isPrivate
         if isPrivate {
             self.dataStore = WKWebsiteDataStore.nonPersistent()
+            self.fingerprintSeed = UInt32.random(in: 1...UInt32.max)
         } else {
             self.dataStore = WKWebsiteDataStore(forIdentifier: identifier)
+            self.fingerprintSeed = Self.deterministicFingerprintSeed(for: identifier)
         }
 
         self.singBoxRestartObserver = NotificationCenter.default.addObserver(
@@ -53,6 +56,18 @@ final class BrowserEngineProfile {
         if let observer = singBoxRestartObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+
+    static func deterministicFingerprintSeed(for identifier: UUID) -> UInt32 {
+        let hash = withUnsafeBytes(of: identifier.uuid) { bytes -> UInt32 in
+            var h: UInt32 = 0x811c_9dc5
+            for b in bytes {
+                h ^= UInt32(b)
+                h = h &* 0x0100_0193
+            }
+            return h
+        }
+        return hash == 0 ? 1 : hash
     }
 
     static func applyTrackingPreventionPolicy(for policy: CookiesPolicy, to dataStore: WKWebsiteDataStore) {
@@ -212,12 +227,13 @@ final class BrowserEngineProfile {
         completion: @escaping () -> Void
     ) {
         let finishWithTimezoneCheck: () -> Void = { [identifier] in
-            if settings.isIsolationEnabled,
-               case .followProxy = settings.timezoneMode,
-               settings.resolvedProxyTimezone == nil
-            {
+            if settings.needsGeoIPResolution {
                 Task { @MainActor in
                     SettingsStore.shared.resolveProxyTimezoneIfNeeded(for: identifier)
+                }
+            } else if SettingsStore.shouldRefreshSystemProxyGeoIP(settings) {
+                Task { @MainActor in
+                    SettingsStore.shared.refreshSystemProxyGeoIPOnceIfNeeded(for: identifier)
                 }
             }
             completion()

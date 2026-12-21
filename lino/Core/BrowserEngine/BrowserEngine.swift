@@ -45,19 +45,116 @@ final class BrowserEngine {
         let isPrivate: Bool
     }
 
+    private struct ProcessPoolKey: Hashable {
+        let isPrivate: Bool
+        let timeZoneOverride: String
+    }
+
     static let shared = BrowserEngine()
     private let profileCacheLock = NSLock()
     private var profileCache: [ProfileKey: BrowserEngineProfile] = [:]
+    private let processPoolLock = NSLock()
+    private var timeZoneProcessPools: [ProcessPoolKey: WKProcessPool] = [:]
     private var hasPrewarmed = false
 
     /// Shared across non-private Spaces so WebKit can coalesce GPU / content processes
     /// instead of spawning a fresh helper stack per configuration.
-    private let sharedProcessPool = WKProcessPool()
+    private let sharedProcessPool: WKProcessPool = BrowserEngine.makeConfiguredProcessPool(timeZone: nil)
     /// Isolated pool for private windows so ephemeral sessions never share workers.
-    private let privateProcessPool = WKProcessPool()
+    private let privateProcessPool: WKProcessPool = BrowserEngine.makeConfiguredProcessPool(timeZone: nil)
 
-    func processPool(isPrivate: Bool) -> WKProcessPool {
-        isPrivate ? privateProcessPool : sharedProcessPool
+    static func normalizedTimeZoneOverride(_ timeZone: String?) -> String? {
+        guard let tz = timeZone?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tz.isEmpty,
+              tz != TimeZone.current.identifier
+        else {
+            return nil
+        }
+        return tz
+    }
+
+    static let supportsNativeTimeZoneOverride: Bool = {
+        guard let configClass = NSClassFromString("_WKProcessPoolConfiguration") as? NSObject.Type else {
+            return false
+        }
+        return configClass.instancesRespond(to: NSSelectorFromString("setTimeZoneOverride:"))
+            && WKProcessPool.instancesRespond(to: NSSelectorFromString("_initWithConfiguration:"))
+    }()
+
+    func hasNativeTimeZoneOverride(for timeZone: String?) -> Bool {
+        Self.supportsNativeTimeZoneOverride && Self.normalizedTimeZoneOverride(timeZone) != nil
+    }
+
+    func processPool(isPrivate: Bool, timeZoneOverride: String? = nil) -> WKProcessPool {
+        guard let normalizedTZ = Self.normalizedTimeZoneOverride(timeZoneOverride) else {
+            return isPrivate ? privateProcessPool : sharedProcessPool
+        }
+        let key = ProcessPoolKey(isPrivate: isPrivate, timeZoneOverride: normalizedTZ)
+        processPoolLock.lock()
+        defer { processPoolLock.unlock() }
+        if let cached = timeZoneProcessPools[key] {
+            return cached
+        }
+        if let created = Self.makeTimeZoneProcessPool(timeZone: normalizedTZ) {
+            timeZoneProcessPools[key] = created
+            return created
+        }
+        return isPrivate ? privateProcessPool : sharedProcessPool
+    }
+
+    /// Purges cached dead WebContent processes from every active WKProcessPool under memory pressure.
+    func clearWebProcessCaches() {
+        let selector = NSSelectorFromString("_clearWebProcessCache")
+        let clearIfSupported: (WKProcessPool) -> Void = { pool in
+            if pool.responds(to: selector) {
+                _ = pool.perform(selector)
+            }
+        }
+        clearIfSupported(sharedProcessPool)
+        clearIfSupported(privateProcessPool)
+        processPoolLock.lock()
+        let pools = Array(timeZoneProcessPools.values)
+        processPoolLock.unlock()
+        for pool in pools {
+            clearIfSupported(pool)
+        }
+    }
+
+    /// Builds a `WKProcessPool` with Safari's aggressive memory-pressure suspension enabled
+    /// and an optional native timezone override.
+    private static func makeConfiguredProcessPool(timeZone: String?) -> WKProcessPool {
+        guard let configClass = NSClassFromString("_WKProcessPoolConfiguration") as? NSObject.Type else {
+            return WKProcessPool()
+        }
+        let poolConfig = configClass.init()
+        let aggressiveSel = NSSelectorFromString("setSuspendsWebProcessesAggressivelyOnMemoryPressure:")
+        if let method = class_getInstanceMethod(configClass, aggressiveSel) {
+            typealias BoolSetter = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+            let fn = unsafeBitCast(method_getImplementation(method), to: BoolSetter.self)
+            fn(poolConfig, aggressiveSel, ObjCBool(true))
+        }
+        if let timeZone {
+            let setTZSel = NSSelectorFromString("setTimeZoneOverride:")
+            guard poolConfig.responds(to: setTZSel) else { return WKProcessPool() }
+            _ = poolConfig.perform(setTZSel, with: timeZone as NSString)
+        }
+        let allocSel = NSSelectorFromString("alloc")
+        let initCfgSel = NSSelectorFromString("_initWithConfiguration:")
+        guard WKProcessPool.responds(to: allocSel),
+              let allocated = WKProcessPool.perform(allocSel)?.takeUnretainedValue() as? NSObject,
+              allocated.responds(to: initCfgSel),
+              let pool = allocated.perform(initCfgSel, with: poolConfig)?.takeRetainedValue() as? WKProcessPool
+        else {
+            return WKProcessPool()
+        }
+        return pool
+    }
+
+    /// Creates a WKProcessPool with `_WKProcessPoolConfiguration.setTimeZoneOverride:` so even
+    /// `ServiceWorkerGlobalScope` (which cannot run WKUserScripts) inherits the Space's timezone natively.
+    private static func makeTimeZoneProcessPool(timeZone: String) -> WKProcessPool? {
+        guard supportsNativeTimeZoneOverride else { return nil }
+        return makeConfiguredProcessPool(timeZone: timeZone)
     }
 
     @MainActor
@@ -70,6 +167,9 @@ final class BrowserEngine {
         profileCacheLock.lock()
         profileCache.removeAll()
         profileCacheLock.unlock()
+        processPoolLock.lock()
+        timeZoneProcessPools.removeAll()
+        processPoolLock.unlock()
         hasPrewarmed = false
     }
 

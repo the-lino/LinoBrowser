@@ -95,6 +95,7 @@ final class SingBoxManager {
     private var isTerminatingApp = false
     private var didCleanupOrphans = false
     private var cachedPhysicalInterface: String?
+    private var lastNetworkPathSignature: String?
     private let spawnQueue = DispatchQueue(label: "com.linobrowser.singbox-spawn", qos: .userInitiated)
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.linobrowser.singbox-netmon", qos: .utility)
@@ -112,13 +113,19 @@ final class SingBoxManager {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
-        pathMonitor.pathUpdateHandler = { [weak self] _ in
+        pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let iface = self.activePhysicalInterface()
+            let ifaceNames = path.availableInterfaces.map(\.name).joined(separator: ",")
+            let signature = "\(path.status)|\(path.isExpensive)|\(path.isConstrained)|\(iface ?? "")|\(ifaceNames)"
             self.lock.lock()
             self.cachedPhysicalInterface = iface
+            let changed = self.lastNetworkPathSignature != signature
+            self.lastNetworkPathSignature = signature
             self.lock.unlock()
+            guard changed else { return }
             self.reconcileRunningInstances(reason: "networkChanged")
+            DispatchQueue.main.async { SettingsStore.shared.scheduleSystemProxyGeoIPRefresh() }
         }
         pathMonitor.start(queue: pathMonitorQueue)
         spawnQueue.async { [weak self] in
@@ -196,6 +203,7 @@ final class SingBoxManager {
 
     @objc private func systemDidWake() {
         reconcileRunningInstances(reason: "wake")
+        DispatchQueue.main.async { SettingsStore.shared.scheduleSystemProxyGeoIPRefresh() }
     }
 
     private func reconcileRunningInstances(reason: String) {

@@ -360,7 +360,7 @@ struct SpaceEnvironmentEditorView: View {
 
             SettingsRow(title: "Language") {
                 Picker("", selection: languageSelection) {
-                    Text("Match Timezone").tag(LanguageSelectionTag.followTimezone)
+                    Text("Match IP").tag(LanguageSelectionTag.followTimezone)
                     Text("System Default").tag(LanguageSelectionTag.system)
                     Divider()
                     Text("English (US)").tag(LanguageSelectionTag.custom(["en-US", "en"]))

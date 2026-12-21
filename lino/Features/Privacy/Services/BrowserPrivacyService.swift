@@ -109,21 +109,47 @@ struct FingerprintingProtectionProfile: Equatable {
                 var __linoFpProto = location.protocol;
                 if (__linoFpProto !== 'http:' && __linoFpProto !== 'https:') return;
             }
+            try {
+                const __h = (location.hostname || '').toLowerCase();
+                const __p = (location.pathname || '').toLowerCase();
+                if (/(?:^|\\.)(?:challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|captcha-delivery\\.com|awswaf\\.com)$/.test(__h)
+                    || (__h === 'www.google.com' && __p.indexOf('/recaptcha/') === 0)) {
+                    return;
+                }
+            } catch (_) {}
 
             const nativeNames = new WeakMap();
             const origFnToString = Function.prototype.toString;
-            const patchedToString = function () {
+            let sameOriginRoot = window;
+            try {
+                while (sameOriginRoot.parent && sameOriginRoot.parent !== sameOriginRoot) {
+                    if (sameOriginRoot.parent.Function) sameOriginRoot = sameOriginRoot.parent;
+                    else break;
+                }
+            } catch (_) {}
+            const delegateRoot = sameOriginRoot !== window ? sameOriginRoot : null;
+            let inRootFallback = false;
+            const patchedToString = ({ toString() {
                 const name = nativeNames.get(this);
                 if (name !== undefined) {
-                    return 'function ' + name + '() { [native code] }';
+                    return 'function ' + name + '() {\\n    [native code]\\n}';
+                }
+                if (!inRootFallback && delegateRoot) {
+                    inRootFallback = true;
+                    try {
+                        return delegateRoot.Function.prototype.toString.call(this);
+                    } catch (_) {} finally {
+                        inRootFallback = false;
+                    }
                 }
                 return origFnToString.call(this);
-            };
+            } }).toString;
             nativeNames.set(patchedToString, 'toString');
             try {
                 Object.defineProperty(Function.prototype, 'toString', {
                     value: patchedToString,
                     writable: true,
+                    enumerable: false,
                     configurable: true
                 });
             } catch (_) {}
@@ -138,7 +164,9 @@ struct FingerprintingProtectionProfile: Equatable {
             function defineValue(target, property, value) {
                 if (!target) return;
                 try {
-                    const getter = markNative(function () { return value; }, 'get ' + property);
+                    const origDesc = Object.getOwnPropertyDescriptor(target, property);
+                    const origGet = origDesc && typeof origDesc.get === 'function' ? origDesc.get : null;
+                    const getter = markNative(({ [property]() { if (origGet) origGet.call(this); return value; } })[property], 'get ' + property);
                     Object.defineProperty(target, property, {
                         configurable: true,
                         enumerable: true,
@@ -150,7 +178,9 @@ struct FingerprintingProtectionProfile: Equatable {
             function defineGetter(target, property, getterFn) {
                 if (!target) return;
                 try {
-                    const getter = markNative(getterFn, 'get ' + property);
+                    const origDesc = Object.getOwnPropertyDescriptor(target, property);
+                    const origGet = origDesc && typeof origDesc.get === 'function' ? origDesc.get : null;
+                    const getter = markNative(({ [property]() { if (origGet) origGet.call(this); return getterFn.apply(this, arguments); } })[property], 'get ' + property);
                     Object.defineProperty(target, property, {
                         configurable: true,
                         enumerable: true,
@@ -230,60 +260,70 @@ struct FingerprintingProtectionProfile: Equatable {
                 });
             }
 
-            function canvasStrideForWidth(w) {
-                return Math.max(8, Math.max(1, w % 13) * 16);
-            }
-
-            function mutatePixelData(data, w) {
-                if (!data || !data.length) return;
-                // Avoid poisoning blank/transparent or uniform canvases (detectable by anti-bot probes).
-                let hasVisiblePixels = false;
-                let hasVariance = false;
-                let firstR = -1, firstG = -1, firstB = -1, firstA = -1;
+            function mutatePixelData(data, w, h) {
+                if (!data || !data.length || w < 3 || h < 3 || w * h > 262144) return false;
+                // Require >= 4 distinct visible colors so blank, 1-color, and 2-color integrity probes stay untouched.
+                let c0 = -1, c1 = -1, c2 = -1, c3 = -1;
                 for (let i = 0; i < data.length; i += 4) {
                     const a = data[i + 3];
-                    if (a > 0) {
-                        hasVisiblePixels = true;
-                        if (firstA === -1) {
-                            firstR = data[i]; firstG = data[i + 1]; firstB = data[i + 2]; firstA = a;
-                        } else if (data[i] !== firstR || data[i + 1] !== firstG || data[i + 2] !== firstB || a !== firstA) {
-                            hasVariance = true;
-                            break;
-                        }
-                    }
+                    if (a === 0) continue;
+                    const px = ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8) | a) >>> 0;
+                    if (px === c0 || px === c1 || px === c2 || px === c3) continue;
+                    if (c0 === -1) c0 = px;
+                    else if (c1 === -1) c1 = px;
+                    else if (c2 === -1) c2 = px;
+                    else { c3 = px; break; }
                 }
-                if (!hasVisiblePixels || !hasVariance) return;
+                if (c3 === -1) return false;
 
-                const stride = canvasStrideForWidth(w);
                 const shift = profile.canvasShift;
-                for (let i = 0; i < data.length; i += stride) {
-                    if (data[i + 3] === 0) continue;
-                    data[i] = data[i] > 255 - shift ? data[i] - shift : data[i] + shift;
-                    if (i + 1 < data.length) {
-                        data[i + 1] = data[i + 1] > 255 - shift ? data[i + 1] - shift : data[i + 1] + shift;
+                const rowStride = w * 4;
+                const edits = [];
+                for (let y = 1; y < h - 1; y++) {
+                    let idx = (y * w + 1) * 4;
+                    for (let x = 1; x < w - 1; x++, idx += 4) {
+                        if (data[idx + 3] !== 255) continue;
+                        const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+                        const isEdge =
+                            data[idx - 4] !== r || data[idx - 3] !== g || data[idx - 2] !== b || data[idx - 1] !== 255 ||
+                            data[idx + 4] !== r || data[idx + 5] !== g || data[idx + 6] !== b || data[idx + 7] !== 255 ||
+                            data[idx - rowStride] !== r || data[idx - rowStride + 1] !== g || data[idx - rowStride + 2] !== b || data[idx - rowStride + 3] !== 255 ||
+                            data[idx + rowStride] !== r || data[idx + rowStride + 1] !== g || data[idx + rowStride + 2] !== b || data[idx + rowStride + 3] !== 255;
+                        if (!isEdge || ((x * 31 + y * 17) & 7) !== 0) continue;
+                        const nr = r > 255 - shift ? r - shift : r + shift;
+                        const ng = g > 255 - shift ? g - shift : g + shift;
+                        edits.push(idx, nr, idx + 1, ng);
                     }
                 }
+                for (let i = 0; i < edits.length; i += 2) {
+                    data[edits[i]] = edits[i + 1];
+                }
+                return edits.length > 0;
             }
 
+            const ctx2dProto = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
+            const origGetImageData = ctx2dProto && ctx2dProto.getImageData;
+            const origCreateElement = window.Document && Document.prototype && Document.prototype.createElement;
+
             function cloneAndSanitizeCanvas(canvas) {
-                if (!canvas) return canvas;
+                if (!canvas || !origGetImageData || !origCreateElement) return canvas;
                 const w = canvas.width || 0;
                 const h = canvas.height || 0;
-                if (w <= 0 || h <= 0 || w * h > 262144) return canvas;
+                if (w < 3 || h < 3 || w * h > 262144) return canvas;
                 try {
-                    const clone = document.createElement('canvas');
+                    const clone = origCreateElement.call(document, 'canvas');
                     clone.width = w;
                     clone.height = h;
                     const ctx = clone.getContext('2d');
                     if (!ctx) return canvas;
                     ctx.drawImage(canvas, 0, 0);
-                    const img = ctx.getImageData(0, 0, w, h);
-                    mutatePixelData(img.data, w);
-                    ctx.putImageData(img, 0, 0);
-                    return clone;
-                } catch (_) {
-                    return canvas;
-                }
+                    const img = origGetImageData.call(ctx, 0, 0, w, h);
+                    if (mutatePixelData(img.data, w, h)) {
+                        ctx.putImageData(img, 0, 0);
+                        return clone;
+                    }
+                } catch (_) {}
+                return canvas;
             }
 
             const canvasProto = window.HTMLCanvasElement && HTMLCanvasElement.prototype;
@@ -293,15 +333,15 @@ struct FingerprintingProtectionProfile: Equatable {
             wrapMethod(canvasProto, 'toBlob', function (original) {
                 return function () { return original.apply(cloneAndSanitizeCanvas(this), arguments); };
             });
-            wrapMethod(window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype, 'getImageData', function (original) {
+            wrapMethod(ctx2dProto, 'getImageData', function (original) {
                 return function () {
                     const result = original.apply(this, arguments);
                     const c = this && this.canvas;
                     if (!c || !result || !result.data) return result;
-                    const w = c.width || 0;
-                    const h = c.height || 0;
-                    if (w > 0 && h > 0 && w * h <= 262144) {
-                        mutatePixelData(result.data, w);
+                    const w = result.width || 0;
+                    const h = result.height || 0;
+                    if (w >= 3 && h >= 3 && w * h <= 262144) {
+                        mutatePixelData(result.data, w, h);
                     }
                     return result;
                 };

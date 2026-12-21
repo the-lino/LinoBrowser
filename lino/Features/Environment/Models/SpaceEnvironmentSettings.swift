@@ -37,7 +37,7 @@ enum LanguageMode: Codable, Equatable, Hashable {
     var displayLabel: String {
         switch self {
         case .followTimezone:
-            return "Match Timezone"
+            return "Match IP"
         case .system:
             return "System Default"
         case .custom(let langs):
@@ -184,12 +184,45 @@ struct SpaceEnvironmentSettings: Codable, Equatable, Hashable {
         case .system:
             return nil
         case .followTimezone:
+            if let country = resolvedProxyCountryCode, !country.isEmpty {
+                return Self.languages(forCountry: country)
+            }
             if let tz = effectiveTimezone {
                 return Self.languages(forTimezone: tz)
             }
             return ["en-US", "en"]
         case .custom(let langs):
             return langs.isEmpty ? ["en-US", "en"] : langs
+        }
+    }
+
+    var needsGeoIPResolution: Bool {
+        guard isIsolationEnabled else { return false }
+        if case .followProxy = timezoneMode, resolvedProxyTimezone == nil { return true }
+        if case .followTimezone = languageMode, resolvedProxyCountryCode == nil { return true }
+        return false
+    }
+
+    var acceptLanguageHeader: String? {
+        guard let langs = effectiveLanguages, !langs.isEmpty else { return nil }
+        return langs.enumerated().map { idx, lang in
+            idx == 0 ? lang : "\(lang);q=\(String(format: "%.1f", max(0.1, 1.0 - Double(idx) * 0.1)))"
+        }.joined(separator: ",")
+    }
+
+    static func languages(forCountry code: String) -> [String] {
+        switch code.uppercased() {
+        case "JP": return ["ja-JP", "ja", "en-US", "en"]
+        case "KR": return ["ko-KR", "ko", "en-US", "en"]
+        case "CN": return ["zh-CN", "zh", "en-US", "en"]
+        case "TW": return ["zh-TW", "zh", "en-US", "en"]
+        case "HK", "MO": return ["zh-HK", "zh-TW", "zh", "en-US", "en"]
+        case "SG": return ["en-SG", "en-US", "zh-CN"]
+        case "GB": return ["en-GB", "en-US", "en"]
+        case "DE", "AT": return ["de-DE", "de", "en-US", "en"]
+        case "CH": return ["de-CH", "de", "en-US", "en"]
+        case "FR": return ["fr-FR", "fr", "en-US", "en"]
+        default: return ["en-US", "en"]
         }
     }
 

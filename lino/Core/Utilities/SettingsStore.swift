@@ -202,6 +202,7 @@ class SettingsStore: ObservableObject {
     private let passwordAutofillEnabledKey = "settings.passwords.autofillEnabled"
     private let passwordAutofillSubmitEnabledKey = "settings.passwords.autofillSubmitEnabled"
     private let passwordSavePromptsEnabledKey = "settings.passwords.savePromptsEnabled"
+    private let passkeyInterceptionEnabledKey = "settings.passwords.passkeyInterceptionEnabled"
     private let suppressedPasswordSavePromptHostsKey = "settings.passwords.suppressedSavePromptHosts"
     private let pinchToZoomPageEnabledKey = "settings.zoom.pinchToZoomPageEnabled"
     private let siteZoomLevelsKey = "settings.zoom.siteZoomLevels"
@@ -331,6 +332,10 @@ class SettingsStore: ObservableObject {
 
     @Published var passwordSavePromptsEnabled: Bool {
         didSet { defaults.set(passwordSavePromptsEnabled, forKey: passwordSavePromptsEnabledKey) }
+    }
+
+    @Published var passkeyInterceptionEnabled: Bool {
+        didSet { defaults.set(passkeyInterceptionEnabled, forKey: passkeyInterceptionEnabledKey) }
     }
 
     @Published private(set) var suppressedPasswordSavePromptHosts: Set<String> {
@@ -513,6 +518,7 @@ class SettingsStore: ObservableObject {
         passwordAutofillEnabled = defaults.object(forKey: passwordAutofillEnabledKey) as? Bool ?? true
         passwordAutofillSubmitEnabled = defaults.object(forKey: passwordAutofillSubmitEnabledKey) as? Bool ?? false
         passwordSavePromptsEnabled = defaults.object(forKey: passwordSavePromptsEnabledKey) as? Bool ?? true
+        passkeyInterceptionEnabled = defaults.object(forKey: passkeyInterceptionEnabledKey) as? Bool ?? true
         suppressedPasswordSavePromptHosts = Set(defaults
             .stringArray(forKey: suppressedPasswordSavePromptHostsKey) ?? [])
         pinchToZoomPageEnabled = defaults.object(forKey: pinchToZoomPageEnabledKey) as? Bool ?? false
@@ -774,15 +780,8 @@ class SettingsStore: ObservableObject {
             return isolationChanged ? .applyAndReloadTabs : .applyWithoutReload
         }
 
-        let needsProxyTimezoneResolution: Bool = {
-            if case .followProxy = updated.timezoneMode {
-                return updated.resolvedProxyTimezone == nil
-            }
-            return false
-        }()
-
         if proxyChanged || isolationChanged {
-            return needsProxyTimezoneResolution
+            return updated.needsGeoIPResolution
                 ? .applyAndResolveTimezoneThenReloadTabs
                 : .applyAndReloadTabs
         }
@@ -839,12 +838,53 @@ class SettingsStore: ObservableObject {
         existing?.task.cancel()
     }
 
-    func resolveProxyTimezoneIfNeeded(for containerId: UUID, reloadTabs: Bool = false) {
+    /// System-proxy Spaces exit through whatever the Mac VPN currently routes, so their cached GeoIP can go stale.
+    static func shouldRefreshSystemProxyGeoIP(_ settings: SpaceEnvironmentSettings) -> Bool {
+        settings.isIsolationEnabled
+            && settings.proxyBinding == .system
+            && (settings.resolvedProxyTimezone != nil || settings.resolvedProxyCountryCode != nil)
+    }
+
+    private var systemProxyGeoIPRefreshedThisSession: Set<UUID> = []
+    private var systemProxyGeoIPRefreshWork: DispatchWorkItem?
+
+    /// Main thread. Network path change / wake: re-probe every loaded system-proxy Space (debounced, the monitor fires in bursts).
+    func scheduleSystemProxyGeoIPRefresh() {
+        cacheLock.lock()
+        let hasEligibleSpace = environmentSettingsCache.values.contains(where: Self.shouldRefreshSystemProxyGeoIP)
+        cacheLock.unlock()
+        guard hasEligibleSpace else {
+            systemProxyGeoIPRefreshWork?.cancel()
+            systemProxyGeoIPRefreshWork = nil
+            return
+        }
+
+        systemProxyGeoIPRefreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.cacheLock.lock()
+            let snapshot = self.environmentSettingsCache
+            self.cacheLock.unlock()
+            for (id, settings) in snapshot where Self.shouldRefreshSystemProxyGeoIP(settings) {
+                self.systemProxyGeoIPRefreshedThisSession.insert(id)
+                self.resolveProxyTimezoneIfNeeded(for: id, force: true)
+            }
+        }
+        systemProxyGeoIPRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    /// First use of a system-proxy Space after launch: the cached exit may be from a previous VPN session.
+    func refreshSystemProxyGeoIPOnceIfNeeded(for containerId: UUID) {
+        guard Self.shouldRefreshSystemProxyGeoIP(environmentSettings(for: containerId)),
+              systemProxyGeoIPRefreshedThisSession.insert(containerId).inserted
+        else { return }
+        resolveProxyTimezoneIfNeeded(for: containerId, force: true)
+    }
+
+    func resolveProxyTimezoneIfNeeded(for containerId: UUID, reloadTabs: Bool = false, force: Bool = false) {
         let current = environmentSettings(for: containerId)
-        guard current.isIsolationEnabled,
-              case .followProxy = current.timezoneMode,
-              current.resolvedProxyTimezone == nil
-        else {
+        guard current.needsGeoIPResolution || (force && Self.shouldRefreshSystemProxyGeoIP(current)) else {
             if reloadTabs {
                 notifySpaceEnvironmentSettingsChanged(for: containerId, reloadTabs: true)
             }
@@ -894,14 +934,24 @@ class SettingsStore: ObservableObject {
                     return
                 }
 
-                if case .followProxy = latest.timezoneMode,
-                   latest.resolvedProxyTimezone == nil,
-                   let result,
-                   let timezone = result.timezone,
-                   !timezone.isEmpty
-                {
-                    latest.resolvedProxyTimezone = timezone
-                    latest.resolvedProxyCountryCode = result.countryCode
+                let before = latest
+                if let result {
+                    // Forced refreshes overwrite only on success, so a failed probe keeps the last good values.
+                    if case .followProxy = latest.timezoneMode,
+                       force || latest.resolvedProxyTimezone == nil,
+                       let timezone = result.timezone,
+                       !timezone.isEmpty
+                    {
+                        latest.resolvedProxyTimezone = timezone
+                    }
+                    if force || latest.resolvedProxyCountryCode == nil,
+                       let country = result.countryCode,
+                       !country.isEmpty
+                    {
+                        latest.resolvedProxyCountryCode = country
+                    }
+                }
+                if latest != before {
                     self.setEnvironmentSettings(latest, for: containerId)
                     // Only reload live tabs when triggered by an explicit proxy/container switch;
                     // passive background GeoIP keeps reloadTabs == false so OAuth/verification flows don't break.
@@ -944,6 +994,42 @@ class SettingsStore: ObservableObject {
         defaults.removeObject(forKey: keyForPrivacySettings(for: containerId))
         defaults.removeObject(forKey: keyForEnvironmentSettings(for: containerId))
         objectWillChange.send()
+    }
+
+    /// Removes orphaned `settings.container.<UUID>.*` keys for Spaces that no longer exist in SwiftData
+    /// so `UserDefaults` stays compact over months of creating/deleting Spaces.
+    @discardableResult
+    func pruneOrphanedContainerSettings(
+        keeping validContainerIDs: Set<UUID>,
+        userDefaults: UserDefaults? = nil
+    ) -> Int {
+        guard !validContainerIDs.isEmpty else { return 0 }
+        let store = userDefaults ?? defaults
+        let prefix = "settings.container."
+        var removedCount = 0
+        var removedIDs: Set<UUID> = []
+
+        for key in store.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            let remainder = key.dropFirst(prefix.count)
+            guard let dotIdx = remainder.firstIndex(of: ".") else { continue }
+            let uuidString = String(remainder[..<dotIdx])
+            guard let uuid = UUID(uuidString: uuidString), !validContainerIDs.contains(uuid) else {
+                continue
+            }
+            store.removeObject(forKey: key)
+            removedCount += 1
+            removedIDs.insert(uuid)
+        }
+
+        if !removedIDs.isEmpty, userDefaults == nil {
+            cacheLock.lock()
+            for id in removedIDs {
+                privacySettingsCache.removeValue(forKey: id)
+                environmentSettingsCache.removeValue(forKey: id)
+            }
+            cacheLock.unlock()
+        }
+        return removedCount
     }
 
     // MARK: - Permissions

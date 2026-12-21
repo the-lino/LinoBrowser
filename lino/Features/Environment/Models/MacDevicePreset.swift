@@ -49,7 +49,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 16,
             deviceMemory: 64,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -65,7 +65,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 14,
             deviceMemory: 36,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -81,7 +81,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 14,
             deviceMemory: 24,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -97,7 +97,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 16,
             deviceMemory: 48,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -113,7 +113,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 12,
             deviceMemory: 18,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -129,7 +129,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 12,
             deviceMemory: 32,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -145,7 +145,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 12,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -161,7 +161,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 32,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -179,7 +179,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 14,
             deviceMemory: 36,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -195,7 +195,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 12,
             deviceMemory: 24,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -211,7 +211,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -227,7 +227,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 14,
             deviceMemory: 36,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -243,7 +243,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 11,
             deviceMemory: 18,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -259,7 +259,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -275,7 +275,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -291,7 +291,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -309,7 +309,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -325,7 +325,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 8,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -341,7 +341,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -357,7 +357,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 8,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -373,7 +373,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 8,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -389,7 +389,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 24,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -407,7 +407,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -423,7 +423,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -439,7 +439,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 8,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M3",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -455,7 +455,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 8,
             deviceMemory: 8,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -473,7 +473,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 24,
             deviceMemory: 64,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Ultra",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -489,7 +489,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 12,
             deviceMemory: 32,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -505,7 +505,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 20,
             deviceMemory: 64,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1 Ultra",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -521,7 +521,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 32,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M1 Max",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -539,7 +539,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 14,
             deviceMemory: 24,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4 Pro",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -555,7 +555,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 10,
             deviceMemory: 16,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M4",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
 
@@ -573,7 +573,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 24,
             deviceMemory: 128,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Ultra",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         ),
         MacDevicePreset(
@@ -589,7 +589,7 @@ struct MacDevicePreset: Identifiable, Codable, Equatable, Hashable {
             hardwareConcurrency: 24,
             deviceMemory: 192,
             webglVendor: "Apple Inc.",
-            webglRenderer: "Apple M2 Ultra",
+            webglRenderer: "Apple GPU",
             userAgent: defaultSafariUA
         )
     ]

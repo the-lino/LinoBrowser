@@ -369,9 +369,14 @@ class Tab: ObservableObject, Identifiable {
         let privacyScripts = envSettings.isIsolationEnabled
             ? []
             : BrowserPrivacyService.privacyScripts(for: privacySettings)
+        let nativeTZ = engine.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
         let userScripts = LinoBrowserScripts.userScripts()
             + privacyScripts
-            + BrowserEnvironmentScriptBuilder.userScripts(for: envSettings)
+            + BrowserEnvironmentScriptBuilder.userScripts(
+                for: envSettings,
+                fingerprintSeed: profile.fingerprintSeed,
+                nativeTimeZoneApplied: nativeTZ
+            )
         let restoredState = (!deferInitialLoad && type == .normal) ? savedInteractionState : nil
         savedInteractionState = nil
         let targetURL: URL? = (deferInitialLoad || restoredState != nil)
@@ -714,8 +719,9 @@ class Tab: ObservableObject, Identifiable {
         let privacySettings = SettingsStore.shared.privacySettings(for: container.id)
         let effectivePrivate = isPrivate || container.isEphemeral || envSettings.isEphemeral
 
-        // Recreate WebView whenever ephemeral/private storage mode itself changed compared to the live page
-        if effectivePrivate != page.isPrivate {
+        // Recreate WebView whenever ephemeral/private storage mode or native process-pool timezone override changed.
+        let desiredTimeZoneOverride = BrowserEngine.normalizedTimeZoneOverride(envSettings.effectiveTimezone)
+        if effectivePrivate != page.isPrivate || desiredTimeZoneOverride != page.processTimeZoneOverride {
             self.isPrivate = effectivePrivate
             destroyWebView()
             restoreTransientState(
@@ -734,9 +740,14 @@ class Tab: ObservableObject, Identifiable {
         let privacyScripts = envSettings.isIsolationEnabled
             ? []
             : BrowserPrivacyService.privacyScripts(for: privacySettings)
+        let nativeTZ = BrowserEngine.shared.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
         let userScripts = LinoBrowserScripts.userScripts()
             + privacyScripts
-            + BrowserEnvironmentScriptBuilder.userScripts(for: envSettings)
+            + BrowserEnvironmentScriptBuilder.userScripts(
+                for: envSettings,
+                fingerprintSeed: profile.fingerprintSeed,
+                nativeTimeZoneApplied: nativeTZ
+            )
         let effectiveUA = envSettings.effectivePreset?.userAgent ?? MacDevicePreset.defaultSafariUA
 
         page.applyUpdatedConfiguration(

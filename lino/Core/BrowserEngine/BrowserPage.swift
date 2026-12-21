@@ -83,6 +83,10 @@ private final class WeakScriptMessageHandlerWithReply: NSObject, WKScriptMessage
             replyHandler("{}", nil)
             return
         }
+        if message.name == PasskeyScriptBuilder.messageHandlerName {
+            target.handlePasskeyScriptMessage(message, replyHandler: replyHandler)
+            return
+        }
         target.handleAutofillScriptMessage(message, replyHandler: replyHandler)
     }
 }
@@ -207,6 +211,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     weak var delegate: BrowserPageDelegate?
 
+    let processTimeZoneOverride: String?
     private let spaceID: UUID
     private let profile: BrowserEngineProfile
     private var pageConfiguration: BrowserPageConfiguration
@@ -215,9 +220,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let autofillSecret = UUID().uuidString
     private var registeredMessageNames: [String] = []
     private var registeredAutofillMessageNames: [String] = []
+    private var hasRegisteredPasskeyHandler = false
     private var hasRegisteredAgentReadyHandler = false
     private var acceptLanguageHeader: String?
     private var needsFreshRequestForAcceptLanguage = false
+    private var pendingFormOrPostRedirect = false
     private var originalURL: URL?
     private(set) var lastCommittedURL: URL?
     private(set) var isDownloadNavigation = false
@@ -236,8 +243,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var lastAppliedAdBlockFingerprint: String?
     private var hasInstalledInitialUserScripts = false
     private var cachedPageUserScripts: [WKUserScript] = []
+    private var cachedChallengeSafePageUserScripts: [WKUserScript] = []
     private var cachedAutofillUserScript: WKUserScript?
+    private var cachedPasskeyUserScript: WKUserScript?
     private var cachedAgentUserScripts: [WKUserScript] = []
+    private var isChallengeResponseBypassActive = false
+    private var lastAppliedChallengeBypass = false
+    private var lastMainFrameResponseWasChallenge = false
     private var contentRuleListGeneration: UInt64 = 0
     private var backForwardNavigationToken: UInt64 = 0
     private var pendingBackForwardToken: UInt64?
@@ -247,6 +259,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var canGoBackObservation: NSKeyValueObservation?
     private var canGoForwardObservation: NSKeyValueObservation?
     private var pinchZoomPreferenceCancellable: AnyCancellable?
+    private var lastEmittedNavigationState: (url: URL?, isLoading: Bool, canGoBack: Bool, canGoForward: Bool)?
 
     // Find-in-page state
     private var activeFindQuery: String = ""
@@ -267,6 +280,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration: BrowserPageConfiguration,
         delegate: BrowserPageDelegate?,
         existingWebView: WKWebView? = nil,
+        ownsUserContentController: Bool? = nil,
         initialURL: URL? = nil,
         initialLiteMode: Bool = false
     ) {
@@ -274,8 +288,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.profile = profile
         self.pageConfiguration = configuration
         self.delegate = delegate
-        self.acceptLanguageHeader = Self.buildAcceptLanguageHeader(from: configuration.environmentSettings)
-        self.ownsUserContentController = (existingWebView == nil)
+        self.acceptLanguageHeader = configuration.environmentSettings.acceptLanguageHeader
+        self.processTimeZoneOverride = BrowserEngine.normalizedTimeZoneOverride(
+            configuration.environmentSettings.effectiveTimezone
+        )
+        self.ownsUserContentController = ownsUserContentController ?? (existingWebView == nil)
         self.isLiteRuleListDesired = initialLiteMode
 
         if let existingWebView {
@@ -283,7 +300,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         } else {
             let webConfiguration = WKWebViewConfiguration()
             webConfiguration.websiteDataStore = profile.dataStore
-            webConfiguration.processPool = BrowserEngine.shared.processPool(isPrivate: profile.isPrivate)
+            webConfiguration.processPool = BrowserEngine.shared.processPool(
+                isPrivate: profile.isPrivate,
+                timeZoneOverride: self.processTimeZoneOverride
+            )
             webConfiguration.applicationNameForUserAgent = MacDevicePreset.safariApplicationNameForUserAgent
             webConfiguration.allowsAirPlayForMediaPlayback = configuration.allowsAirPlayForMediaPlayback
             webConfiguration.upgradeKnownHostsToHTTPS = true
@@ -300,12 +320,19 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             webConfiguration.preferences.isElementFullscreenEnabled = true
             webConfiguration.preferences.isSiteSpecificQuirksModeEnabled = true
             webConfiguration.preferences.inactiveSchedulingPolicy = .suspend
+            Self.applyPerformancePreferences(to: webConfiguration.preferences)
             Self.applyStorageBlockingPolicy(for: configuration.privacySettings.cookiesPolicy, to: webConfiguration.preferences)
             webConfiguration.mediaTypesRequiringUserActionForPlayback =
                 configuration.mediaPlaybackRequiresUserAction ? .all : []
 
             let webpagePreferences = WKWebpagePreferences()
             webpagePreferences.allowsContentJavaScript = configuration.allowsJavaScript
+            Self.applyNativePrivacyPolicies(
+                environmentSettings: configuration.environmentSettings,
+                privacySettings: configuration.privacySettings,
+                to: webConfiguration.preferences,
+                webpagePreferences: webpagePreferences
+            )
             webConfiguration.defaultWebpagePreferences = webpagePreferences
 
             let contentController = WKUserContentController()
@@ -323,7 +350,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         Self.registerPage(self, for: webView)
 
-        if ownsUserContentController {
+        if self.ownsUserContentController {
             let contentController = webView.configuration.userContentController
             let weakHandler = WeakScriptMessageHandler(target: self)
             for messageName in configuration.scriptMessageNames {
@@ -339,6 +366,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 )
                 registeredAutofillMessageNames.append(messageName)
             }
+            contentController.addScriptMessageHandler(
+                weakAutofillHandler,
+                contentWorld: .page,
+                name: PasskeyScriptBuilder.messageHandlerName
+            )
+            hasRegisteredPasskeyHandler = true
             self.currentAdBlockURL = initialURL
             self.lastAppliedAdBlockBypass = !configuration.privacySettings.adBlock.enabled
                 || configuration.privacySettings.adBlock.isDomainAllowed(for: initialURL)
@@ -383,10 +416,45 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         installKVOObservers()
 
         if existingWebView != nil {
+            Self.applyPerformancePreferences(to: webView.configuration.preferences)
             Self.applyStorageBlockingPolicy(
                 for: configuration.privacySettings.cookiesPolicy,
                 to: webView.configuration.preferences
             )
+            Self.applyNativePrivacyPolicies(
+                environmentSettings: configuration.environmentSettings,
+                privacySettings: configuration.privacySettings,
+                to: webView.configuration.preferences,
+                webpagePreferences: webView.configuration.defaultWebpagePreferences
+            )
+            if self.ownsUserContentController,
+               BrowserPrivacyService.shared.needsContentRuleLists(
+                   for: configuration.privacySettings,
+                   liteMode: isLiteRuleListDesired
+               )
+            {
+                let contentController = webView.configuration.userContentController
+                let rulesGen = nextContentRuleListGeneration()
+                let appliedSync = Thread.isMainThread && MainActor.assumeIsolated {
+                    BrowserPrivacyService.shared.applyCachedContentRuleListsIfReady(
+                        to: contentController,
+                        privacySettings: configuration.privacySettings,
+                        url: initialURL,
+                        liteMode: isLiteRuleListDesired
+                    )
+                }
+                if !appliedSync {
+                    BrowserPrivacyService.shared.applyContentRuleLists(
+                        to: contentController,
+                        privacySettings: configuration.privacySettings,
+                        url: initialURL,
+                        liteMode: isLiteRuleListDesired,
+                        shouldApply: { [weak self] in
+                            self?.contentRuleListGeneration == rulesGen
+                        }
+                    ) {}
+                }
+            }
             self.isReadyForNavigation = true
             return
         }
@@ -498,6 +566,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             for name in registeredAutofillMessageNames {
                 controller.removeScriptMessageHandler(forName: name, contentWorld: Self.autofillWorld)
             }
+            if hasRegisteredPasskeyHandler {
+                controller.removeScriptMessageHandler(
+                    forName: PasskeyScriptBuilder.messageHandlerName,
+                    contentWorld: .page
+                )
+            }
             if hasRegisteredAgentReadyHandler {
                 controller.removeScriptMessageHandler(
                     forName: AgentRuntimeScriptStore.readyMessageName,
@@ -541,16 +615,34 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func emitStateUpdatedIfChanged(from webView: WKWebView) {
+        let next = (
+            url: webView.url,
+            isLoading: webView.isLoading,
+            canGoBack: webView.canGoBack,
+            canGoForward: webView.canGoForward
+        )
+        if let last = lastEmittedNavigationState,
+           last.url == next.url,
+           last.isLoading == next.isLoading,
+           last.canGoBack == next.canGoBack,
+           last.canGoForward == next.canGoForward
+        {
+            return
+        }
+        lastEmittedNavigationState = next
+        emitNavigationEvent(
+            phase: .stateUpdated,
+            url: next.url,
+            title: webView.title,
+            progress: webView.estimatedProgress * 100.0,
+            isLoading: next.isLoading
+        )
+    }
+
     private func installKVOObservers() {
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
-            guard let self else { return }
-            self.emitNavigationEvent(
-                phase: .stateUpdated,
-                url: webView.url,
-                title: webView.title,
-                progress: webView.estimatedProgress * 100.0,
-                isLoading: webView.isLoading
-            )
+            self?.emitStateUpdatedIfChanged(from: webView)
         }
 
         titleObservation = webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
@@ -565,37 +657,58 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
-            guard let self else { return }
-            self.emitNavigationEvent(
-                phase: .stateUpdated,
-                url: webView.url,
-                title: webView.title,
-                progress: webView.estimatedProgress * 100.0,
-                isLoading: webView.isLoading
-            )
+            self?.emitStateUpdatedIfChanged(from: webView)
         }
 
         canGoBackObservation = webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
-            guard let self else { return }
-            self.emitNavigationEvent(
-                phase: .stateUpdated,
-                url: webView.url,
-                title: webView.title,
-                progress: webView.estimatedProgress * 100.0,
-                isLoading: webView.isLoading
-            )
+            self?.emitStateUpdatedIfChanged(from: webView)
         }
 
         canGoForwardObservation = webView.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
-            guard let self else { return }
-            self.emitNavigationEvent(
-                phase: .stateUpdated,
-                url: webView.url,
-                title: webView.title,
-                progress: webView.estimatedProgress * 100.0,
-                isLoading: webView.isLoading
-            )
+            self?.emitStateUpdatedIfChanged(from: webView)
         }
+    }
+
+    private static let challengeBypassedScriptNames: Set<String> = [
+        "lino-space-environment",
+        "lino-fingerprinting-protection"
+    ]
+
+    static func isAntiBotChallengeResponse(_ response: URLResponse) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        let cfMitigated = http.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() ?? ""
+        if cfMitigated.contains("challenge")
+            && (http.statusCode == 403 || http.statusCode == 503 || http.statusCode == 429)
+        {
+            return true
+        }
+        let awsWaf = http.value(forHTTPHeaderField: "x-amzn-waf-action")?.lowercased() ?? ""
+        if (awsWaf == "challenge" || awsWaf == "captcha")
+            && (http.statusCode == 202 || http.statusCode == 405 || http.statusCode == 403)
+        {
+            return true
+        }
+        let dataDome = http.value(forHTTPHeaderField: "x-datadome")?.lowercased() ?? ""
+        if dataDome == "protected" && (http.statusCode == 403 || http.statusCode == 401) {
+            return true
+        }
+        if (http.statusCode == 403 || http.statusCode == 503),
+           let url = http.url
+        {
+            let server = http.value(forHTTPHeaderField: "server")?.lowercased() ?? ""
+            let pathLower = url.path.lowercased()
+            let pathSegments = pathLower.split(separator: "/")
+            let queryLower = (url.query ?? "").lowercased()
+            let isChallengePath = pathSegments.contains("challenge")
+                || pathSegments.contains("captcha")
+                || pathLower.contains("/cdn-cgi/")
+                || queryLower.contains("__cf_chl")
+                || queryLower.contains("cf_chl_")
+            if isChallengePath && (server.contains("cloudflare") || http.value(forHTTPHeaderField: "cf-ray") != nil) {
+                return true
+            }
+        }
+        return false
     }
 
     private func buildStaticPageUserScripts(_ scripts: [BrowserUserScript]) -> [WKUserScript] {
@@ -648,29 +761,57 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    private static func buildAcceptLanguageHeader(from settings: SpaceEnvironmentSettings) -> String? {
-        guard let langs = settings.effectiveLanguages, !langs.isEmpty else { return nil }
-        return langs.enumerated().map { idx, lang in
-            idx == 0 ? lang : "\(lang);q=\(String(format: "%.1f", max(0.1, 1.0 - Double(idx) * 0.1)))"
-        }.joined(separator: ", ")
+    private static func isRedirectNavigation(_ action: WKNavigationAction) -> Bool {
+        let selector = NSSelectorFromString("_isRedirect")
+        guard let method = class_getInstanceMethod(type(of: action), selector) else { return false }
+        typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
+        let fn = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
+        return fn(action, selector)
     }
 
     static func needsAcceptLanguageReissue(
         request: URLRequest,
         navigationType: WKNavigationType,
         currentURL: URL?,
-        acceptLanguage: String
+        acceptLanguage: String,
+        isPostOrChallengeRedirect: Bool = false
     ) -> Bool {
-        guard let url = request.url,
+        guard !isPostOrChallengeRedirect,
+              let url = request.url,
               url.scheme == "http" || url.scheme == "https",
               (request.httpMethod ?? "GET") == "GET",
               request.httpBody == nil,
               navigationType != .backForward,
               navigationType != .reload,
+              navigationType != .formSubmitted,
+              navigationType != .formResubmitted,
               request.value(forHTTPHeaderField: "Accept-Language") != acceptLanguage
         else { return false }
-        // Same-document fragment jumps must not turn into full reloads.
-        if url.fragment != nil, let currentURL,
+        // Never cancel anti-bot / challenge redirects or handshakes (canceling drops Sec-Fetch-Site / Referer).
+        let isChallengeURL: (URL) -> Bool = { candidate in
+            let hostLower = (candidate.host ?? "").lowercased()
+            let pathLower = candidate.path.lowercased()
+            let queryLower = (candidate.query ?? "").lowercased()
+            let pathSegments = pathLower.split(separator: "/")
+            return pathLower.contains("/cdn-cgi/")
+                || pathSegments.contains("challenge")
+                || pathSegments.contains("captcha")
+                || pathSegments.contains("turnstile")
+                || queryLower.contains("__cf_chl")
+                || queryLower.contains("cf_chl_")
+                || queryLower.contains("cf-turnstile")
+                || hostLower == "challenges.cloudflare.com"
+                || hostLower.hasSuffix(".challenges.cloudflare.com")
+                || hostLower == "hcaptcha.com"
+                || hostLower.hasSuffix(".hcaptcha.com")
+                || hostLower == "recaptcha.net"
+                || hostLower.hasSuffix(".recaptcha.net")
+        }
+        if isChallengeURL(url) || (currentURL.map(isChallengeURL) ?? false) {
+            return false
+        }
+        // Same-document fragment jumps and same-URL JS refreshes (e.g. post-challenge reload) must not be canceled.
+        if let currentURL,
            var a = URLComponents(url: url, resolvingAgainstBaseURL: false),
            var b = URLComponents(url: currentURL, resolvingAgainstBaseURL: false)
         {
@@ -751,32 +892,49 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) {
         if forceRebuildStatic || !hasInstalledInitialUserScripts {
             cachedPageUserScripts = buildStaticPageUserScripts(pageConfiguration.userScripts)
+            cachedChallengeSafePageUserScripts = buildStaticPageUserScripts(
+                pageConfiguration.userScripts.filter { script in
+                    guard let name = script.name else { return true }
+                    return !Self.challengeBypassedScriptNames.contains(name)
+                }
+            )
             cachedAutofillUserScript = buildAutofillUserScript()
+            cachedPasskeyUserScript = SettingsStore.shared.passkeyInterceptionEnabled
+                ? PasskeyScriptBuilder.userScript(platformAvailable: LinoPasskeyAuthenticator.shared.isTouchIDAvailable)
+                : nil
         }
 
-        let nextFingerprint = nextAdvanced?.fingerprint
+        let nextFingerprint = isChallengeResponseBypassActive ? nil : nextAdvanced?.fingerprint
 
         // Fast path: skip removeAllUserScripts() + XPC re-upload whenever the effective script set is unchanged.
         if hasInstalledInitialUserScripts,
            !forceRebuildStatic,
+           isChallengeResponseBypassActive == lastAppliedChallengeBypass,
            nextFingerprint == lastAppliedAdBlockFingerprint
         {
             return
         }
 
+        lastAppliedChallengeBypass = isChallengeResponseBypassActive
         lastAppliedAdBlockFingerprint = nextFingerprint
         hasInstalledInitialUserScripts = true
 
         contentController.removeAllUserScripts()
-        for script in cachedPageUserScripts {
+        let activePageScripts = isChallengeResponseBypassActive ? cachedChallengeSafePageUserScripts : cachedPageUserScripts
+        for script in activePageScripts {
             contentController.addUserScript(script)
         }
         if let autofillScript = cachedAutofillUserScript {
             contentController.addUserScript(autofillScript)
         }
-        if let advancedScripts = nextAdvanced?.scripts {
-            for script in advancedScripts {
-                contentController.addUserScript(script)
+        if !isChallengeResponseBypassActive {
+            if let passkeyScript = cachedPasskeyUserScript {
+                contentController.addUserScript(passkeyScript)
+            }
+            if let advancedScripts = nextAdvanced?.scripts {
+                for script in advancedScripts {
+                    contentController.addUserScript(script)
+                }
             }
         }
         if hasInstalledAgentRuntime {
@@ -794,7 +952,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) {
         let privacySettings = SettingsStore.shared.privacySettings(for: profile.identifier)
         let inspectable = SettingsStore.shared.webInspectorEnabled
-        let newAcceptLanguage = Self.buildAcceptLanguageHeader(from: environmentSettings)
+        let newAcceptLanguage = environmentSettings.acceptLanguageHeader
         if newAcceptLanguage != acceptLanguageHeader {
             needsFreshRequestForAcceptLanguage = true
         }
@@ -821,6 +979,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.isInspectable = inspectable
         webView.configuration.preferences.setValue(inspectable, forKey: "developerExtrasEnabled")
         Self.applyStorageBlockingPolicy(for: privacySettings.cookiesPolicy, to: webView.configuration.preferences)
+        Self.applyNativePrivacyPolicies(
+            environmentSettings: environmentSettings,
+            privacySettings: privacySettings,
+            to: webView.configuration.preferences,
+            webpagePreferences: webView.configuration.defaultWebpagePreferences
+        )
 
         let activeURL = currentURL ?? currentAdBlockURL
         let group = DispatchGroup()
@@ -932,6 +1096,38 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
         return result == 0 ? info.ri_phys_footprint : nil
+    }
+
+    private static let physicalMemoryGB: UInt64 = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+    private static let activeBFCacheTrimFootprintBytes: UInt64 = {
+        if physicalMemoryGB <= 8 { return 384 * 1024 * 1024 }
+        if physicalMemoryGB <= 16 { return 640 * 1024 * 1024 }
+        return 1024 * 1024 * 1024
+    }()
+    private static let backgroundBFCacheTrimFootprintBytes: UInt64 = {
+        if physicalMemoryGB <= 8 { return 180 * 1024 * 1024 }
+        if physicalMemoryGB <= 16 { return 320 * 1024 * 1024 }
+        return 512 * 1024 * 1024
+    }()
+
+    /// Drops historical Back-Forward Cache DOMs/JS heaps from this WebView without reloading the
+    /// current document or altering `backForwardList`.
+    func clearBackForwardCache() {
+        let selector = NSSelectorFromString("_clearBackForwardCache")
+        if webView.responds(to: selector) {
+            _ = webView.perform(selector)
+        }
+    }
+
+    /// Called right before a still-awake tab is hidden/detached; trims BFCache only when its
+    /// zero-IPC process footprint already exceeds the background threshold.
+    func trimMemoryForBackgrounding() {
+        guard let footprint = webContentFootprintBytes,
+              footprint >= Self.backgroundBFCacheTrimFootprintBytes
+        else {
+            return
+        }
+        clearBackForwardCache()
     }
 
     var magnification: CGFloat {
@@ -1134,12 +1330,16 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
 
-        if needsFreshRequestForAcceptLanguage,
+        if (needsFreshRequestForAcceptLanguage || acceptLanguageHeader != nil),
            let currentURL = webView.url,
            currentURL.scheme == "http" || currentURL.scheme == "https"
         {
             needsFreshRequestForAcceptLanguage = false
-            load(URLRequest(url: currentURL))
+            var request = URLRequest(url: currentURL, cachePolicy: .reloadIgnoringLocalCacheData)
+            if let acceptLanguageHeader {
+                request.setValue(acceptLanguageHeader, forHTTPHeaderField: "Accept-Language")
+            }
+            load(request)
             return
         }
 
@@ -1498,6 +1698,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         canGoForwardObservation = nil
         pinchZoomPreferenceCancellable?.cancel()
         pinchZoomPreferenceCancellable = nil
+        lastEmittedNavigationState = nil
 
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -1515,6 +1716,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 controller.removeScriptMessageHandler(forName: messageName, contentWorld: Self.autofillWorld)
             }
             registeredAutofillMessageNames.removeAll()
+            if hasRegisteredPasskeyHandler {
+                controller.removeScriptMessageHandler(
+                    forName: PasskeyScriptBuilder.messageHandlerName,
+                    contentWorld: .page
+                )
+                hasRegisteredPasskeyHandler = false
+            }
             if hasRegisteredAgentReadyHandler {
                 controller.removeScriptMessageHandler(
                     forName: AgentRuntimeScriptStore.readyMessageName,
@@ -1583,8 +1791,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         if pendingReload {
             pendingReload = false
-            isDOMReadyForCurrentNav = false
-            webView.reload()
+            reload()
         }
     }
 
@@ -1595,6 +1802,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         progress: Double,
         isLoading: Bool
     ) {
+        if phase != .titleUpdated {
+            lastEmittedNavigationState = (
+                url: url,
+                isLoading: isLoading,
+                canGoBack: webView.canGoBack,
+                canGoForward: webView.canGoForward
+            )
+        }
         delegate?.browserPage(
             self,
             didUpdateNavigation: BrowserNavigationEvent(
@@ -1684,6 +1899,71 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
     }
 
+    fileprivate func handlePasskeyScriptMessage(
+        _ message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        if let sourceWebView = message.webView, sourceWebView !== webView {
+            if let targetPage = Self.page(for: sourceWebView) {
+                targetPage.deliverPasskeyScriptMessage(message, replyHandler: replyHandler)
+            } else {
+                replyHandler(["error": "NotAllowedError", "message": "Unknown web view."], nil)
+            }
+            return
+        }
+        deliverPasskeyScriptMessage(message, replyHandler: replyHandler)
+    }
+
+    private func deliverPasskeyScriptMessage(
+        _ message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        guard SettingsStore.shared.passkeyInterceptionEnabled else {
+            replyHandler(["error": "NotSupportedError", "message": "Built-in passkeys are disabled in Settings."], nil)
+            return
+        }
+        guard let payload = message.body as? [String: Any] else {
+            replyHandler(["error": "DataError", "message": "Invalid passkey payload."], nil)
+            return
+        }
+
+        let secOrigin = message.frameInfo.securityOrigin
+        let frameOriginURL: URL? = {
+            if !secOrigin.protocol.isEmpty, !secOrigin.host.isEmpty {
+                var components = URLComponents()
+                components.scheme = secOrigin.protocol
+                components.host = secOrigin.host
+                if secOrigin.port != 0 {
+                    components.port = secOrigin.port
+                }
+                return components.url
+            }
+            return message.frameInfo.request.url ?? currentURL
+        }()
+
+        guard let (authoritativeOrigin, authoritativeHost) = LinoPasskeyAuthenticator.authoritativeSecureOrigin(from: frameOriginURL) else {
+            replyHandler(["error": "SecurityError", "message": "Passkeys require a secure origin."], nil)
+            return
+        }
+
+        let topOrigin = LinoPasskeyAuthenticator.authoritativeSecureOrigin(from: webView.url ?? currentURL)?.origin
+        let isCrossOrigin = !message.frameInfo.isMainFrame && (topOrigin != nil && topOrigin != authoritativeOrigin)
+        let hostWindow = webView.window
+        let currentSpaceID = spaceID
+
+        Task { @MainActor in
+            let response = await PasskeyPromptCoordinator.shared.handleRequest(
+                payload,
+                authoritativeOrigin: authoritativeOrigin,
+                authoritativeHost: authoritativeHost,
+                isCrossOrigin: isCrossOrigin,
+                spaceID: currentSpaceID,
+                hostWindow: hostWindow
+            )
+            replyHandler(response, nil)
+        }
+    }
+
     fileprivate func handleAutofillScriptMessage(
         _ message: WKScriptMessage,
         replyHandler: @escaping @MainActor (Any?, String?) -> Void
@@ -1747,16 +2027,23 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        Self.applyGlobalPrivacyControlPolicy(
+            environmentSettings: pageConfiguration.environmentSettings,
+            privacySettings: pageConfiguration.privacySettings,
+            to: preferences
+        )
+
         if navigationAction.shouldPerformDownload {
             isDownloadNavigation = true
-            decisionHandler(.download)
+            decisionHandler(.download, preferences)
             return
         }
 
         if let url = navigationAction.request.url, Self.isExternalAppURL(url) {
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
             DispatchQueue.main.async {
                 _ = Self.openExternalURLIfHandled(url)
             }
@@ -1774,6 +2061,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
            navigationAction.targetFrame?.isMainFrame != false,
            let targetURL = navigationAction.request.url
         {
+            // BFCache restores and non-HTTP navigations skip decidePolicyFor navigationResponse;
+            // clear challenge bypass up front so Space isolation can never remain stuck off.
+            let isHTTPNavigation = targetURL.scheme == "http" || targetURL.scheme == "https"
+            if isChallengeResponseBypassActive && (navigationAction.navigationType == .backForward || !isHTTPNavigation) {
+                isChallengeResponseBypassActive = false
+                lastMainFrameResponseWasChallenge = false
+            }
             // Never gate decisionHandler on AdBlock — cache miss resolves in the background.
             switch updateAdBlockContentRulesAndCheckScripts(for: targetURL) {
             case .hit(let cached):
@@ -1800,30 +2094,43 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         switch policy {
         case .allow:
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
+            let isRedirect = isMainFrame && Self.isRedirectNavigation(navigationAction)
+            let isFormOrPost = (navigationAction.request.httpMethod ?? "GET") != "GET"
+                || navigationAction.navigationType == .formSubmitted
+                || navigationAction.navigationType == .formResubmitted
+            if isMainFrame {
+                if isFormOrPost {
+                    pendingFormOrPostRedirect = true
+                } else if !isRedirect {
+                    pendingFormOrPostRedirect = false
+                }
+            }
             // WebKit sends the system Accept-Language on link clicks/redirects; re-issue with the Space's.
             if let acceptLanguageHeader,
-               navigationAction.targetFrame?.isMainFrame == true,
+               isMainFrame,
                Self.needsAcceptLanguageReissue(
                    request: navigationAction.request,
                    navigationType: navigationAction.navigationType,
                    currentURL: webView.url,
-                   acceptLanguage: acceptLanguageHeader
+                   acceptLanguage: acceptLanguageHeader,
+                   isPostOrChallengeRedirect: isRedirect && pendingFormOrPostRedirect
                )
             {
-                decisionHandler(.cancel)
+                decisionHandler(.cancel, preferences)
                 var request = navigationAction.request
                 request.setValue(acceptLanguageHeader, forHTTPHeaderField: "Accept-Language")
                 load(request)
                 return
             }
-            decisionHandler(.allow)
+            decisionHandler(.allow, preferences)
         case .cancel:
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
         case .openInNewTab:
             if let url = navigationAction.request.url {
                 delegate?.browserPage(self, didRequestOpenInNewTab: url)
             }
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
         }
     }
 
@@ -1869,6 +2176,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // Any navigation started directly on WKWebView supersedes an older queued initial load.
+        pendingLoadRequest = nil
+        pendingReload = false
         isDOMReadyForCurrentNav = false
         if !isDownloadNavigation {
             originalURL = lastCommittedURL
@@ -1883,6 +2193,17 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        pendingFormOrPostRedirect = false
+        let wasChallenge = lastMainFrameResponseWasChallenge
+        lastMainFrameResponseWasChallenge = false
+        if !wasChallenge, isChallengeResponseBypassActive, ownsUserContentController {
+            isChallengeResponseBypassActive = false
+            rebuildUserScripts(
+                on: webView.configuration.userContentController,
+                targetURL: webView.url ?? currentAdBlockURL,
+                forceRebuildStatic: false
+            )
+        }
         invalidateWebViewDisplay()
         if !isDownloadNavigation {
             lastCommittedURL = webView.url
@@ -1914,9 +2235,15 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let token = pendingBackForwardToken {
             verifyBackForwardRenderedIfNeeded(token: token)
         }
+        if let footprint = webContentFootprintBytes,
+           footprint >= Self.activeBFCacheTrimFootprintBytes
+        {
+            clearBackForwardCache()
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pendingFormOrPostRedirect = false
         guard !isDownloadNavigation else {
             originalURL = nil
             resolveNavigationWaiters(with: .success(webView.url))
@@ -1941,6 +2268,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        pendingFormOrPostRedirect = false
         guard !isDownloadNavigation else {
             originalURL = nil
             resolveNavigationWaiters(with: .success(webView.url))
@@ -2026,6 +2354,29 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
         if navigationResponse.canShowMIMEType, !Self.isAttachmentResponse(navigationResponse.response) {
+            if navigationResponse.isForMainFrame, ownsUserContentController {
+                let shouldBypass = Self.isAntiBotChallengeResponse(navigationResponse.response)
+                lastMainFrameResponseWasChallenge = shouldBypass
+                if shouldBypass != isChallengeResponseBypassActive {
+                    isChallengeResponseBypassActive = shouldBypass
+                    let nextAdvanced: (scripts: [WKUserScript], fingerprint: String)? = {
+                        guard !shouldBypass,
+                              let targetURL = navigationResponse.response.url ?? currentAdBlockURL
+                        else { return nil }
+                        let lookup = AdBlockEngine.shared.cachedAdvancedUserScriptsIfReady(
+                            for: targetURL,
+                            privacySettings: pageConfiguration.privacySettings
+                        )
+                        if case .hit(let resolved) = lookup { return resolved }
+                        return nil
+                    }()
+                    applyUserScripts(
+                        on: webView.configuration.userContentController,
+                        nextAdvanced: nextAdvanced,
+                        forceRebuildStatic: false
+                    )
+                }
+            }
             isDownloadNavigation = false
             originalURL = nil
             decisionHandler(.allow)
@@ -2089,6 +2440,16 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
     }
 
+    /// Applies Safari-parity timer throttling and WebKit rendering optimizations that avoid
+    /// main-thread LegacyRenderSVG relayout storms, root-layer fixed-position repaints, and
+    /// main-thread CSS animation stalls while keeping AppKit gestures and 60fps pacing intact.
+    static func applyPerformancePreferences(to preferences: WKPreferences) {
+        invokeBoolSetter("_setHiddenPageDOMTimerThrottlingAutoIncreases:", value: true, on: preferences)
+        setWebKitFeature("LayerBasedSVGEngineEnabled", enabled: true, on: preferences)
+        setWebKitFeature("AcceleratedCompositingForFixedPositionEnabled", enabled: true, on: preferences)
+        setWebKitFeature("ThreadedTimeBasedAnimationsEnabled", enabled: true, on: preferences)
+    }
+
     static func applyStorageBlockingPolicy(for policy: CookiesPolicy, to preferences: WKPreferences) {
         let rawPolicy: Int
         switch policy {
@@ -2106,6 +2467,98 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         fn(preferences, selector, rawPolicy)
     }
 
+    private static let webKitFeaturesByKey: [String: AnyObject] = {
+        let featuresSelector = NSSelectorFromString("_features")
+        guard WKPreferences.responds(to: featuresSelector),
+              let raw = WKPreferences.perform(featuresSelector)?.takeUnretainedValue() as? [AnyObject]
+        else {
+            return [:]
+        }
+        var map: [String: AnyObject] = [:]
+        let keySelector = NSSelectorFromString("key")
+        for feature in raw {
+            guard feature.responds(to: keySelector),
+                  let key = feature.perform(keySelector)?.takeUnretainedValue() as? String
+            else { continue }
+            map[key] = feature
+        }
+        return map
+    }()
+
+    private static func invokeBoolSetter(_ selectorName: String, value: Bool, on target: AnyObject) {
+        let selector = NSSelectorFromString(selectorName)
+        guard let method = class_getInstanceMethod(type(of: target), selector) else { return }
+        typealias SetterFn = @convention(c) (AnyObject, Selector, Bool) -> Void
+        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
+        fn(target, selector, value)
+    }
+
+    private static func setWebKitFeature(_ key: String, enabled: Bool, on preferences: WKPreferences) {
+        guard let feature = webKitFeaturesByKey[key] else { return }
+        let selector = NSSelectorFromString("_setEnabled:forFeature:")
+        guard let method = class_getInstanceMethod(type(of: preferences), selector) else { return }
+        typealias SetterFn = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
+        fn(preferences, selector, enabled, feature)
+    }
+
+    static func shouldEnableGlobalPrivacyControl(
+        environmentSettings: SpaceEnvironmentSettings,
+        privacySettings: SpacePrivacySettings
+    ) -> Bool {
+        privacySettings.blockThirdPartyTrackers || environmentSettings.isIsolationEnabled
+    }
+
+    static func applyGlobalPrivacyControlPolicy(
+        environmentSettings: SpaceEnvironmentSettings,
+        privacySettings: SpacePrivacySettings,
+        to webpagePreferences: WKWebpagePreferences
+    ) {
+        invokeBoolSetter(
+            "setGlobalPrivacyControlEnabled:",
+            value: shouldEnableGlobalPrivacyControl(
+                environmentSettings: environmentSettings,
+                privacySettings: privacySettings
+            ),
+            on: webpagePreferences
+        )
+    }
+
+    /// Native WebKit font visibility: hides user-installed fonts but keeps macOS-bundled ones, like stock Safari.
+    static func applyUserInstalledFontsPolicy(for settings: SpaceEnvironmentSettings, to preferences: WKPreferences) {
+        let allow = !(settings.isIsolationEnabled && settings.fontIsolationEnabled)
+        invokeBoolSetter("_setShouldAllowUserInstalledFonts:", value: allow, on: preferences)
+    }
+
+    /// Applies zero-JS native WebKit privacy hardening (fonts, ICE filtering, speculative DNS prefetch,
+    /// Safari Link Tracking Protection, and Global Privacy Control) with runtime selector guards.
+    static func applyNativePrivacyPolicies(
+        environmentSettings: SpaceEnvironmentSettings,
+        privacySettings: SpacePrivacySettings,
+        to preferences: WKPreferences,
+        webpagePreferences: WKWebpagePreferences? = nil
+    ) {
+        applyUserInstalledFontsPolicy(for: environmentSettings, to: preferences)
+
+        let filterICECandidates = !environmentSettings.isIsolationEnabled || environmentSettings.preventWebRTCLeak
+        invokeBoolSetter("_setICECandidateFilteringEnabled:", value: filterICECandidates, on: preferences)
+
+        let allowDNSPrefetch = !environmentSettings.isIsolationEnabled && environmentSettings.proxyBinding == .system
+        invokeBoolSetter("_setDNSPrefetchingEnabled:", value: allowDNSPrefetch, on: preferences)
+
+        let stripLinkTrackers = privacySettings.blockThirdPartyTrackers
+        setWebKitFeature("FilterLinkDecorationByDefaultEnabled", enabled: stripLinkTrackers, on: preferences)
+        setWebKitFeature("LinkSanitizerEnabled", enabled: stripLinkTrackers, on: preferences)
+
+        if let webpagePreferences {
+            applyGlobalPrivacyControlPolicy(
+                environmentSettings: environmentSettings,
+                privacySettings: privacySettings,
+                to: webpagePreferences
+            )
+        }
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -2121,6 +2574,21 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         guard let delegate else { return nil }
 
+        Self.applyPerformancePreferences(to: configuration.preferences)
+        Self.applyStorageBlockingPolicy(
+            for: pageConfiguration.privacySettings.cookiesPolicy,
+            to: configuration.preferences
+        )
+        Self.applyNativePrivacyPolicies(
+            environmentSettings: pageConfiguration.environmentSettings,
+            privacySettings: pageConfiguration.privacySettings,
+            to: configuration.preferences,
+            webpagePreferences: configuration.defaultWebpagePreferences
+        )
+
+        // Give each popup its own WKUserContentController (preserving relatedWebView / window.opener)
+        // so parent challenge bypasses or tab teardown can never strip Space isolation from popups.
+        configuration.userContentController = WKUserContentController()
         let initialFrame = webView.bounds.isEmpty
             ? NSRect(x: 0, y: 0, width: 1024, height: 768)
             : webView.bounds
@@ -2133,7 +2601,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             profile: profile,
             configuration: pageConfiguration,
             delegate: nil,
-            existingWebView: popupWebView
+            existingWebView: popupWebView,
+            ownsUserContentController: true,
+            initialURL: navigationAction.request.url
         )
         let action = BrowserNavigationAction(
             request: navigationAction.request,
