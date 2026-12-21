@@ -230,8 +230,34 @@ struct BrowserPageHostViewTests {
         #expect(source.contains("hoverProbeTimer"))
         #expect(!source.contains("hoverRafId"))
         #expect(source.contains("notifyChange(true, 250)"))
+        #expect(source.contains("pendingReplaceStateOnly"))
         #expect(source.contains("pruneDisconnectedMedia()"))
         #expect(source.contains("scheduleRemovalCheck(true)"))
+        // Capture-phase `scroll` avoids global `wheel` listeners that trigger WebKit updateEventRegions rounded-rect math.
+        #expect(source.contains("addEventListener('scroll'"))
+        #expect(!source.contains("addEventListener('wheel'"))
+    }
+
+    @Test func browserPageAppliesSafariParityAndRenderingPerformancePreferences() {
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: [],
+            privacySettings: SpacePrivacySettings()
+        )
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+
+        let webView = page.contentView as? WKWebView
+        let prefs = webView?.configuration.preferences
+        #expect(prefs != nil)
+        if let prefs {
+            let getter = NSSelectorFromString("_hiddenPageDOMTimerThrottlingAutoIncreases")
+            if let method = class_getInstanceMethod(type(of: prefs), getter) {
+                typealias BoolGetter = @convention(c) (AnyObject, Selector) -> Bool
+                let fn = unsafeBitCast(method_getImplementation(method), to: BoolGetter.self)
+                #expect(fn(prefs, getter) == true)
+            }
+        }
     }
 
     @Test func mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks() async throws {

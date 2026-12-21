@@ -8,6 +8,9 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
 
     private var historyUpdateWorkItem: DispatchWorkItem?
     private var lastRecordedHistoryKey: String?
+    private var lastRecordedHistoryURL: String?
+    private var lastRecordedHistoryHost: String?
+    private var lastRecordedHistoryTitle: String?
 
     func browserPage(
         _ page: BrowserPage,
@@ -506,28 +509,54 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     }
 
     private func recordFinishedHistoryIfNeeded(for tab: Tab) {
-        let key = "\(tab.url.absoluteString)|\(tab.title)"
+        let urlString = tab.url.absoluteString
+        let key = "\(urlString)|\(tab.title)"
         guard key != lastRecordedHistoryKey else { return }
         historyUpdateWorkItem?.cancel()
         historyUpdateWorkItem = nil
         lastRecordedHistoryKey = key
+        lastRecordedHistoryURL = urlString
+        lastRecordedHistoryHost = tab.url.host?.lowercased()
+        lastRecordedHistoryTitle = tab.title
         tab.updateHistory()
     }
 
     private func scheduleHistoryUpdate(for tab: Tab) {
-        let key = "\(tab.url.absoluteString)|\(tab.title)"
+        let urlString = tab.url.absoluteString
+        let key = "\(urlString)|\(tab.title)"
         guard key != lastRecordedHistoryKey else { return }
+
+        // SPA pages (e.g. ChatGPT streaming / Discourse scroll replaceState URL updates) often mutate
+        // document.title or same-host paths rapidly; debounce longer unless replacing a placeholder title.
+        let sameURL = (urlString == lastRecordedHistoryURL)
+        let currentHost = tab.url.host?.lowercased()
+        let sameHost = (currentHost != nil && currentHost == lastRecordedHistoryHost)
+        let prevTitle = lastRecordedHistoryTitle ?? ""
+        let hostPlaceholder = tab.url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+        let replacingPlaceholder = prevTitle.isEmpty || prevTitle == hostPlaceholder
+        let delay: TimeInterval
+        if sameURL && !replacingPlaceholder {
+            delay = 3.0
+        } else if sameHost && !replacingPlaceholder {
+            delay = 2.0
+        } else {
+            delay = 0.3
+        }
 
         historyUpdateWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self, weak tab] in
             guard let self, let tab else { return }
-            let latestKey = "\(tab.url.absoluteString)|\(tab.title)"
+            let latestURL = tab.url.absoluteString
+            let latestKey = "\(latestURL)|\(tab.title)"
             guard latestKey != self.lastRecordedHistoryKey else { return }
             self.lastRecordedHistoryKey = latestKey
+            self.lastRecordedHistoryURL = latestURL
+            self.lastRecordedHistoryHost = tab.url.host?.lowercased()
+            self.lastRecordedHistoryTitle = tab.title
             tab.updateHistory()
         }
         historyUpdateWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
     private func handleMediaEventMessage(_ body: Any?, for tab: Tab) {

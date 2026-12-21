@@ -1024,7 +1024,6 @@ enum DuckDuckGoAutofillScriptBuilder {
             __linoAutofillBooted = true;
             var __linoMarkAfScroll = function() { __linoAfScrollUntil = performance.now() + 500; };
             window.addEventListener('scroll', __linoMarkAfScroll, { capture: true, passive: true });
-            window.addEventListener('wheel', __linoMarkAfScroll, { capture: true, passive: true });
         \(patched)
           }
           var __linoLoginKeywordRe = /pass|pwd|user|usr|uid|login|logon|signin|sign[-_]?in|email|mail|account|acct|signup|sign[-_]?up|register|phone|mobile|tel|handle|identifier|member|credential|账号|帐号|账户|帐户|用户|邮箱|邮件|手机|密码|密碼|口令|登录|登陆|注册|メール|パスワード|ログイン|아이디|비밀번호/i;
@@ -1101,6 +1100,7 @@ enum DuckDuckGoAutofillScriptBuilder {
         if(window.__linoAutofillLoaderInstalled||window.__linoAutofillRuntimeLoaded)return;
         var protocol=location.protocol;
         if(protocol !== 'http:'&&protocol !== 'https:')return;
+        if(/(?:^|\\.)(?:challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|captcha-delivery\\.com|awswaf\\.com)$/i.test(location.hostname||''))return;
         window.__linoAutofillLoaderInstalled=true;
         function requestRuntime(el,fast){
         if(el&&el.tagName==='INPUT')window.__linoPendingAutofillFocus=el;

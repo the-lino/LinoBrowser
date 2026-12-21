@@ -120,11 +120,14 @@ enum LinoBrowserScripts {
         let notifyTimer = null;
         let pendingForce = false;
         let pendingNotifyDelay = 0;
+        let pendingReplaceStateOnly = false;
+        let scrollingUntil = 0;
 
         function refreshFaviconIfChanged() {
             const found = extractFaviconHref();
             if (found && found !== cachedFaviconHref) {
                 cachedFaviconHref = found;
+                pendingReplaceStateOnly = false;
                 notifyChange(true);
             }
         }
@@ -132,12 +135,25 @@ enum LinoBrowserScripts {
         function flushNotify() {
             notifyTimer = null;
             pendingNotifyDelay = 0;
+            // Defer replaceState-only URL ticks (e.g. Discourse post-number / ChatGPT scroll updates)
+            // until active scrolling pauses so we never trigger DOM queries or SwiftData churn mid-scroll.
+            if (pendingReplaceStateOnly && scrollingUntil && performance.now() < scrollingUntil) {
+                const waitMs = Math.max(120, Math.ceil(scrollingUntil - performance.now()) + 80);
+                pendingNotifyDelay = waitMs;
+                notifyTimer = setTimeout(flushNotify, waitMs);
+                return;
+            }
             const force = pendingForce;
+            const replaceStateOnly = pendingReplaceStateOnly;
             pendingForce = false;
-            const foundFavicon = extractFaviconHref();
-            const faviconChanged = !!(foundFavicon && foundFavicon !== cachedFaviconHref);
-            if (faviconChanged) {
-                cachedFaviconHref = foundFavicon;
+            pendingReplaceStateOnly = false;
+            let faviconChanged = false;
+            if (!replaceStateOnly) {
+                const foundFavicon = extractFaviconHref();
+                faviconChanged = !!(foundFavicon && foundFavicon !== cachedFaviconHref);
+                if (faviconChanged) {
+                    cachedFaviconHref = foundFavicon;
+                }
             }
             if (force || faviconChanged || location.href !== lastHref || document.title !== lastTitle) {
                 lastHref = location.href;
@@ -151,6 +167,7 @@ enum LinoBrowserScripts {
 
         function notifyChange(force = false, delayMs = 50) {
             if (force) pendingForce = true;
+            if (delayMs < 250) pendingReplaceStateOnly = false;
             if (notifyTimer !== null) {
                 if (delayMs >= pendingNotifyDelay) return;
                 clearTimeout(notifyTimer);
@@ -216,6 +233,7 @@ enum LinoBrowserScripts {
         const origReplaceState = history.replaceState;
         history.replaceState = function() {
             const ret = origReplaceState.apply(this, arguments);
+            if (notifyTimer === null) pendingReplaceStateOnly = true;
             notifyChange(true, 250);
             return ret;
         };
@@ -228,7 +246,6 @@ enum LinoBrowserScripts {
         let hoverClearTimer = null;
         let hoverProbeTimer = null;
         let pendingOverTarget = null;
-        let scrollingUntil = 0;
         let lastOverTarget = null;
 
         function postHover(url) {
@@ -278,8 +295,9 @@ enum LinoBrowserScripts {
             }
         }
 
+        // Capture-phase `scroll` covers window + nested scroll containers without registering a
+        // global `wheel` listener (which forces WebKit `Document::updateEventRegions` rounded-rect math every frame).
         window.addEventListener('scroll', onPassiveScroll, { capture: true, passive: true });
-        window.addEventListener('wheel', onPassiveScroll, { capture: true, passive: true });
 
         function flushMouseOver() {
             hoverProbeTimer = null;
