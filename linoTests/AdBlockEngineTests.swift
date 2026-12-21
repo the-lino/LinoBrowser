@@ -467,4 +467,59 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertTrue(built.scripts[0].isForMainFrameOnly)
         XCTAssertTrue(built.scripts[0].source.contains("ExtendedCss"))
     }
+
+    func testHotPrototypeProxyScriptletsPrunedAndOutboundTextRegexHoisted() throws {
+        let raw = """
+        chatgpt.com#%#//scriptlet('trusted-json-set', 'WeakMap.prototype.set', '$[?(@.ads_response_id)].*', '$remove$', '', 'arg:1')
+        chatgpt.com#%#(()=>{window.Element.prototype.replaceChildren=new Proxy(window.Element.prototype.replaceChildren,{});})();
+        example.com#%#//scriptlet('prevent-requestAnimationFrame', 'ad')
+        chatgpt.com#%#//scriptlet('trusted-replace-outbound-text', 'TextDecoder.prototype.decode', '"type":"ads"', '"type":"hidden"')
+        chatgpt.com###cookie-consent
+        """
+        let sanitized = AdBlockFilterUpdater.sanitizeAdvancedRules(raw) ?? ""
+        XCTAssertFalse(sanitized.contains("WeakMap.prototype.set"))
+        XCTAssertFalse(sanitized.contains("replaceChildren"))
+        XCTAssertFalse(sanitized.contains("prevent-requestAnimationFrame"))
+        XCTAssertTrue(sanitized.contains("trusted-replace-outbound-text"))
+        XCTAssertTrue(sanitized.contains("chatgpt.com###cookie-consent"))
+
+        XCTAssertTrue(AdBlockScriptletRuntime.isPathologicalScriptletCall(
+            name: "trusted-json-set",
+            args: ["WeakMap.prototype.set", "$[?(@.ads)].*"]
+        ))
+        XCTAssertTrue(AdBlockScriptletRuntime.isPathologicalScriptletCall(
+            name: "prevent-requestAnimationFrame",
+            args: ["ad"]
+        ))
+        XCTAssertFalse(AdBlockScriptletRuntime.isPathologicalScriptletCall(
+            name: "trusted-replace-outbound-text",
+            args: ["TextDecoder.prototype.decode", "foo", "bar"]
+        ))
+
+        let outbound = try XCTUnwrap(AdBlockScriptletRuntime.shared.lookupScriptlet(named: "trusted-replace-outbound-text"))
+        XCTAssertTrue(outbound.contains("_linoCompiledRe"), "trusted-replace-outbound-text should hoist RegExp compilation")
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-dedup-scriptlet-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let repeatedRules = """
+        chatgpt.com#%#//scriptlet('trusted-replace-outbound-text', 'TextDecoder.prototype.decode', 'aaa', 'bbb')
+        chatgpt.com#%#//scriptlet('trusted-replace-outbound-text', 'TextDecoder.prototype.decode', 'ccc', 'ddd')
+        chatgpt.com#%#//scriptlet('trusted-json-set', 'WeakMap.prototype.set', '$[?(@.ads)].*', '$remove$')
+        """
+        let webExt = try WebExtension(containerURL: tmpDir, version: SafariVersion.autodetect())
+        _ = try webExt.buildFilterEngine(rules: repeatedRules)
+        let url = try XCTUnwrap(URL(string: "https://chatgpt.com/c/123"))
+        let config = try XCTUnwrap(webExt.lookup(pageUrl: url, topUrl: nil))
+        let built = try XCTUnwrap(AdBlockScriptletRuntime.shared.buildUserScripts(for: config, pageURL: url))
+        let early = built.scripts[0].source
+        XCTAssertFalse(early.contains("WeakMap.prototype.set"))
+        // Function body for trustedReplaceOutboundText must be declared once and called twice via __linoS0.
+        let declCount = early.components(separatedBy: "function trustedReplaceOutboundText(").count - 1
+        XCTAssertEqual(declCount, 1)
+        XCTAssertTrue(early.contains("var __linoS0=("))
+        XCTAssertEqual(early.components(separatedBy: "__linoS0(").count - 1, 2)
+    }
 }

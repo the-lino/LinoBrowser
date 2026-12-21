@@ -612,11 +612,12 @@ final class AdBlockFilterUpdater {
         return true
     }
 
-    /// Strips unscoped (generic) advanced rules that have no domain restriction and would otherwise tax
-    /// every page / iframe:
+    /// Strips unscoped (generic) advanced rules and pathological hot-prototype Proxy rules that would
+    /// otherwise tax every page, iframe, or React/animation frame:
     /// - `#?#` / `#$?#` → force `extended-css.min.js` + document-wide MutationObserver
     /// - `#%#` → inject AdGuard scriptlets + head MutationObserver on every document
     /// - `#$#` → inject global CSS (often pathological attribute substring selectors) into every document
+    /// - Domain `#%#` hooks on `WeakMap.prototype` / `Map.prototype` / `Set.prototype` / `Element.prototype.replaceChildren` / `requestAnimationFrame`
     static func sanitizeAdvancedRules(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
         var kept: [String] = []
@@ -632,9 +633,38 @@ final class AdBlockFilterUpdater {
             {
                 return
             }
+            if isPathologicalAdvancedRule(trimmed) {
+                return
+            }
             kept.append(trimmed)
         }
         return kept.isEmpty ? nil : kept.joined(separator: "\n")
+    }
+
+    private static let hotPrototypeTargets: [String] = [
+        "WeakMap.prototype",
+        "Map.prototype",
+        "Set.prototype",
+        "Object.prototype",
+        "Array.prototype",
+        "Element.prototype.replaceChildren",
+        "Node.prototype.appendChild",
+        "Node.prototype.insertBefore"
+    ]
+
+    /// True for domain-scoped `#%#` scriptlet or raw JS rules that wrap ultra-hot JS engine,
+    /// DOM tree, or animation-frame primitives in Proxies (e.g. ChatGPT's `WeakMap.prototype.set`
+    /// and `Element.prototype.replaceChildren` hooks, which tank scroll FPS and break animations).
+    static func isPathologicalAdvancedRule(_ line: String) -> Bool {
+        guard let markerRange = line.range(of: "#%#") else { return false }
+        let payload = line[markerRange.upperBound...]
+        if payload.contains("prevent-requestAnimationFrame") {
+            return true
+        }
+        for target in hotPrototypeTargets where payload.contains(target) {
+            return true
+        }
+        return false
     }
 
     private static func countNonEmptyLines(in text: String?) -> Int {

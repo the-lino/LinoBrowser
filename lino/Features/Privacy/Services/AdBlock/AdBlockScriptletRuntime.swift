@@ -84,7 +84,8 @@ final class AdBlockScriptletRuntime {
 
     /// Throttles high-frequency AdGuard scriptlet MutationObservers across all complex sites
     /// (e.g. Reddit `remove-class`/`hide-in-shadow-dom` at 20ms, YouTube/Zhihu `trusted-click-element`):
-    /// raises the 20ms DOM observer throttle to 600ms and skips callbacks during active scroll/wheel.
+    /// raises the 20ms DOM observer throttle to 600ms, skips callbacks during active scroll/wheel,
+    /// and hoists `toRegExp` compilation out of `trusted-replace-outbound-text`'s per-call hot path.
     static func applyScriptletPerformancePatches(to rawScriptlet: String) -> String {
         var patched = rawScriptlet
         patched = patched.replacingOccurrences(
@@ -95,7 +96,40 @@ final class AdBlockScriptletRuntime {
             of: #"var bridgeObserver=new MutationObserver((function(mutations){triggerMainObserver(),"#,
             with: #"var bridgeObserver=new MutationObserver((function(mutations){var _s=window.__linoAbScrollUntil||0;if(_s&&performance.now()<_s)return;triggerMainObserver(),"#
         )
+        // Hoist RegExp compilation out of trusted-replace-outbound-text's per-decode apply trap.
+        patched = patched.replacingOccurrences(
+            of: #"logDecodedContent=!!decodeMethod&&!!logContent,isMatchingSuspended=!1,"#,
+            with: #"logDecodedContent=!!decodeMethod&&!!logContent,_linoCompiledRe=textToReplace?toRegExp(textToReplace):null,isMatchingSuspended=!1,"#
+        )
+        patched = patched.replacingOccurrences(
+            of: #"var patternRegexp=toRegExp(textToReplace),modifiedContent=textToReplace||logDecodedContent?decodeAndReplaceContent(result,patternRegexp,replacement,decodeMethod,logContent):result;"#,
+            with: #"if(!result.length){isMatchingSuspended=!1;return result}var patternRegexp=_linoCompiledRe||toRegExp(textToReplace),modifiedContent=textToReplace||logDecodedContent?decodeAndReplaceContent(result,patternRegexp,replacement,decodeMethod,logContent):result;"#
+        )
         return patched
+    }
+
+    private static let blockedScriptletHotTargets: [String] = [
+        "WeakMap.prototype",
+        "Map.prototype",
+        "Set.prototype",
+        "Object.prototype",
+        "Array.prototype",
+        "Element.prototype.replaceChildren",
+        "Node.prototype.appendChild",
+        "Node.prototype.insertBefore"
+    ]
+
+    /// Defense-in-depth runtime filter mirroring `AdBlockFilterUpdater.isPathologicalAdvancedRule`.
+    static func isPathologicalScriptletCall(name: String, args: [String]) -> Bool {
+        if name == "prevent-requestAnimationFrame" {
+            return true
+        }
+        if let firstArg = args.first {
+            for target in blockedScriptletHotTargets where firstArg.contains(target) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Reduces main-thread overhead of `extended-css.min.js` on complex React/SPA timelines (e.g. X, Reddit, YouTube, Bilibili, Weibo):
@@ -362,11 +396,16 @@ final class AdBlockScriptletRuntime {
         var blocks: [String] = []
         let domainName = pageURL.host ?? ""
 
-        // 1. Scriptlets (run synchronously at document_start, only matched functions included)
+        // 1. Scriptlets (run synchronously at document_start, only matched functions included and deduplicated)
         if hasScriptlets {
             let (version, map) = ensureScriptletsLoaded()
+            var fnDecls: [String] = []
+            var fnVarByBody: [String: String] = [:]
             var scriptletCalls: [String] = []
             for item in configuration.scriptlets {
+                if Self.isPathologicalScriptletCall(name: item.name, args: item.args) {
+                    continue
+                }
                 guard let fnBody = map[item.name] else { continue }
                 let sourceObj: [String: Any] = [
                     "name": item.name,
@@ -381,8 +420,17 @@ final class AdBlockScriptletRuntime {
                       let argsJSON = Self.jsonString(item.args)
                 else { continue }
 
+                let fnVar: String
+                if let existing = fnVarByBody[fnBody] {
+                    fnVar = existing
+                } else {
+                    fnVar = "__linoS\(fnDecls.count)"
+                    fnVarByBody[fnBody] = fnVar
+                    fnDecls.append("var \(fnVar)=(\(fnBody));")
+                }
+
                 scriptletCalls.append(
-                    "try { (\(fnBody))(\(sourceJSON), \(argsJSON)); } catch (_) {}"
+                    "try { \(fnVar)(\(sourceJSON), \(argsJSON)); } catch (_) {}"
                 )
             }
             if !scriptletCalls.isEmpty {
@@ -392,9 +440,9 @@ final class AdBlockScriptletRuntime {
                     window.__linoAbScrollUntil = 0;
                     var __linoMarkScroll = function () { window.__linoAbScrollUntil = performance.now() + 1400; };
                     window.addEventListener('scroll', __linoMarkScroll, { capture: true, passive: true });
-                    window.addEventListener('wheel', __linoMarkScroll, { capture: true, passive: true });
                 }
                 """)
+                blocks.append(fnDecls.joined(separator: "\n"))
                 blocks.append(scriptletCalls.joined(separator: "\n"))
             }
         }
@@ -461,7 +509,6 @@ final class AdBlockScriptletRuntime {
                 window.__linoAbScrollUntil = 0;
                 var markScroll = function () { window.__linoAbScrollUntil = performance.now() + 1400; };
                 window.addEventListener('scroll', markScroll, { capture: true, passive: true });
-                window.addEventListener('wheel', markScroll, { capture: true, passive: true });
             }
             var rules = \(extRulesJSON);
             function applyExt() {

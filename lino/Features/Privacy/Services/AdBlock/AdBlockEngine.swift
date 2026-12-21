@@ -329,6 +329,8 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         for url: URL,
         privacySettings: SpacePrivacySettings
     ) -> (scripts: [WKUserScript], fingerprint: String)? {
+        let signpost = PerformanceSignposts.signposter.beginInterval("AdBlockLookup")
+        defer { PerformanceSignposts.signposter.endInterval("AdBlockLookup", signpost) }
         guard privacySettings.adBlock.enabled,
               privacySettings.adBlock.advancedBlocking,
               !privacySettings.adBlock.isDomainAllowed(for: url),
@@ -597,6 +599,10 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         cacheLock.lock()
         cachedRuleLists.removeAll()
         cacheLock.unlock()
+    }
+
+    func clearAdvancedScriptCache() {
+        advancedScriptCache.removeAllObjects()
     }
 
     private func clearCachedWebExtensions() {

@@ -126,8 +126,8 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
 }
 
 struct AdBlockMetadata: Codable, Equatable {
-    /// v7: broader CNAME-subdomain prune across privacy lists (shrink 50–75MB content-rule DFAs).
-    static let currentCompilerVersion = 10
+    /// v11: prune hot-prototype Proxy scriptlets (WeakMap/Map/Set/replaceChildren/rAF) and hoist outbound-text regexes.
+    static let currentCompilerVersion = 11
 
     var compilerVersion: Int
     var lastUpdated: Date?
