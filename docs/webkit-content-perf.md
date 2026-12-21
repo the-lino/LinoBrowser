@@ -1,6 +1,6 @@
 # WebKit content performance & click path
 
-Load this when changing: `WKWebView` / `BrowserPage`, AdBlock injection or content rules, autofill loaders, environment/fingerprint scripts, mouse/gesture handling, or anything measured by Speedometer / everyday page feel.
+Load this when changing: `WKWebView` / `BrowserPage` / `BrowserEngine`, `LinoBrowserScripts`, AdBlock injection or content rules, autofill loaders, environment/fingerprint scripts, multi-tab memory/history persistence, mouse/gesture handling, or anything measured by Speedometer / everyday page feel.
 
 ## Product constraints
 
@@ -36,7 +36,8 @@ Keep:
 - `isPathologicalCSSSelectorRule` dropping `*=` / `^=` / `$=` selectors from injected CSS.
 - Global `css-display-none` scoped to `top-frame` + `document` + `^https?://` in `optimizeSafariRulesJSON` (do **not** coalesce many global selectors into multi-KB strings — that regressed NewsSite).
 - Early AdBlock scripts skipping non-`http(s)` frames.
-- Autofill **loader** eager-boot only on `input[type=password]` (not newsletter email fields).
+- `isPathologicalAdvancedRule` / `isPathologicalScriptletCall` stripping hot-prototype Proxy hooks (`WeakMap.prototype`, `Map.prototype`, `Set.prototype`, `Object.prototype`, `Array.prototype`, `Element.prototype.replaceChildren`, `Node.prototype.appendChild`, `Node.prototype.insertBefore`, `prevent-requestAnimationFrame`) and hoisted regex compilation / deduplicated bodies in `trusted-replace-outbound-text`.
+- Autofill **loader** eager-boot only on `input[type=password]` (not newsletter email fields) and skipping dedicated challenge hosts (`challenges.cloudflare.com`, `hcaptcha.com`, etc.).
 
 **Do not** promote `#$?# … { remove: true }` into every-iframe native early CSS (`partitionExtendedCSS` keeps remove rules on the main-frame extended-css path). `promoteSimpleRemoveRule` may exist for tests/helpers; do not wire it back into the all-frame early path.
 
@@ -48,9 +49,35 @@ Bump `AdBlockMetadata.currentCompilerVersion` when content-rule JSON shape chang
 
 Isolation / Intl / Date proxies only run when the Space enables isolation — treat new per-iframe `document_start` work as a Speedometer tax and measure before landing.
 
-## Known trap (document; do not “fix” via chrome)
+Keep:
 
-`masksToBounds = true` on an **ancestor** of `WKWebView` (e.g. `cardClipView`) blocks WindowServer overlay promotion and makes scrolling/interaction feel soft; it also correlates with large Speedometer drops. If this comes up again, fix it only with an **explicit product request** for chrome changes — not as a silent perf side quest. Prefer measuring whether a content-tax change is the real regression first.
+- **Challenge-frame + nested `about:blank` / `srcdoc` exemption** in `BrowserEnvironmentScriptBuilder` (walking same-origin `parent` plus `document.referrer` / `location.ancestorOrigins` when `location.hostname` is empty). Missing nested `about:blank` frames inside `challenges.cloudflare.com` injects Proxy/Worker/WebGL spoofing into Turnstile sandboxes and causes 2s+ main-thread freezes (`WebGL.readPixels` sync IPC + DFG JIT retry storms).
+- **Script-MIME-only, byte-capped `blobByURL`** (8 MB / 32 entries) so image/media Blobs are never pinned in memory.
+
+### 6. Scroll, animation & rendering path
+
+**Why:** Scroll jank on complex infinite-scroll SPAs (Discourse/`linux.do`, ChatGPT) comes from main-thread WebCore region/SVG/layout churn and mid-scroll IPC/SwiftData writes, not just JS scripts.
+
+Keep:
+
+- **No global `wheel` listeners.** Never add `window.addEventListener('wheel', ...)` (even `{ passive: true }`) in `LinoBrowserScripts`, autofill, or AdBlock scripts; global wheel listeners force `Document::updateEventRegions()` rounded-rect math every frame (~40% CPU on mutating pages). Use capture-phase `scroll` instead.
+- **Safari-parity & WebKit rendering prefs** in `BrowserPage.applyPerformancePreferences(to:)`: `_setHiddenPageDOMTimerThrottlingAutoIncreases: true`, `LayerBasedSVGEngineEnabled`, `AcceleratedCompositingForFixedPositionEnabled`, and `ThreadedTimeBasedAnimationsEnabled`. Disabling these brings back `LegacyRenderSVGRoot::layout()` relayout storms (~30% of scroll frames on SVG-heavy feeds), root-layer fixed-position repaints, and ~8% idle CPU from CSS keyframe animations.
+- **Scroll-deferred `history.replaceState` sync.** `LinoBrowserScripts` defers `replaceState`-only `'listener'` IPC until `scrollingUntil` expires and skips `extractFaviconHref()` DOM queries on `replaceState`; `TabBrowserPageDelegate` debounces same-host SPA URL updates (`2.0s`) so post-number / chat scroll ticks never churn SwiftData/SQLite mid-scroll.
+
+### 7. Multi-tab memory & database hygiene
+
+**Why:** On 8 GB Macs, unconstrained background `WebContent` processes and unbounded SwiftData history logs push the system into multi-GB swap, turning routine JSC GC and Ember/React updates into multi-second stalls.
+
+Keep:
+
+- **Process-pool & BFCache reclamation:** `setSuspendsWebProcessesAggressivelyOnMemoryPressure: true` on all `WKProcessPool`s (`BrowserEngine`), `_clearWebProcessCache` on memory pressure, and `_clearBackForwardCache` trimming (`BrowserPage`) when footprint crosses RAM-scaled thresholds.
+- **RAM-scaled background tab caps & memory budget** in `TabManager` (`defaultMaxLiveWebViews`, `backgroundMemoryBudgetBytes`, proactive runaway idle tab eviction, and warning/critical pressure eviction).
+- **Indexed, coalesced history & periodic pruning:** composite `#Index` on `History`, coalesced `HistoryManager` saves, periodic `DefaultHistoryTransaction` (`ACHANGE`) pruning, and orphaned `UserDefaults` Space key pruning.
+
+## Known traps & engine boundaries
+
+- **Chrome `masksToBounds` (do not "fix" via chrome):** `masksToBounds = true` on an **ancestor** of `WKWebView` (e.g. `cardClipView`) blocks WindowServer overlay promotion and makes scrolling/interaction feel soft; it also correlates with large Speedometer drops. If this comes up again, fix it only with an **explicit product request** for chrome changes — not as a silent perf side quest. Prefer measuring whether a content-tax change is the real regression first.
+- **Site-side hydration & WebKit heap ceiling:** Non-virtualized infinite-scroll feeds (e.g. Discourse/`linux.do` at ~400 rows / 20k DOM) still exhibit periodic 0.6–3s site-JS spikes inside Ember/Glimmer `renderRoots` during batch appends and reach ~1.3–1.6 GB WebKit footprint (matching stock Safari). When profiling, separate steady-state scroll frames (`p50` ~17–33 ms) and `LegacyRenderSVG`/`EventRegion`/Turnstile stacks from site-side XHR/Ember hydration spikes.
 
 ## Verification before landing
 
