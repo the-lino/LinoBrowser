@@ -4,7 +4,13 @@ import SwiftData
 /// SwiftData model for a browsing history entry
 @Model
 final class History {
-    #Index<History>([\.containerID], [\.urlString], [\.lastAccessedAt])
+    #Index<History>(
+        [\.containerID],
+        [\.urlString],
+        [\.lastAccessedAt],
+        [\.containerID, \.lastAccessedAt],
+        [\.containerID, \.urlString]
+    )
 
     @Attribute(.unique) var id: UUID // Unique identifier
     var url: URL

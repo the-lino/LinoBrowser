@@ -1,4 +1,10 @@
 import Foundation
+import os
+
+/// Lightweight `OSSignposter` intervals for Instruments / `xctrace` profiling (near-zero overhead when detached).
+enum PerformanceSignposts {
+    static let signposter = OSSignposter(subsystem: "com.linobrowser.app", category: "Performance")
+}
 
 func extractDomainOrIP(from text: String) -> String? {
     guard let url = URL(string: text.hasPrefix("http") ? text : "https://\(text)") else {

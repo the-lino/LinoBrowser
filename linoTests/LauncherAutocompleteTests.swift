@@ -192,4 +192,43 @@ struct LauncherAutocompleteTests {
         #expect(tabC.type == .pinned)
         #expect(orderedTitles() == ["D", "B", "A"])
     }
+
+    @Test func rankHistoryRemainsFastAtLargeScale() throws {
+        let now = Date()
+        let favicon = try #require(URL(string: "https://example.com/favicon.ico"))
+        var items: [HistoryMatch] = []
+        items.reserveCapacity(5000)
+        for idx in 0..<5000 {
+            let host = idx % 25 == 0 ? "chatgpt.com" : "site\(idx % 200).example.org"
+            let url = try #require(URL(string: "https://\(host)/thread/\(idx)"))
+            items.append(HistoryMatch(
+                url: url,
+                title: idx % 25 == 0 ? "ChatGPT Session \(idx)" : "Article \(idx)",
+                faviconURL: favicon,
+                lastAccessedAt: now.addingTimeInterval(-Double(idx * 60)),
+                visitCount: (idx % 12) + 1
+            ))
+        }
+        let rootChatGPT = try #require(URL(string: "https://chatgpt.com/"))
+        items.append(HistoryMatch(
+            url: rootChatGPT,
+            title: "ChatGPT",
+            faviconURL: favicon,
+            lastAccessedAt: now,
+            visitCount: 80
+        ))
+
+        let sample = try #require(items.last)
+        #expect(sample.normalizedHost == "chatgpt.com")
+        #expect(sample.isRootURL == true)
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let matched = LauncherSuggestionRanker.matchHistory(items, query: "chatgpt")
+        let ranked = LauncherSuggestionRanker.rankAndDeduplicateHistory(matched, query: "chatgpt", limit: 12, now: now)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+
+        #expect(ranked.first?.url == rootChatGPT)
+        #expect(ranked.count <= 12)
+        #expect(elapsedMs < 250.0, "Expected 5k-entry ranking well under 250ms, took \(elapsedMs)ms")
+    }
 }

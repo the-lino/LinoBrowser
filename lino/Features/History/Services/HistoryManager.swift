@@ -11,6 +11,9 @@ struct HistoryMatch: Sendable, Hashable {
     let title: String
     let searchableURL: String
     let searchableTitle: String
+    let normalizedHost: String
+    let normalizedPath: String
+    let isRootURL: Bool
     let faviconURL: URL
     let faviconLocalFile: URL?
     let lastAccessedAt: Date
@@ -32,6 +35,10 @@ struct HistoryMatch: Sendable, Hashable {
         self.title = title
         self.searchableURL = rawURL.lowercased()
         self.searchableTitle = title.lowercased()
+        self.normalizedHost = LauncherSuggestionRanker.strippedHost(for: url)
+        let lowerPath = url.path.lowercased()
+        self.normalizedPath = lowerPath
+        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && (url.query ?? "").isEmpty
         self.faviconURL = faviconURL
         self.faviconLocalFile = faviconLocalFile
         self.lastAccessedAt = lastAccessedAt
@@ -45,6 +52,10 @@ struct HistoryMatch: Sendable, Hashable {
         self.title = history.title
         self.searchableURL = history.urlString.lowercased()
         self.searchableTitle = history.title.lowercased()
+        self.normalizedHost = LauncherSuggestionRanker.strippedHost(for: history.url)
+        let lowerPath = history.url.path.lowercased()
+        self.normalizedPath = lowerPath
+        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && (history.url.query ?? "").isEmpty
         self.faviconURL = history.faviconURL
         self.faviconLocalFile = history.faviconLocalFile
         self.lastAccessedAt = history.lastAccessedAt
@@ -57,7 +68,11 @@ struct HistoryMatch: Sendable, Hashable {
 actor HistoryStoreActor {
     private static let recentCacheLimit = 5000
     private static let backfillBatchSize = 250
+    private static let coalescedSaveDelayNs: UInt64 = 800_000_000
     private var recentCacheByContainer: [UUID: (items: [HistoryMatch], mayHaveMoreInDB: Bool)] = [:]
+    private var hasCompletedLegacyBackfill = false
+    private var hasUnsavedChanges = false
+    private var coalescedSaveTask: Task<Void, Never>?
 
     func upsertVisit(
         title: String,
@@ -67,14 +82,26 @@ actor HistoryStoreActor {
         containerID: UUID,
         now: Date
     ) -> HistoryMatch {
+        let signpost = PerformanceSignposts.signposter.beginInterval("HistoryUpsert")
+        defer { PerformanceSignposts.signposter.endInterval("HistoryUpsert", signpost) }
         let urlString = url.absoluteString
         let targetID: UUID? = containerID
-        var descriptor = FetchDescriptor<History>(
-            predicate: #Predicate { history in
-                history.urlString == urlString && (history.containerID == targetID || history.container?.id == containerID)
-            },
-            sortBy: [.init(\.lastAccessedAt, order: .reverse)]
-        )
+        var descriptor: FetchDescriptor<History>
+        if hasCompletedLegacyBackfill {
+            descriptor = FetchDescriptor<History>(
+                predicate: #Predicate { history in
+                    history.containerID == targetID && history.urlString == urlString
+                },
+                sortBy: [.init(\.lastAccessedAt, order: .reverse)]
+            )
+        } else {
+            descriptor = FetchDescriptor<History>(
+                predicate: #Predicate { history in
+                    history.urlString == urlString && (history.containerID == targetID || history.container?.id == containerID)
+                },
+                sortBy: [.init(\.lastAccessedAt, order: .reverse)]
+            )
+        }
         descriptor.fetchLimit = 1
 
         if let existing = try? modelContext.fetch(descriptor).first {
@@ -92,7 +119,7 @@ actor HistoryStoreActor {
             if let faviconLocalFile, existing.faviconLocalFile != faviconLocalFile {
                 existing.faviconLocalFile = faviconLocalFile
             }
-            try? modelContext.save()
+            scheduleCoalescedSave()
             let match = HistoryMatch(existing)
             mergeIntoActorCache(match, containerID: containerID)
             return match
@@ -111,15 +138,40 @@ actor HistoryStoreActor {
             container: nil
         )
         modelContext.insert(entry)
-        try? modelContext.save()
+        scheduleCoalescedSave()
         let match = HistoryMatch(entry)
         mergeIntoActorCache(match, containerID: containerID)
         return match
     }
 
+    private func scheduleCoalescedSave() {
+        hasUnsavedChanges = true
+        guard coalescedSaveTask == nil else { return }
+        coalescedSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.coalescedSaveDelayNs)
+            await self?.flushPendingSaves()
+        }
+    }
+
+    func flushPendingSaves() {
+        coalescedSaveTask?.cancel()
+        coalescedSaveTask = nil
+        guard hasUnsavedChanges else { return }
+        hasUnsavedChanges = false
+        try? modelContext.save()
+    }
+
     private func mergeIntoActorCache(_ match: HistoryMatch, containerID: UUID) {
         guard var entry = recentCacheByContainer[containerID] else { return }
-        entry.items.removeAll { $0.id == match.id || $0.urlString == match.urlString }
+        // Fast path: updating the most-recent visit (e.g. title or favicon refresh) avoids shifting 5,000 entries.
+        if let first = entry.items.first, first.id == match.id || first.urlString == match.urlString {
+            entry.items[0] = match
+            recentCacheByContainer[containerID] = entry
+            return
+        }
+        if let existingIdx = entry.items.firstIndex(where: { $0.id == match.id || $0.urlString == match.urlString }) {
+            entry.items.remove(at: existingIdx)
+        }
         entry.items.insert(match, at: 0)
         if entry.items.count > Self.recentCacheLimit {
             entry.items.removeLast(entry.items.count - Self.recentCacheLimit)
@@ -133,6 +185,8 @@ actor HistoryStoreActor {
     }
 
     func searchMatches(_ trimmedText: String, containerID: UUID, limit: Int) -> [HistoryMatch] {
+        let signpost = PerformanceSignposts.signposter.beginInterval("HistorySearch")
+        defer { PerformanceSignposts.signposter.endInterval("HistorySearch", signpost) }
         if recentCacheByContainer[containerID] == nil {
             let loaded = fetchRecent(for: containerID, limit: Self.recentCacheLimit)
             recentCacheByContainer[containerID] = (
@@ -168,10 +222,18 @@ actor HistoryStoreActor {
 
     func fetchRecent(for containerID: UUID, limit: Int = HistoryStoreActor.recentCacheLimit) -> [HistoryMatch] {
         let targetID: UUID? = containerID
-        var descriptor = FetchDescriptor<History>(
-            predicate: #Predicate { $0.containerID == targetID || $0.container?.id == containerID },
-            sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
-        )
+        var descriptor: FetchDescriptor<History>
+        if hasCompletedLegacyBackfill {
+            descriptor = FetchDescriptor<History>(
+                predicate: #Predicate { $0.containerID == targetID },
+                sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
+            )
+        } else {
+            descriptor = FetchDescriptor<History>(
+                predicate: #Predicate { $0.containerID == targetID || $0.container?.id == containerID },
+                sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
+            )
+        }
         descriptor.fetchLimit = limit
         return ((try? modelContext.fetch(descriptor)) ?? []).map(HistoryMatch.init)
     }
@@ -180,8 +242,25 @@ actor HistoryStoreActor {
         let targetID: UUID? = containerID
         var descriptor: FetchDescriptor<History>
         if trimmedText.isEmpty {
+            if hasCompletedLegacyBackfill {
+                descriptor = FetchDescriptor<History>(
+                    predicate: #Predicate { $0.containerID == targetID },
+                    sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
+                )
+            } else {
+                descriptor = FetchDescriptor<History>(
+                    predicate: #Predicate { $0.containerID == targetID || $0.container?.id == containerID },
+                    sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
+                )
+            }
+        } else if hasCompletedLegacyBackfill {
             descriptor = FetchDescriptor<History>(
-                predicate: #Predicate { $0.containerID == targetID || $0.container?.id == containerID },
+                predicate: #Predicate { history in
+                    history.containerID == targetID && (
+                        history.urlString.localizedStandardContains(trimmedText) ||
+                            history.title.localizedStandardContains(trimmedText)
+                    )
+                },
                 sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
             )
         } else {
@@ -206,6 +285,7 @@ actor HistoryStoreActor {
     }
 
     func clearHistoryInBatches(for containerID: UUID, batchSize: Int = 400) async -> Bool {
+        flushPendingSaves()
         let targetID: UUID? = containerID
         do {
             while !Task.isCancelled {
@@ -237,6 +317,9 @@ actor HistoryStoreActor {
             )
             descriptor.fetchLimit = Self.backfillBatchSize
             guard let batch = try? modelContext.fetch(descriptor), !batch.isEmpty else {
+                if !Task.isCancelled {
+                    hasCompletedLegacyBackfill = true
+                }
                 return
             }
 
@@ -246,6 +329,25 @@ actor HistoryStoreActor {
             }
             try? modelContext.save()
             await Task.yield()
+        }
+    }
+
+    /// Purges SwiftData persistent history transactions older than `cutoffDate` so `ACHANGE`/`ATRANSACTION`
+    /// never grow unboundedly on long-lived installations.
+    @discardableResult
+    func purgePersistentHistory(before cutoffDate: Date) -> Bool {
+        let signpost = PerformanceSignposts.signposter.beginInterval("HistoryPurge")
+        defer { PerformanceSignposts.signposter.endInterval("HistoryPurge", signpost) }
+        flushPendingSaves()
+        let descriptor = HistoryDescriptor<DefaultHistoryTransaction>(
+            predicate: #Predicate { $0.timestamp < cutoffDate }
+        )
+        do {
+            try modelContext.deleteHistory(descriptor)
+            return true
+        } catch {
+            logger.error("Failed to purge persistent history: \(error.localizedDescription)")
+            return false
         }
     }
 }
@@ -259,6 +361,8 @@ class HistoryManager: ObservableObject {
     private var pendingWriteCount = 0
     private var pendingWriteWaiters: [CheckedContinuation<Void, Never>] = []
     private var backfillTask: Task<Void, Never>?
+    private var maintenanceTask: Task<Void, Never>?
+    private static let lastPersistentHistoryPurgeKey = "maintenance.lastPersistentHistoryPurgeAt"
 
     init(modelContainer: ModelContainer, modelContext: ModelContext) {
         self.modelContainer = modelContainer
@@ -267,10 +371,24 @@ class HistoryManager: ObservableObject {
         self.backfillTask = Task.detached(priority: .utility) { [storeActor] in
             await storeActor.backfillContainerIDsIfNeeded()
         }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            self.maintenanceTask = Task.detached(priority: .background) { [storeActor] in
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                let now = Date()
+                let lastRun = UserDefaults.standard.double(forKey: Self.lastPersistentHistoryPurgeKey)
+                guard lastRun == 0 || now.timeIntervalSince1970 - lastRun >= 24 * 60 * 60 else { return }
+                let cutoff = now.addingTimeInterval(-24 * 60 * 60)
+                if await storeActor.purgePersistentHistory(before: cutoff) {
+                    UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastPersistentHistoryPurgeKey)
+                }
+            }
+        }
     }
 
     deinit {
         backfillTask?.cancel()
+        maintenanceTask?.cancel()
     }
 
     func record(
@@ -315,13 +433,24 @@ class HistoryManager: ObservableObject {
         }
     }
 
-    /// Waits for queued background history writes and backfill to settle (primarily for tests).
+    /// Waits for queued background history writes and backfill to settle (and flushes coalesced SQLite saves).
     func waitForPendingOperations() async {
         await backfillTask?.value
-        if pendingWriteCount == 0 { return }
-        await withCheckedContinuation { continuation in
-            pendingWriteWaiters.append(continuation)
+        if pendingWriteCount > 0 {
+            await withCheckedContinuation { continuation in
+                pendingWriteWaiters.append(continuation)
+            }
         }
+        await storeActor.flushPendingSaves()
+    }
+
+    func flushPendingSaves() async {
+        await storeActor.flushPendingSaves()
+    }
+
+    @discardableResult
+    func purgePersistentHistory(before cutoffDate: Date) async -> Bool {
+        await storeActor.purgePersistentHistory(before: cutoffDate)
     }
 
     func searchMatches(_ text: String, activeContainerId: UUID, limit: Int = 50) async -> [HistoryMatch] {

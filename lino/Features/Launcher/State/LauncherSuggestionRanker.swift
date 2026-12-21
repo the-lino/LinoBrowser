@@ -130,10 +130,9 @@ enum LauncherSuggestionRanker {
         fullQuery: String,
         now: Date = Date()
     ) -> Double {
-        let host = strippedHost(for: item.url)
-        let path = item.url.path.lowercased()
-        let isRoot = path.isEmpty || path == "/"
-        let hasQuery = !(item.url.query ?? "").isEmpty
+        let host = item.normalizedHost
+        let path = item.normalizedPath
+        let isRoot = item.isRootURL
         var score = 0.0
         var hostMatched = false
 
@@ -191,7 +190,7 @@ enum LauncherSuggestionRanker {
             if allInURL { score += 50 }
         }
 
-        if isRoot, !hasQuery {
+        if isRoot {
             score += hostMatched ? 180 : 60
         }
 
@@ -244,9 +243,8 @@ enum LauncherSuggestionRanker {
 
         for index in order {
             let item = items[index]
-            let host = strippedHost(for: item.url)
-            let isRoot = (item.url.path.isEmpty || item.url.path == "/") && (item.url.query ?? "").isEmpty
-            let countsAsSubpage = !host.isEmpty && !isRoot
+            let host = item.normalizedHost
+            let countsAsSubpage = !host.isEmpty && !item.isRootURL
             // Cheap cap check first so capped hosts skip the URLComponents-based canonical key.
             if countsAsSubpage, subpagesByHost[host, default: 0] >= maxSubpagesPerHost { continue }
 
