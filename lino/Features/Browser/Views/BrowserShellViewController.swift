@@ -331,6 +331,12 @@ final class BrowserShellViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        services.appState.$isFullscreen
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncBackdropOcclusion() }
+            .store(in: &cancellables)
+
         services.appState.$showLauncher
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -595,9 +601,21 @@ final class BrowserShellViewController: NSViewController {
 
     private func syncAll() {
         syncSidebarState(animated: false)
+        syncBackdropOcclusion()
         syncBackgroundMediaViews()
         syncWindowOverlayVisibility()
         syncToastOverlayVisibility()
+    }
+
+    /// Hides the full-window behind-window `NSVisualEffectView` when complete fullscreen occludes it 100%.
+    private func syncBackdropOcclusion() {
+        let completelyOccluded = services.appState.isFullscreen && services.sidebarManager.isSidebarHidden
+        if backgroundEffectView.isHidden != completelyOccluded {
+            backgroundEffectView.isHidden = completelyOccluded
+        }
+        if backgroundTintView.isHidden != completelyOccluded {
+            backgroundTintView.isHidden = completelyOccluded
+        }
     }
 
     private func syncSidebarState(animated: Bool) {
@@ -631,6 +649,7 @@ final class BrowserShellViewController: NSViewController {
         if !manager.isSidebarHidden {
             applySidebarWidth()
         }
+        syncBackdropOcclusion()
     }
 
     private func applyInitialSidebarWidthIfNeeded() {

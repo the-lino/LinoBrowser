@@ -40,10 +40,11 @@ struct FloatingTabSwitcher: View {
             closeFloatingTabSwitch()
         }
         .onAppear {
-            preloadSnapshots()
-            if !recentTabs.isEmpty {
-                let to = recentTabs.count == 1 ? 0 : 1
-                focusedTab = recentTabs[to].id
+            let tabs = recentTabs
+            preloadSnapshots(for: tabs)
+            if !tabs.isEmpty {
+                let to = tabs.count == 1 ? 0 : 1
+                focusedTab = tabs[to].id
             }
             startMouseMonitor()
             withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
@@ -55,10 +56,11 @@ struct FloatingTabSwitcher: View {
         }
         .onChange(of: appState.isFloatingTabSwitchVisible) { _, isVisible in
             if isVisible {
-                preloadSnapshots()
-                if !recentTabs.isEmpty {
-                    let to = recentTabs.count == 1 ? 0 : 1
-                    focusedTab = recentTabs[to].id
+                let tabs = recentTabs
+                preloadSnapshots(for: tabs)
+                if !tabs.isEmpty {
+                    let to = tabs.count == 1 ? 0 : 1
+                    focusedTab = tabs[to].id
                 }
                 startMouseMonitor()
             } else {
@@ -84,9 +86,10 @@ struct FloatingTabSwitcher: View {
     }
 
     private var tabSwitcherContainer: some View {
-        HStack(spacing: 12) {
+        let tabs = recentTabs
+        return HStack(spacing: 12) {
             if tabManager.activeContainer != nil {
-                if recentTabs.isEmpty {
+                if tabs.isEmpty {
                     ZStack {
                         RoundedRectangle(cornerRadius: Constants.cornerRadius, style: .continuous)
                             .fill(Color.gray.opacity(0.1))
@@ -98,7 +101,7 @@ struct FloatingTabSwitcher: View {
                     }
 
                 } else {
-                    ForEach(recentTabs, id: \.id) { tab in
+                    ForEach(tabs, id: \.id) { tab in
                         tabPreviewItem(for: tab)
                             .focusEffectDisabled()
                     }
@@ -240,27 +243,29 @@ struct FloatingTabSwitcher: View {
     // MARK: - Methods
 
     private func focusNextTab() {
+        let tabs = recentTabs
         guard let currentFocusedTab = focusedTab,
-              let currentIndex = recentTabs.firstIndex(where: { $0.id == currentFocusedTab })
+              let currentIndex = tabs.firstIndex(where: { $0.id == currentFocusedTab })
         else {
-            focusedTab = recentTabs.first?.id
+            focusedTab = tabs.first?.id
             return
         }
 
-        let nextIndex = (currentIndex + 1) % recentTabs.count
-        focusedTab = recentTabs[nextIndex].id
+        let nextIndex = (currentIndex + 1) % tabs.count
+        focusedTab = tabs[nextIndex].id
     }
 
     private func focusPreviousTab() {
+        let tabs = recentTabs
         guard let currentFocusedTab = focusedTab,
-              let currentIndex = recentTabs.firstIndex(where: { $0.id == currentFocusedTab })
+              let currentIndex = tabs.firstIndex(where: { $0.id == currentFocusedTab })
         else {
-            focusedTab = recentTabs.first?.id
+            focusedTab = tabs.first?.id
             return
         }
 
-        let previousIndex = (currentIndex - 1 + recentTabs.count) % recentTabs.count
-        focusedTab = recentTabs[previousIndex].id
+        let previousIndex = (currentIndex - 1 + tabs.count) % tabs.count
+        focusedTab = tabs[previousIndex].id
     }
 
     private func activateTab(_ tab: Tab) {
@@ -280,21 +285,23 @@ struct FloatingTabSwitcher: View {
     }
 
     private func preWarmSnapshotsIfNeeded() {
-        if !isLoadingSnapshots, tabSnapshots.count < recentTabs.count {
-            preloadSnapshots()
+        let tabs = recentTabs
+        if !isLoadingSnapshots, tabSnapshots.count < tabs.count {
+            preloadSnapshots(for: tabs)
         }
     }
 
-    private func preloadSnapshots() {
+    private func preloadSnapshots(for tabs: [Tab]? = nil) {
         guard !isLoadingSnapshots else { return }
         isLoadingSnapshots = true
 
-        let currentTabs = Set(recentTabs)
+        let targetTabs = tabs ?? recentTabs
+        let currentTabs = Set(targetTabs)
         tabSnapshots = tabSnapshots.filter { currentTabs.contains($0.key) }
 
         let snapshotGroup = DispatchGroup()
 
-        for tab in recentTabs {
+        for tab in targetTabs {
             guard tab.isWebViewReady else { continue }
 
             let currentURL = tab.currentPageURL?.absoluteString ?? ""

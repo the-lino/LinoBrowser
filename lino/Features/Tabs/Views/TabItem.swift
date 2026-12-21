@@ -23,7 +23,17 @@ enum LocalFavIconCache {
 
     static func markMissing(_ url: URL) {
         missingLock.lock()
+        if missingURLs.count >= 1024 {
+            missingURLs.removeAll(keepingCapacity: false)
+        }
         missingURLs.insert(url)
+        missingLock.unlock()
+    }
+
+    static func clearMemoryCaches() {
+        shared.removeAllObjects()
+        missingLock.lock()
+        missingURLs.removeAll(keepingCapacity: false)
         missingLock.unlock()
     }
 

@@ -6,10 +6,8 @@ struct ContainerView: View {
     let containers: [TabContainer]
 
     @Environment(\.windowServices) private var windowServices
-    @EnvironmentObject var toolbarManager: ToolbarManager
     @EnvironmentObject var privacyMode: PrivacyMode
 
-    @State var isDragging = false
     @State private var draggedItem: UUID?
     @State private var scrollGate = SidebarScrollGate()
     @State private var dragCoordinator = TabDragCoordinator()
@@ -17,9 +15,7 @@ struct ContainerView: View {
     var body: some View {
         let grouped = partitionedTabs
         VStack(alignment: .leading, spacing: 16) {
-            if toolbarManager.isToolbarHidden {
-                SidebarURLDisplay()
-            }
+            SidebarURLDisplaySlot()
             if !privacyMode.isPrivate {
                 FavTabsGrid(
                     tabs: grouped.favorites,
@@ -96,10 +92,12 @@ struct ContainerView: View {
     }
 
     private var partitionedTabs: (favorites: [Tab], pinned: [Tab], normal: [Tab]) {
+        let allTabs = container.tabs
         var favorites: [Tab] = []
         var pinned: [Tab] = []
         var normal: [Tab] = []
-        for tab in container.tabs {
+        normal.reserveCapacity(allTabs.count)
+        for tab in allTabs {
             switch tab.type {
             case .fav:
                 favorites.append(tab)
@@ -109,9 +107,9 @@ struct ContainerView: View {
                 normal.append(tab)
             }
         }
-        favorites.sort { $0.order > $1.order }
-        pinned.sort { $0.order > $1.order }
-        normal.sort { $0.order > $1.order }
+        if favorites.count > 1 { favorites.sort { $0.order > $1.order } }
+        if pinned.count > 1 { pinned.sort { $0.order > $1.order } }
+        if normal.count > 1 { normal.sort { $0.order > $1.order } }
         return (favorites, pinned, normal)
     }
 
@@ -155,13 +153,11 @@ struct ContainerView: View {
         // Defer hiding the source row by one turn so AppKit snapshots the crisp, visible tab card
         // as the drag preview before the source slot transitions to a placeholder.
         DispatchQueue.main.async {
-            isDragging = true
             draggedItem = tabId
         }
         let provider = TabItemProvider(object: tabId.uuidString as NSString)
         provider.didEnd = {
             DispatchQueue.main.async {
-                isDragging = false
                 draggedItem = nil
                 dragCoordinator.reset()
             }
@@ -169,13 +165,19 @@ struct ContainerView: View {
         return provider
     }
 
-    private func dropTab(_ tabId: String) {
-        isDragging = false
-        draggedItem = nil
-    }
-
     private func duplicateTab(_ tab: Tab) {
         windowServices?.tabManager.duplicateTab(tab)
+    }
+}
+
+/// Isolates `ToolbarManager` observation so `showFullURL` toggles never re-evaluate `ContainerView` or re-sort tabs.
+private struct SidebarURLDisplaySlot: View {
+    @EnvironmentObject private var toolbarManager: ToolbarManager
+
+    var body: some View {
+        if toolbarManager.isToolbarHidden {
+            SidebarURLDisplay()
+        }
     }
 }
 

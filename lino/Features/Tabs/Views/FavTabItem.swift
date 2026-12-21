@@ -2,7 +2,7 @@ import AppKit
 import SwiftData
 import SwiftUI
 
-struct FavTabItem: View {
+struct FavTabItem: View, Equatable {
     let tab: Tab
     let isSelected: Bool
     let isDragging: Bool
@@ -14,9 +14,58 @@ struct FavTabItem: View {
     let onDuplicate: () -> Void
     let onMoveToContainer: (TabContainer) -> Void
 
+    private let tabID: UUID
+    private let tabFavicon: URL?
+    private let tabFaviconLocalFile: URL?
+    private let tabFaviconVersion: Int
+    private let tabIsWebViewReady: Bool
+    private let tabIsPlayingMedia: Bool
+
     @Environment(\.theme) private var theme
 
     @State private var isHovering = false
+
+    init(
+        tab: Tab,
+        isSelected: Bool,
+        isDragging: Bool,
+        isAgentActive: Bool = false,
+        onTap: @escaping () -> Void,
+        onRestoreActive: @escaping () -> Void,
+        onFavoriteToggle: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onDuplicate: @escaping () -> Void,
+        onMoveToContainer: @escaping (TabContainer) -> Void
+    ) {
+        self.tab = tab
+        self.isSelected = isSelected
+        self.isDragging = isDragging
+        self.isAgentActive = isAgentActive
+        self.onTap = onTap
+        self.onRestoreActive = onRestoreActive
+        self.onFavoriteToggle = onFavoriteToggle
+        self.onClose = onClose
+        self.onDuplicate = onDuplicate
+        self.onMoveToContainer = onMoveToContainer
+        self.tabID = tab.id
+        self.tabFavicon = tab.favicon
+        self.tabFaviconLocalFile = tab.faviconLocalFile
+        self.tabFaviconVersion = tab.faviconVersion
+        self.tabIsWebViewReady = tab.isWebViewReady
+        self.tabIsPlayingMedia = tab.isPlayingMedia
+    }
+
+    static func == (lhs: FavTabItem, rhs: FavTabItem) -> Bool {
+        lhs.tabID == rhs.tabID
+            && lhs.tabFavicon == rhs.tabFavicon
+            && lhs.tabFaviconLocalFile == rhs.tabFaviconLocalFile
+            && lhs.tabFaviconVersion == rhs.tabFaviconVersion
+            && lhs.tabIsWebViewReady == rhs.tabIsWebViewReady
+            && lhs.tabIsPlayingMedia == rhs.tabIsPlayingMedia
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isDragging == rhs.isDragging
+            && lhs.isAgentActive == rhs.isAgentActive
+    }
 
     var body: some View {
         ZStack {

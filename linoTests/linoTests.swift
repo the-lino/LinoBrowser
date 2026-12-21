@@ -379,6 +379,76 @@ struct LinoTests {
         #expect(attObj.first == 0xA3)
     }
 
+    @Test @MainActor func passkeyRoundtripCreateSignAndDeleteWithProtectedFiles() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-passkey-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metadataURL = tempDir.appendingPathComponent("passkeys-metadata.json")
+        let keysDir = tempDir.appendingPathComponent("passkeys", isDirectory: true)
+        let spaceID = UUID()
+
+        let auth = LinoPasskeyAuthenticator(
+            metadataURL: metadataURL,
+            keysDirectoryURL: keysDir,
+            forceSoftwareKeys: true
+        )
+
+        let createResult = try auth.createCredential(
+            rpID: "webauthn.io",
+            rpName: "webauthn.io",
+            origin: "https://webauthn.io",
+            crossOrigin: false,
+            challengeBase64URL: "AQIDBAUG",
+            userIDBase64URL: "dXNlci0x",
+            userName: "alice@example.com",
+            userDisplayName: "Alice",
+            spaceID: spaceID
+        )
+
+        #expect(createResult["ok"] as? Bool == true)
+        #expect(createResult["authenticatorAttachment"] as? String == "platform")
+        let credID = try #require(createResult["id"] as? String)
+        #expect(auth.passkeys.count == 1)
+
+        let keyFile = keysDir.appendingPathComponent("\(credID).key")
+        #expect(FileManager.default.fileExists(atPath: keyFile.path))
+        let perms = (try FileManager.default.attributesOfItem(atPath: keyFile.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        let summary = try #require(auth.passkeys.first)
+        let getResult = try auth.signAssertion(
+            for: summary,
+            origin: "https://webauthn.io",
+            crossOrigin: true,
+            challengeBase64URL: "BwgJCgsM"
+        )
+        #expect(getResult["ok"] as? Bool == true)
+        let clientDataB64 = try #require(getResult["clientDataJSON"] as? String)
+        let clientData = try #require(Base64URL.decode(clientDataB64))
+        let clientDataObj = try #require(JSONSerialization.jsonObject(with: clientData) as? [String: Any])
+        #expect(clientDataObj["crossOrigin"] as? Bool == true)
+        #expect(clientDataObj["type"] as? Bool == nil)
+        #expect(clientDataObj["type"] as? String == "webauthn.get")
+
+        auth.deletePasskey(summary)
+        #expect(auth.passkeys.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: keyFile.path))
+    }
+
+    @Test func passkeyScriptShimIsLeanAndIncludesToJSON() {
+        let script = PasskeyScriptBuilder.buildScriptSource(platformAvailable: true)
+        #expect(script.contains("toJSON()"))
+        #expect(script.contains("getClientCapabilities"))
+        #expect(script.contains("isUserVerifyingPlatformAuthenticatorAvailable"))
+        #expect(script.contains("AuthenticatorAssertionResponse.prototype"))
+        #expect(script.contains("AuthenticatorAttestationResponse.prototype"))
+        #expect(script.contains("proto !== 'https:' && proto !== 'http:'"))
+        #expect(!script.contains("MutationObserver"))
+        #expect(!script.contains("setInterval"))
+    }
+
     @Test func browserScriptsAvoidPollingIntervalsAndPerElementObservers() {
         let scripts = LinoBrowserScripts.userScripts()
         let navScript = scripts.first(where: { $0.name == "lino-navigation" })
@@ -428,20 +498,22 @@ struct LinoTests {
         #expect(weakPage == nil)
     }
 
-    @Test func browserEnvironmentScriptReusesIntlFormatterAndCachesCompiledFontRegex() {
+    @Test func browserEnvironmentScriptReusesIntlFormatterAndHasNoFontHooks() {
         var settings = SpaceEnvironmentSettings(isIsolationEnabled: true, devicePresetId: "mbp16-m4max-16c")
         settings.timezoneMode = .custom("America/New_York")
         settings.languageMode = .followTimezone
-        let first = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings)
-        let second = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings)
+        let first = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 42)
+        let second = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 42)
+        let otherSeed = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 99)
 
         #expect(first == second)
-        #expect(first.contains("cachedOffsetFmt"))
-        #expect(first.contains("blockedFontRegex"))
-        #expect(first.contains("fontListCache"))
+        #expect(first != otherSeed)
+        #expect(first.contains("getOffsetFmt"))
         #expect(first.contains("Function.prototype"))
-        #expect(first.contains("'fontFamily'"))
-        #expect(!first.contains("CSSStyleDeclaration.prototype, 'setProperty'"))
+        // Font isolation uses native _setShouldAllowUserInstalledFonts + Chinese font probe filtering
+        // via measureText/fontFamily setter only (never wrap setProperty).
+        #expect(first.contains("fontFamily"))
+        #expect(!first.contains("setProperty"))
         #expect(!first.contains("new RegExp("))
     }
 
@@ -1173,7 +1245,7 @@ struct LinoTests {
         lock.lock()
         let rootRaw = capturedHeadersByPath["/"] ?? ""
         lock.unlock()
-        #expect(rootRaw.lowercased().contains("accept-language: en-us, en;q=0.9"))
+        #expect(rootRaw.lowercased().contains("accept-language: en-us,en;q=0.9"))
 
         let popupURL = server.url(for: "/popup")
         let opened: Bool? = await withCheckedContinuation { continuation in
@@ -1233,7 +1305,7 @@ struct LinoTests {
         lock.lock()
         let raw = capturedHeaders
         lock.unlock()
-        #expect(raw.lowercased().contains("accept-language: en-us, en;q=0.9"))
+        #expect(raw.lowercased().contains("accept-language: en-us,en;q=0.9"))
     }
 
     @Test @MainActor func windowOpenPopupReturnsRealWebViewWithoutDuplicateNavigation() async throws {
@@ -2598,5 +2670,221 @@ struct LinoTests {
 
         #expect(dockedHost.hitTest(NSPoint(x: 45, y: 28)) === dockedHost)
         #expect(dockedHost.hitTest(NSPoint(x: 220, y: 575)) === dockedHost)
+    }
+
+    @Test @MainActor func evictRunawayIdleWebViewProactivelyReclaimsSingleHeavyIdleTab() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let media = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: media,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let container = try #require(tabManager.activeContainer)
+
+        let settings = SettingsStore.shared
+        let originalTimeout = settings.tabAliveTimeout
+        defer { settings.tabAliveTimeout = originalTimeout }
+        settings.tabAliveTimeout = 60 * 60
+
+        let now = Date()
+        var tabs: [Lino.Tab] = []
+        for idx in 0..<60 {
+            let tab = Lino.Tab(
+                url: URL(string: "https://example.com/\(idx)")!,
+                title: "Tab \(idx)",
+                container: container,
+                type: idx == 0 ? .pinned : .normal,
+                order: idx,
+                isPrivate: true
+            )
+            tab.isWebViewReady = true
+            tab.lastAccessedAt = now.addingTimeInterval(-600)
+            modelContext.insert(tab)
+            container.tabs.append(tab)
+            tabs.append(tab)
+        }
+        let activeTab = try #require(tabs.last)
+        tabManager.activeTab = activeTab
+        let mediaTab = tabs[1]
+        mediaTab.isPlayingMedia = true
+        let recentHeavyTab = tabs[2]
+        recentHeavyTab.lastAccessedAt = now.addingTimeInterval(-60) // < 5m idle
+        let runawayTabA = tabs[3]
+        let runawayTabB = tabs[4]
+
+        var footprints: [UUID: UInt64] = [:]
+        for tab in tabs { footprints[tab.id] = 40 * 1024 * 1024 }
+        footprints[tabs[0].id] = 900 * 1024 * 1024 // pinned: protected
+        footprints[mediaTab.id] = 950 * 1024 * 1024 // playing media: protected
+        footprints[recentHeavyTab.id] = 900 * 1024 * 1024 // idle < 5m: protected
+        footprints[activeTab.id] = 1_200 * 1024 * 1024 // active: protected
+        footprints[runawayTabA.id] = 700 * 1024 * 1024
+        footprints[runawayTabB.id] = 980 * 1024 * 1024
+
+        let evicted = tabManager.evictRunawayIdleWebViewIfNeeded(
+            now: now,
+            thresholdBytes: 512 * 1024 * 1024,
+            containers: [container],
+            footprintProvider: { footprints[$0.id] }
+        )
+        #expect(evicted == true)
+        // Only the single heaviest eligible normal idle tab is reclaimed per pass.
+        #expect(runawayTabB.isWebViewReady == false)
+        #expect(runawayTabA.isWebViewReady == true)
+        #expect(tabs[0].isWebViewReady == true)
+        #expect(mediaTab.isWebViewReady == true)
+        #expect(recentHeavyTab.isWebViewReady == true)
+        #expect(activeTab.isWebViewReady == true)
+    }
+
+    @Test func pruneOrphanedContainerSettingsRemovesStaleUUIDsAndKeepsValidSpaces() throws {
+        let suiteName = "com.linobrowser.tests.orphan-prune.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let validID = UUID()
+        let orphanID1 = UUID()
+        let orphanID2 = UUID()
+
+        defaults.set(Data([1, 2, 3]), forKey: "settings.container.\(validID.uuidString).environment")
+        defaults.set("google", forKey: "settings.container.\(validID.uuidString).defaultSearch")
+        defaults.set(Data([4, 5, 6]), forKey: "settings.container.\(orphanID1.uuidString).environment")
+        defaults.set(Data([7, 8, 9]), forKey: "settings.container.\(orphanID1.uuidString).privacy")
+        defaults.set("1 Day", forKey: "settings.container.\(orphanID2.uuidString).autoClearTabsAfter")
+        defaults.set(true, forKey: "settings.autoUpdateEnabled")
+
+        let removed = SettingsStore.shared.pruneOrphanedContainerSettings(
+            keeping: [validID],
+            userDefaults: defaults
+        )
+
+        #expect(removed == 3)
+        #expect(defaults.data(forKey: "settings.container.\(validID.uuidString).environment") != nil)
+        #expect(defaults.string(forKey: "settings.container.\(validID.uuidString).defaultSearch") == "google")
+        #expect(defaults.object(forKey: "settings.container.\(orphanID1.uuidString).environment") == nil)
+        #expect(defaults.object(forKey: "settings.container.\(orphanID1.uuidString).privacy") == nil)
+        #expect(defaults.object(forKey: "settings.container.\(orphanID2.uuidString).autoClearTabsAfter") == nil)
+        #expect(defaults.bool(forKey: "settings.autoUpdateEnabled") == true)
+    }
+
+    @Test @MainActor func historyManagerPersistsCoalescedWritesAndPurgesPersistentHistory() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-history-purge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let storeURL = tmpDir.appendingPathComponent("TestLino.sqlite")
+        let config = ModelConfiguration(
+            "TestLino",
+            schema: Schema([TabContainer.self, History.self, Download.self]),
+            url: storeURL
+        )
+        let modelContainer = try ModelContainer(
+            for: TabContainer.self, History.self, Download.self,
+            configurations: config
+        )
+        let modelContext = ModelContext(modelContainer)
+        let container = TabContainer(name: "Main", emoji: "🌐")
+        modelContext.insert(container)
+        try modelContext.save()
+
+        let historyManager = HistoryManager(modelContainer: modelContainer, modelContext: modelContext)
+        for i in 0..<25 {
+            historyManager.record(
+                title: "Page \(i)",
+                url: URL(string: "https://site\(i).example.com/p/\(i)")!,
+                container: container
+            )
+        }
+        await historyManager.waitForPendingOperations()
+
+        let matches = await historyManager.searchMatches("example.com", activeContainerId: container.id, limit: 50)
+        #expect(matches.count == 25)
+
+        let beforeTxCount = (try? modelContext.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>()).count) ?? 0
+        #expect(beforeTxCount > 0)
+
+        let purged = await historyManager.purgePersistentHistory(before: Date().addingTimeInterval(60))
+        #expect(purged == true)
+
+        let afterTxCount = (try? modelContext.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>()).count) ?? -1
+        #expect(afterTxCount == 0)
+
+        // Data remains intact after persistent history purge.
+        let afterPurge = historyManager.search("example.com", activeContainerId: container.id, limit: 50)
+        #expect(afterPurge.count == 25)
+    }
+
+    @Test @MainActor func enforceBackgroundMemoryBudgetAndWarningPressureEvictHeavyModerateTabs() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let mediaController = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: mediaController,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let container = try #require(tabManager.activeContainer)
+
+        let settings = SettingsStore.shared
+        let originalTimeout = settings.tabAliveTimeout
+        defer { settings.tabAliveTimeout = originalTimeout }
+        settings.tabAliveTimeout = 60 * 60
+
+        let now = Date()
+        let perTabBytes = max(UInt64(64 * 1024 * 1024), (TabManager.runawayTabFootprintBytes * 60) / 100)
+        let bgCount = max(3, Int(TabManager.backgroundMemoryBudgetBytes / perTabBytes) + 2)
+        var tabs: [Lino.Tab] = []
+        var footprints: [UUID: UInt64] = [:]
+        for idx in 0...(bgCount) {
+            let tab = Lino.Tab(
+                url: URL(string: "https://site\(idx).example.com")!,
+                title: "Tab \(idx)",
+                container: container,
+                type: .normal,
+                order: idx,
+                isPrivate: true
+            )
+            tab.isWebViewReady = true
+            tab.lastAccessedAt = now.addingTimeInterval(-300)
+            modelContext.insert(tab)
+            container.tabs.append(tab)
+            tabs.append(tab)
+            // Make tab[0] slightly heavier than siblings (still strictly below runawayTabFootprintBytes).
+            footprints[tab.id] = idx == 0 ? (perTabBytes + 8 * 1024 * 1024) : perTabBytes
+        }
+        tabManager.activeTab = tabs.last
+
+        // 1) Periodic aggregate budget check evicts heaviest idle tab(s) when total > budget.
+        let evicted = tabManager.enforceBackgroundMemoryBudget(
+            now: now,
+            budgetBytes: TabManager.backgroundMemoryBudgetBytes,
+            containers: [container],
+            footprintProvider: { footprints[$0.id] }
+        )
+        #expect(evicted >= 1)
+        #expect(tabs[0].isWebViewReady == false)
+        #expect(tabs.last?.isWebViewReady == true)
+
+        // 2) Re-mark all tabs live and verify warning memory pressure also trims aggregate over-budget tabs
+        //    even when no single tab hits the individual runaway threshold.
+        for tab in tabs { tab.isWebViewReady = true }
+        tabManager.handleMemoryPressure(
+            level: .warning,
+            now: now,
+            containers: [container],
+            footprintProvider: { footprints[$0.id] }
+        )
+        #expect(tabs[0].isWebViewReady == false)
+        #expect(tabs.last?.isWebViewReady == true)
+
+        // 3) Verify BrowserEngine process pool cache clearing executes safely.
+        BrowserEngine.shared.clearWebProcessCaches()
     }
 }

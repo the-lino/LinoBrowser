@@ -65,6 +65,7 @@ struct FavTabsGrid: View {
                         onDuplicate: { onDuplicate(tab) },
                         onMoveToContainer: { onMoveToContainer(tab, $0) }
                     )
+                    .equatable()
                     .onDrag { onDrag(tab.id) }
                     .onDrop(
                         of: [.text],

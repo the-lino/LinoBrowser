@@ -76,6 +76,9 @@ final class FaviconService: ObservableObject {
         if let favicon = cache.object(forKey: domain as NSString) {
             let color = Color(favicon.averageColor())
             stateLock.lock()
+            if colorCache.count >= 512 {
+                colorCache.removeAll(keepingCapacity: false)
+            }
             colorCache[domain] = color
             stateLock.unlock()
             return color
@@ -350,7 +353,19 @@ final class FaviconService: ObservableObject {
         guard let payload else { return }
         cache.setObject(payload.image, forKey: domain as NSString)
         stateLock.lock()
+        if sourceURLCache.count >= 512 {
+            sourceURLCache.removeAll(keepingCapacity: false)
+        }
         sourceURLCache[domain] = payload.sourceURL
+        stateLock.unlock()
+    }
+
+    func clearMemoryCaches() {
+        cache.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
+        stateLock.lock()
+        colorCache.removeAll(keepingCapacity: false)
+        sourceURLCache.removeAll(keepingCapacity: false)
         stateLock.unlock()
     }
 
