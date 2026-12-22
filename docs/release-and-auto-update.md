@@ -87,8 +87,8 @@ GitHub Actions (macos-26) [.github/workflows/release.yml]
    git add project.yml lino/Info/Info.plist
    git commit -m "chore(release): bump version to 1.0.1 (107)"
    git tag v1.0.1
-   git push lino main
-   git push lino v1.0.1
+  git push origin main
+  git push origin v1.0.1
    ```
 4. 前往 GitHub Actions 查看 **Release (Unsigned + Sparkle 2 Delta)** 工作流完成，检查 Release 页面已生成：
    - `Lino-Browser-1.0.1.dmg` / `Lino-Browser-1.0.1-intel.dmg`
