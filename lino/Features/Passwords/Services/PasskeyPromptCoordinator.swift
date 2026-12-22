@@ -214,6 +214,56 @@ final class PasskeyPromptCoordinator {
         )
     }
 
+    // MARK: - Debug Preview
+
+    #if DEBUG
+        /// Opens the real sheet with a dummy example.com request; nothing is saved or sent to a site.
+        func presentDebugPreview(_ mode: PasskeyPromptMode) {
+            let rpID = "example.com"
+            let isCreate = mode == .chooseCreate
+            let cablePayload: [String: Any] = [
+                "challenge": Base64URL.encode(Data(UUID().uuidString.utf8)),
+                "origin": "https://\(rpID)",
+                "rpId": rpID,
+                "crossOrigin": false,
+                "userId": Base64URL.encode(Data("preview".utf8)),
+                "userName": "preview@example.com"
+            ]
+            Task {
+                _ = await presentPrompt(
+                    requestID: UUID().uuidString,
+                    isCreate: isCreate,
+                    rpID: rpID,
+                    accountLabel: isCreate ? "preview@example.com" : "",
+                    initialMode: mode,
+                    hostWindow: nil,
+                    onLocalTouchID: { _ in ["error": "NotAllowedError", "message": "Preview only."] },
+                    startCable: { onEvent in
+                        isCreate
+                            ? LinoCableHybridClient.startMakeCredential(requestPayload: cablePayload, onEvent: onEvent)
+                            : LinoCableHybridClient.startGetAssertion(requestPayload: cablePayload, onEvent: onEvent)
+                    }
+                )
+            }
+        }
+
+        static let debugPreviewCandidates: [StoredPasskeySummary] = ["alice@example.com", "bob@example.com"].map {
+            StoredPasskeySummary(
+                credentialIDBase64URL: $0,
+                rpID: "example.com",
+                rpName: nil,
+                userIDBase64URL: $0,
+                userName: $0,
+                userDisplayName: nil,
+                signCount: 0,
+                createdAt: Date(),
+                lastUsedAt: nil,
+                containerID: nil,
+                storageKind: nil
+            )
+        }
+    #endif
+
     // MARK: - Sheet Presentation Lifecycle
 
     private func presentPrompt(
@@ -304,6 +354,7 @@ final class PasskeyPromptCoordinator {
             viewModelRef = viewModel
 
             let rootView = PasskeyPromptSheetView(viewModel: viewModel)
+                .withTheme()
                 .environment(\.locale, LocalizationManager.shared.locale)
             let hostingController = NSHostingController(rootView: rootView)
             let sheetWindow = NSWindow(contentViewController: hostingController)

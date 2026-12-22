@@ -72,8 +72,10 @@ final class PasskeyPromptViewModel: ObservableObject {
 struct PasskeyPromptSheetView: View {
     @ObservedObject var viewModel: PasskeyPromptViewModel
 
+    @Environment(\.theme) private var theme
+
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             headerView
 
             switch viewModel.mode {
@@ -86,11 +88,10 @@ struct PasskeyPromptSheetView: View {
             }
 
             if let errorMessage = viewModel.errorMessage {
-                VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(errorMessage)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.destructive)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if viewModel.bluetoothPermissionDenied {
@@ -100,78 +101,102 @@ struct PasskeyPromptSheetView: View {
                             }
                         }
                         .buttonStyle(.link)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                     }
                 }
-                .padding(.horizontal, 8)
             }
 
-            Divider()
-
-            HStack {
-                if viewModel.mode == .phoneQR, viewModel.touchIDAvailable, viewModel.isCreate {
-                    Button(L10n.string("Use Touch ID Instead")) {
-                        viewModel.errorMessage = nil
-                        viewModel.bluetoothPermissionDenied = false
-                        viewModel.mode = .chooseCreate
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12.5))
-                }
-                Spacer()
-                Button(L10n.string("Cancel"), role: .cancel) {
-                    viewModel.onCancel()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
+            footerView
         }
-        .padding(22)
-        .frame(width: 390)
+        .padding(20)
+        .frame(width: 380)
+        .background(theme.popoverBackground.ignoresSafeArea())
     }
 
     private var headerView: some View {
-        VStack(spacing: 6) {
-            Image(systemName: viewModel.mode == .phoneQR ? "qrcode" : "person.badge.key.fill")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.tint)
-
+        VStack(alignment: .leading, spacing: 4) {
             Text(
                 viewModel.isCreate
                     ? L10n.format("Create Passkey for %@", viewModel.rpID)
                     : L10n.format("Sign in to %@", viewModel.rpID)
             )
-            .font(.system(size: 16, weight: .semibold))
-            .multilineTextAlignment(.center)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(theme.foreground)
+            .lineLimit(2)
 
             if !viewModel.accountLabel.isEmpty {
                 Text(viewModel.accountLabel)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.mutedForeground)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            }
+
+            if viewModel.mode == .phoneQR {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if viewModel.cableStage != .waitingForScan && viewModel.errorMessage == nil {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    Text(viewModel.stageDescription)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var footerView: some View {
+        HStack(spacing: 8) {
+            LinoButton(label: L10n.string("Cancel"), variant: .secondary, keyboardShortcut: "esc") {
+                viewModel.onCancel()
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+
+            Spacer()
+
+            if viewModel.mode == .phoneQR, viewModel.touchIDAvailable, viewModel.isCreate {
+                LinoButton(label: L10n.string("Use Touch ID Instead"), variant: .ghost, leadingIcon: "touchid") {
+                    viewModel.errorMessage = nil
+                    viewModel.bluetoothPermissionDenied = false
+                    viewModel.mode = .chooseCreate
+                }
+            }
+
+            if case let .chooseLocalGet(candidates) = viewModel.mode, candidates.count > 1 {
+                LinoButton(
+                    label: L10n.string("Sign in with Touch ID"),
+                    isDisabled: viewModel.isBusy,
+                    keyboardShortcut: "return",
+                    leadingIcon: "touchid"
+                ) {
+                    let chosen = candidates.first(where: { $0.credentialIDBase64URL == viewModel.selectedPasskeyID })
+                        ?? candidates.first
+                    viewModel.onSelectLocalTouchID(chosen)
+                }
+                .keyboardShortcut(.return, modifiers: [])
             }
         }
     }
 
     private var createOptionsView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             if viewModel.touchIDAvailable {
-                PasskeyOptionRowButton(
+                PasskeyOptionRow(
                     icon: "touchid",
                     title: L10n.string("Save with Touch ID (This Mac)"),
                     subtitle: L10n.string("Protected by Apple Silicon Secure Enclave in Lino"),
-                    isPrimary: true,
                     isDisabled: viewModel.isBusy
                 ) {
                     viewModel.onSelectLocalTouchID(nil)
                 }
             }
 
-            PasskeyOptionRowButton(
-                icon: "iphone.radiowaves.left.and.right",
+            PasskeyOptionRow(
+                icon: "qrcode",
                 title: L10n.string("Use iPhone or Android (QR Code)"),
                 subtitle: L10n.string("Save to iCloud Keychain or Google Password Manager"),
-                isPrimary: !viewModel.touchIDAvailable,
                 isDisabled: viewModel.isBusy
             ) {
                 viewModel.onStartPhoneQR()
@@ -180,66 +205,58 @@ struct PasskeyPromptSheetView: View {
     }
 
     private func localGetOptionsView(candidates: [StoredPasskeySummary]) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 6) {
             if candidates.count == 1, let single = candidates.first {
-                PasskeyOptionRowButton(
+                PasskeyOptionRow(
                     icon: "touchid",
                     title: single.displayAccount,
                     subtitle: L10n.string("Sign in with Touch ID (Lino)"),
-                    isPrimary: true,
                     isDisabled: viewModel.isBusy
                 ) {
                     viewModel.onSelectLocalTouchID(single)
                 }
             } else {
-                VStack(spacing: 6) {
-                    ForEach(candidates) { candidate in
-                        let isSelected = viewModel.selectedPasskeyID == candidate.credentialIDBase64URL
-                        Button {
-                            viewModel.selectedPasskeyID = candidate.credentialIDBase64URL
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(candidate.displayAccount)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                    Text(candidate.rpID)
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
+                ForEach(candidates) { candidate in
+                    let isSelected = viewModel.selectedPasskeyID == candidate.credentialIDBase64URL
+                    Button {
+                        viewModel.selectedPasskeyID = candidate.credentialIDBase64URL
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.crop.circle")
+                                .font(.system(size: 17))
+                                .foregroundStyle(theme.mutedForeground)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(candidate.displayAccount)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.foreground)
+                                Text(candidate.rpID)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.mutedForeground)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(isSelected ? Color.accentColor.opacity(0.1) : Color.primary.opacity(0.04))
-                            )
+                            Spacer(minLength: 0)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(theme.foreground.opacity(isSelected ? 0.07 : 0))
+                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
-
-                Button {
-                    let chosen = candidates.first(where: { $0.credentialIDBase64URL == viewModel.selectedPasskeyID })
-                        ?? candidates.first
-                    viewModel.onSelectLocalTouchID(chosen)
-                } label: {
-                    Label(L10n.string("Sign in with Touch ID"), systemImage: "touchid")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(viewModel.isBusy)
             }
 
-            PasskeyOptionRowButton(
+            PasskeyOptionRow(
                 icon: "qrcode",
                 title: L10n.string("Use a Phone or Tablet (QR Code)"),
                 subtitle: L10n.string("Sign in with iCloud Keychain or Android passkey"),
-                isPrimary: false,
                 isDisabled: viewModel.isBusy
             ) {
                 viewModel.onStartPhoneQR()
@@ -248,38 +265,25 @@ struct PasskeyPromptSheetView: View {
     }
 
     private var phoneQRView: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 210, height: 210)
-                    .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        // Phone cameras need dark-on-light modules, so the code keeps a white quiet zone in dark mode too.
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white)
 
-                if let qrURI = viewModel.qrURI, let qrImage = Self.generateQRCodeImage(from: qrURI) {
-                    Image(nsImage: qrImage)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 186, height: 186)
-                } else {
-                    ProgressView()
-                        .controlSize(.regular)
-                }
+            if let qrURI = viewModel.qrURI, let qrImage = Self.generateQRCodeImage(from: qrURI) {
+                Image(nsImage: qrImage)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(10)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .environment(\.colorScheme, .light)
             }
-
-            HStack(spacing: 8) {
-                if viewModel.cableStage != .waitingForScan && viewModel.errorMessage == nil {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Text(viewModel.stageDescription)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 8)
         }
+        .frame(width: 192, height: 192)
+        .frame(maxWidth: .infinity)
     }
 
     private static func generateQRCodeImage(from string: String) -> NSImage? {
@@ -290,53 +294,51 @@ struct PasskeyPromptSheetView: View {
         let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
         let context = CIContext()
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return NSImage(cgImage: cgImage, size: NSSize(width: 186, height: 186))
+        return NSImage(cgImage: cgImage, size: NSSize(width: 172, height: 172))
     }
 }
 
-private struct PasskeyOptionRowButton: View {
+private struct PasskeyOptionRow: View {
     let icon: String
     let title: String
     let subtitle: String
-    let isPrimary: Bool
     let isDisabled: Bool
     let action: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(isPrimary ? Color.accentColor : Color.secondary)
-                    .frame(width: 28)
+                    .font(.system(size: 17))
+                    .foregroundStyle(theme.foreground.opacity(0.75))
+                    .frame(width: 24)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.foreground)
                     Text(subtitle)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.mutedForeground)
                 }
 
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isPrimary ? Color.accentColor.opacity(0.1) : Color.primary.opacity(0.04))
+                    .fill(theme.foreground.opacity(isHovering && !isDisabled ? 0.07 : 0.035))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isPrimary ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 1)
-            )
+            .contentShape(Rectangle())
+            .animation(.easeInOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
+        .opacity(isDisabled ? 0.5 : 1)
+        .onHover { isHovering = $0 }
     }
 }

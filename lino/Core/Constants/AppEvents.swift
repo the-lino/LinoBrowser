@@ -20,6 +20,7 @@ extension Notification.Name {
     static let previousTab = Notification.Name("PreviousTab")
     static let toggleToolbar = Notification.Name("ToggleToolbar")
     static let selectTabAtIndex = Notification.Name("SelectTabAtIndex") // userInfo: ["index": Int]
+    static let debugPasswordAutofill = Notification.Name("DebugPasswordAutofill") // userInfo: ["kind": String]
 
     // Per-window settings/events
     static let setAppearance = Notification.Name("SetAppearance") // userInfo: ["appearance": String]

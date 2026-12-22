@@ -261,6 +261,17 @@ final class WindowServicesHost: ObservableObject {
                 }
             }
         }
+        #if DEBUG
+            observe(.debugPasswordAutofill) { [weak self] note in
+                Task { @MainActor [weak self] in
+                    guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow,
+                          let tab = self.tabManager.activeTab,
+                          let kind = note.userInfo?["kind"] as? String
+                    else { return }
+                    PasswordAutofillCoordinator.presentDebugPreview(kind, on: tab)
+                }
+            }
+        #endif
         observe(.openURL) { [weak self] note in
             Task { @MainActor [weak self] in
                 guard let self else { return }

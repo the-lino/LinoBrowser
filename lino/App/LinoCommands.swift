@@ -212,6 +212,33 @@ struct LinoCommands: Commands {
                 )
                 openWindow(id: "settings")
             }
+
+            #if DEBUG
+                Divider()
+                Menu("Debug: Passkey Prompt" as String) {
+                    Button("Sign In (Phone QR)" as String) {
+                        PasskeyPromptCoordinator.shared.presentDebugPreview(.phoneQR)
+                    }
+                    .keyboardShortcut("p", modifiers: [.command, .option, .control])
+                    Button("Create Passkey" as String) {
+                        PasskeyPromptCoordinator.shared.presentDebugPreview(.chooseCreate)
+                    }
+                    Button("Choose Saved Passkey" as String) {
+                        PasskeyPromptCoordinator.shared.presentDebugPreview(
+                            .chooseLocalGet(PasskeyPromptCoordinator.debugPreviewCandidates)
+                        )
+                    }
+                }
+                Menu("Debug: Password Autofill" as String) {
+                    Button("Fill Suggestions" as String) { postDebugPasswordAutofill("fill") }
+                        .keyboardShortcut("o", modifiers: [.command, .option, .control])
+                    Button("Generated Password" as String) { postDebugPasswordAutofill("generate") }
+                    Button("Save Password" as String) { postDebugPasswordAutofill("save") }
+                        .keyboardShortcut("s", modifiers: [.command, .option, .control])
+                    Button("Update Password" as String) { postDebugPasswordAutofill("update") }
+                    Button("Save on Insecure Page" as String) { postDebugPasswordAutofill("insecure") }
+                }
+            #endif
         }
 
         CommandGroup(replacing: .appInfo) {
@@ -240,6 +267,12 @@ struct LinoCommands: Commands {
     }
 
     // MARK: - Utility Helpers
+
+    #if DEBUG
+        private func postDebugPasswordAutofill(_ kind: String) {
+            NotificationCenter.default.post(name: .debugPasswordAutofill, object: NSApp.keyWindow, userInfo: ["kind": kind])
+        }
+    #endif
 
     private func isAuxiliaryWindow(_ window: NSWindow) -> Bool {
         let auxiliaryTitles = [

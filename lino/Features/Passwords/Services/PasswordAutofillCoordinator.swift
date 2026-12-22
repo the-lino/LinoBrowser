@@ -731,6 +731,59 @@ final class PasswordAutofillCoordinator {
         return min(max(selectionIndex, 0), suggestionCount - 1)
     }
 
+    // MARK: - Debug Preview
+
+    #if DEBUG
+        /// Fills the active tab with fake example.com state so the autofill UI can be inspected without a real form.
+        @MainActor
+        static func presentDebugPreview(_ kind: String, on tab: Tab) {
+            let host = "example.com"
+            switch kind {
+            case "save", "update", "insecure":
+                tab.pendingPasswordSave = PendingPasswordSaveState(
+                    pageURL: URL(string: kind == "insecure" ? "http://\(host)/login" : "https://\(host)/login")!,
+                    normalizedHost: host,
+                    username: "alice@example.com",
+                    password: "correct-horse-battery",
+                    isUpdate: kind == "update",
+                    isInsecurePage: kind == "insecure",
+                    existingEntryID: nil
+                )
+                tab.isPasswordSavePopoverPresented = true
+            default:
+                let isSignup = kind == "generate"
+                let focus = PasswordBridgeFocusPayload(
+                    fieldID: "debug-\(UUID().uuidString)",
+                    hostname: host,
+                    action: isSignup ? .createAccount : .login,
+                    fieldKind: .password,
+                    usernameFieldID: nil,
+                    passwordFieldIDs: [],
+                    rect: PasswordBridgeRect(originX: 80, originY: 160, width: 280, height: 36)
+                )
+                let entries = ["alice@example.com", "bob@example.com"].map {
+                    SavedPasswordSummary(
+                        metadata: SavedPasswordMetadata(
+                            id: "debug-\($0)",
+                            origin: "https://\(host)",
+                            host: host,
+                            username: $0,
+                            createdAt: Date(),
+                            updatedAt: Date()
+                        ),
+                        persistentReference: Data()
+                    )
+                }
+                tab.passwordOverlayState = resolveSuggestions(
+                    for: focus,
+                    matchingEntries: entries,
+                    emailSuggestions: [],
+                    generatedPassword: isSignup ? "Xk7pQ2-vLm9tR-w4zHs8" : nil
+                )
+            }
+        }
+    #endif
+
     // MARK: - Pure Helpers (Preserved for Unit Testing)
 
     static func savePromptDetails(
