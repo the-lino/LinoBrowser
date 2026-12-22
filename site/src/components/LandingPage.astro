@@ -1,0 +1,250 @@
+---
+import Base from '../layouts/Base.astro';
+import { copy, LINKS, type Locale } from '../i18n/content';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = copy[locale];
+const docsHref = locale === 'zh' ? '/zh/docs/' : '/docs/';
+---
+
+<Base locale={locale} page="home">
+  <section class="hero">
+    <div class="container">
+      <div class="hero-top enter">
+        <div>
+          <p class="hero-meta">
+            <span class="route-dot" aria-hidden="true"></span>
+            <span>{t.hero.meta}</span>
+          </p>
+          <h1>{t.hero.title}</h1>
+        </div>
+
+        <div class="hero-aside">
+          <p class="hero-subtitle">{t.hero.subtitle}</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href={LINKS.armDmg}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+              <span>
+                {t.hero.downloadArm}
+                <span class="btn-meta">{t.hero.downloadArmMeta}</span>
+              </span>
+            </a>
+            <a class="btn btn-secondary" href={LINKS.intelDmg}>
+              <span>
+                {t.hero.downloadIntel}
+                <span class="btn-meta">{t.hero.downloadIntelMeta}</span>
+              </span>
+            </a>
+          </div>
+          <p class="hero-req">
+            {t.hero.requirement} · <a href={docsHref}>{t.hero.docsLink}</a>
+          </p>
+        </div>
+      </div>
+
+      <div class="window-wrap enter enter-delay" aria-hidden="true">
+        <div class="window">
+          <div class="window-bar">
+            <div class="traffic-lights">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="url-bar">
+              <span class="url-bar-text">{t.hero.preview.urlText}</span>
+            </div>
+            <div class="proxy-trigger">
+              <span class="route-dot"></span>
+              <span>{t.hero.preview.proxyLabel}</span>
+            </div>
+          </div>
+
+          <div class="window-body">
+            <aside class="window-sidebar">
+              <div class="space-switch">
+                <span class="space-tab is-active">{t.hero.preview.spaceWork}</span>
+                <span class="space-tab">{t.hero.preview.spacePersonal}</span>
+                <span class="space-tab">{t.hero.preview.spaceResearch}</span>
+              </div>
+
+              <div class="sidebar-group">
+                <div class="sidebar-heading">{t.hero.preview.pinned}</div>
+                <div class="sidebar-row is-active">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <path d="M9 4v16" />
+                  </svg>
+                  <span>{t.hero.preview.activeTab}</span>
+                </div>
+                {t.hero.preview.tabs.map((tab) => (
+                  <div class="sidebar-row">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M3 12h18" />
+                    </svg>
+                    <span>{tab}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div class="sidebar-env">{t.hero.preview.envSummary}</div>
+            </aside>
+
+            <div class="window-stage">
+              <div class="stage-copy">
+                <div class="stage-mascot">
+                  <svg viewBox="0 0 1024 1024" fill="currentColor">
+                    <path fill-rule="evenodd" clip-rule="evenodd" d="M 893.76,51.09 C 956.42,28.00 996.00,67.58 972.91,130.24 C 871.50,416.35 772.55,704.94 690.10,902.83 C 651.35,996.00 549.93,985.28 526.84,884.69 C 501.28,766.78 512.82,634.86 450.98,573.02 C 389.14,511.18 257.22,522.72 139.31,497.16 C 38.72,474.07 28.00,372.65 121.17,333.90 C 319.06,251.45 607.65,152.50 893.76,51.09 Z M 512.94,445.68 A 46.00,46.00 0 1,0 420.94,445.68 A 46.00,46.00 0 1,0 512.94,445.68 Z M 790.65,355.45 A 46.00,46.00 0 1,0 698.65,355.45 A 46.00,46.00 0 1,0 790.65,355.45 Z M 582.16,450.07 L 585.20,451.55 L 588.23,452.89 L 591.25,454.07 L 594.26,455.10 L 597.26,455.97 L 600.26,456.67 L 603.25,457.21 L 606.24,457.57 L 609.22,457.75 L 612.18,457.74 L 615.12,457.54 L 618.03,457.14 L 620.90,456.53 L 623.72,455.73 L 626.47,454.72 L 629.14,453.53 L 631.73,452.14 L 634.23,450.58 L 636.64,448.84 L 638.94,446.95 L 641.14,444.90 L 643.25,442.71 L 645.26,440.37 L 647.18,437.90 L 649.01,435.30 L 650.76,432.57 L 652.42,429.71 L 654.01,426.72 A 11.00,11.00 0 0,0 634.41,416.74 L 633.20,419.00 L 631.98,421.11 L 630.74,423.05 L 629.48,424.83 L 628.23,426.45 L 626.97,427.91 L 625.70,429.23 L 624.45,430.40 L 623.20,431.43 L 621.95,432.33 L 620.70,433.11 L 619.45,433.77 L 618.20,434.34 L 616.92,434.80 L 615.61,435.18 L 614.26,435.46 L 612.86,435.66 L 611.39,435.76 L 609.85,435.76 L 608.23,435.66 L 606.53,435.46 L 604.74,435.14 L 602.86,434.69 L 600.89,434.12 L 598.83,433.42 L 596.68,432.58 L 594.45,431.59 L 592.14,430.47 A 11.00,11.00 0 0,0 582.16,450.07 Z" />
+                  </svg>
+                </div>
+                <span class="stage-eyebrow">{t.hero.preview.pageEyebrow}</span>
+                <h2>{t.hero.preview.pageTitle}</h2>
+                <p>{t.hero.preview.pageBody}</p>
+                <div class="stage-meta">
+                  <span>{t.hero.preview.statusAdblock}</span>
+                  <span>{t.hero.preview.statusWebrtc}</span>
+                  <span>{t.hero.preview.statusEngine}</span>
+                </div>
+              </div>
+
+              <div class="route-popover">
+                <div class="route-popover-head">
+                  <span>{t.hero.preview.menuTitle}</span>
+                  <span class="mono">{t.hero.preview.menuMeta}</span>
+                </div>
+                <div class="route-list">
+                  {t.hero.preview.routes.map((route) => (
+                    <div class={`route-row ${route.active ? 'is-active' : ''}`}>
+                      <span class="route-row-dot-slot">
+                        {route.active && <span class="route-dot"></span>}
+                      </span>
+                      <div>
+                        <div class="route-row-name">{route.name}</div>
+                        <div class="route-row-sub">{route.region}</div>
+                      </div>
+                      <span class="route-latency">{route.latency}</span>
+                    </div>
+                  ))}
+                </div>
+                <div class="route-popover-foot">{t.hero.preview.bypassLabel}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="container">
+      <div class="section-head">
+        <h2>{t.features.heading}</h2>
+        <p>{t.features.subheading}</p>
+      </div>
+
+      <div class="features-lead">
+        {t.features.lead.map((item, idx) => (
+          <article class="lead-card">
+            <span class="mono">
+              {idx === 0 && <span class="route-dot" aria-hidden="true"></span>}
+              <span>{item.meta}</span>
+            </span>
+            <h3>{item.title}</h3>
+            <p>{item.body}</p>
+          </article>
+        ))}
+      </div>
+
+      <div class="features-index">
+        {t.features.secondary.map((item) => (
+          <article class="index-item">
+            <span class="mono">{item.meta}</span>
+            <h3>{item.title}</h3>
+            <p>{item.body}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="container">
+      <div class="section-head">
+        <h2>{t.install.heading}</h2>
+        <p>{t.install.subheading}</p>
+      </div>
+      <div class="steps">
+        {t.install.steps.map((step, i) => (
+          <div class="step">
+            <div class="step-num">0{i + 1}</div>
+            <div>
+              <h3>{step.title}</h3>
+              <p>{step.body}</p>
+              {step.code && (
+                <div class="code-block">
+                  <pre><code>{step.code}</code></pre>
+                  <button
+                    class="copy-btn"
+                    type="button"
+                    data-copy={step.code}
+                    data-label={t.install.copy}
+                    data-copied={t.install.copied}
+                  >
+                    {t.install.copy}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p class="install-note">{t.install.note}</p>
+    </div>
+  </section>
+
+  <section class="section" id="release">
+    <div class="container">
+      <div class="section-head">
+        <span class="release-meta">{t.release.label} · {t.release.version}</span>
+        <h2>{t.release.heading}</h2>
+      </div>
+      <ul class="release-list">
+        {t.release.items.map((item) => (
+          <li>
+            <strong>{item.title}</strong>
+            <span>{item.body}</span>
+          </li>
+        ))}
+      </ul>
+      <a class="inline-link" href={LINKS.releases} target="_blank" rel="noreferrer">
+        {t.release.notesLink}
+      </a>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <div class="cta-band">
+        <div>
+          <h2>{t.openSource.heading}</h2>
+          <p>{t.openSource.body}</p>
+          <p class="credits">{t.openSource.credits}</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-primary" href={LINKS.repo} target="_blank" rel="noreferrer">
+            {t.openSource.githubCta}
+          </a>
+          <a class="btn btn-secondary" href={`${docsHref}#build`}>
+            {t.openSource.docsCta}
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+</Base>
