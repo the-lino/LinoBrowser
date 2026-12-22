@@ -1,0 +1,44 @@
+---
+import { copy, type Locale } from '../i18n/content';
+import { withBase } from '../lib/paths';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = copy[locale];
+---
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-top">
+      <div class="footer-brand-col">
+        <div class="footer-brand">
+          <img
+            class="footer-logo-svg"
+            src={withBase('/assets/lino-arrow.svg')}
+            alt=""
+            width="24"
+            height="24"
+            aria-hidden="true"
+          />
+          <span>Lino</span>
+        </div>
+        <p class="footer-desc">{t.footer.description}</p>
+      </div>
+
+      <div class="footer-links">
+        {t.footer.links.map((link) => (
+          <a href={link.href} target="_blank" rel="noreferrer">
+            {link.label}
+          </a>
+        ))}
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <p class="footer-license">{t.footer.licenseLine}</p>
+    </div>
+  </div>
+</footer>

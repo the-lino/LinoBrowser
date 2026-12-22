@@ -1,5 +1,11 @@
 ---
+import Base from '../../layouts/Base.astro';
 import LandingPage from '../../components/LandingPage.astro';
+import { getLatestRelease } from '../../lib/release';
+
+const release = await getLatestRelease();
 ---
 
-<LandingPage locale="zh" />
+<Base locale="zh" release={release}>
+  <LandingPage locale="zh" release={release} />
+</Base>
