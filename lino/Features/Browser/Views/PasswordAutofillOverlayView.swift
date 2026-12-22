@@ -5,9 +5,12 @@ struct PasswordAutofillOverlayView: View {
     let overlay: PasswordAutofillOverlayState
     let tab: Tab
 
-    private let overlayWidth: CGFloat = 320
-    private let cornerRadius: CGFloat = 18
+    private let overlayWidth: CGFloat = 300
+    private let cornerRadius: CGFloat = 12
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isManagePasswordsHovered = false
+
+    private var theme: Theme { Theme(colorScheme: colorScheme) }
 
     private var scaledFocusRect: CGRect {
         let zoom = max(tab.browserPage?.pageZoom ?? 1.0, 0.01)
@@ -22,13 +25,13 @@ struct PasswordAutofillOverlayView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let estimatedHeight: CGFloat = CGFloat(max(1, overlay.suggestions.count)) * 54 + 52
+            let estimatedHeight: CGFloat = CGFloat(max(1, overlay.suggestions.count)) * 34 + 52
             let clampedX = min(
                 max(12, scaledFocusRect.minX),
                 max(12, proxy.size.width - overlayWidth - 12)
             )
-            let belowY = scaledFocusRect.maxY + 8
-            let aboveY = max(12, scaledFocusRect.minY - estimatedHeight - 8)
+            let belowY = scaledFocusRect.maxY + 6
+            let aboveY = max(12, scaledFocusRect.minY - estimatedHeight - 6)
             let clampedY = (belowY + estimatedHeight <= proxy.size.height - 12) ? belowY : aboveY
 
             content
@@ -36,33 +39,33 @@ struct PasswordAutofillOverlayView: View {
                 .background {
                     ZStack {
                         InteractiveHitRegion()
-                        BlurEffectView(material: .popover, blendingMode: .withinWindow)
-                        Color(nsColor: .windowBackgroundColor).opacity(0.5)
+                        theme.popoverBackground
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 1)
+                        .stroke(theme.border, lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.12), radius: 20, x: 0, y: 8)
+                .shadow(color: .black.opacity(0.16), radius: 16, x: 0, y: 6)
                 .offset(x: clampedX, y: clampedY)
                 .allowsHitTesting(true)
         }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             if overlay.suggestions.isEmpty {
                 Text("No autofill suggestions available.")
-                    .font(.caption)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.mutedForeground)
+                    .padding(8)
             } else {
                 ForEach(Array(overlay.suggestions.enumerated()), id: \.element.id) { index, suggestion in
                     PasswordSuggestionButton(
                         host: suggestion.host,
                         isSelected: overlay.selectedSuggestionIndex == index,
-                        accessorySymbolName: suggestion.accessorySymbolName
+                        theme: theme
                     ) {
                         activate(suggestion)
                     } onHoverChanged: { isHovering in
@@ -74,59 +77,73 @@ struct PasswordAutofillOverlayView: View {
                     }
                 }
             }
-            VStack {}.frame(height: 2)
-            Divider()
 
-            Button("Manage Passwords") {
+            Divider()
+                .opacity(0.45)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+
+            Button {
                 tab.passwordCoordinator?.openPasswordsManager()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "key.viewfinder")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.foreground.opacity(0.75))
+                        .frame(width: 16, alignment: .center)
+                    Text("Manage Passwords")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.foreground)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(theme.foreground.opacity(isManagePasswordsHovered ? 0.08 : 0))
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .labelColor).opacity(isManagePasswordsHovered ? 0.06 : 0))
-            )
-            .onHover { isHovering in
-                isManagePasswordsHovered = isHovering
-            }
+            .onHover { isManagePasswordsHovered = $0 }
         }
-        .padding(8)
+        .padding(6)
     }
 
     @ViewBuilder
     private func suggestionContent(for suggestion: PasswordAutofillSuggestion) -> some View {
         switch suggestion {
         case let .generatedPassword(_, password):
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Use Strong Password")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                Text(password)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                    .lineLimit(1)
-            }
+            suggestionText(
+                title: Text("Use Strong Password"),
+                subtitle: Text(password).font(.system(size: 11, design: .monospaced))
+            )
         case let .savedCredential(entry):
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.displayUsername)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                Text(entry.host)
-                    .font(.caption)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-            }
+            // Only repeat the host when it differs from the page, e.g. a credential saved on a sibling subdomain.
+            suggestionText(
+                title: Text(entry.displayUsername),
+                subtitle: entry.host == overlay.focus.hostname ? nil : Text(entry.host)
+            )
         case let .email(suggestion):
-            VStack(alignment: .leading, spacing: 2) {
-                Text(suggestion.email)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                Text("Use email from \(suggestion.host)")
-                    .font(.caption)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            suggestionText(
+                title: Text(suggestion.email),
+                subtitle: Text("Use email from \(suggestion.host)")
+            )
+        }
+    }
+
+    private func suggestionText(title: Text, subtitle: Text?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            title
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let subtitle {
+                subtitle
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
+                    .lineLimit(1)
             }
         }
     }
@@ -139,19 +156,6 @@ struct PasswordAutofillOverlayView: View {
             tab.passwordCoordinator?.autofill(entry, for: overlay)
         case let .email(emailSuggestion):
             tab.passwordCoordinator?.fillEmailSuggestion(emailSuggestion, for: overlay)
-        }
-    }
-}
-
-private extension PasswordAutofillSuggestion {
-    var accessorySymbolName: String {
-        switch self {
-        case .generatedPassword:
-            return "key.horizontal.fill"
-        case .savedCredential:
-            return "key.fill"
-        case .email:
-            return "at"
         }
     }
 }
@@ -226,35 +230,29 @@ struct PasswordAutofillTriggerView: View {
 private struct PasswordSuggestionButton<Content: View>: View {
     let host: String
     let isSelected: Bool
-    let accessorySymbolName: String
+    let theme: Theme
     let action: () -> Void
     let onHoverChanged: (Bool) -> Void
     @ViewBuilder let content: () -> Content
 
-    @State private var isHovering = false
-
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                SiteFaviconView(host: host, size: 18)
+            HStack(spacing: 8) {
+                SiteFaviconView(host: host, size: 16, cornerRadius: 4)
                 content()
                 Spacer(minLength: 0)
-                Image(systemName: accessorySymbolName)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                    .opacity(isHovering || isSelected ? 1 : 0.3)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(isHovering || isSelected ? 1 : 0))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(theme.foreground.opacity(isSelected ? 0.08 : 0))
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovering in
-            self.isHovering = isHovering
-            onHoverChanged(isHovering)
-        }
+        .onHover { onHoverChanged($0) }
     }
 }
 
