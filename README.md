@@ -10,7 +10,7 @@
 </div>
 <br/>
 <p align="center">
-  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.2.0/brightgreen" alt="Release v1.2.0"></a>
+  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.4.0/brightgreen" alt="Release v1.4.0"></a>
   <a href="https://www.apple.com/macos/"><img src="https://badgen.net/badge/macOS/15+/blue" alt="macOS 15+"></a>
   <a href="https://developer.apple.com/xcode/"><img src="https://badgen.net/badge/Xcode/26+/blue" alt="Xcode 26+"></a>
   <a href="https://swift.org"><img src="https://badgen.net/badge/Swift/5.9/orange" alt="Swift 5.9"></a>
@@ -24,7 +24,7 @@ Lino Browser is a macOS browser built with SwiftUI, AppKit, and WebKit. The proj
 - Download: [Latest Release (DMG)](https://github.com/the-lino/LinoBrowser/releases/latest)
 - Repository: [the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
 - Organization: [the-lino](https://github.com/the-lino)
-- Current version: `1.2.0`
+- Current version: `1.4.0`
 - Platform: macOS 15 or later (Apple Silicon & Intel)
 
 ## Download & Installation
@@ -47,14 +47,14 @@ Lino Browser is a macOS browser built with SwiftUI, AppKit, and WebKit. The proj
 
 - Native macOS UI (SwiftUI + AppKit) and WebKit-based browsing
 - Space isolation with sidebar tabs, favorites, and pinned tabs
-- Per-Space proxy / tunnel routing powered by embedded `sing-box` (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP/SOCKS5)
-- Per-Space browser environment & fingerprint isolation (device presets, timezone, language, font isolation, WebRTC IP leak protection)
+- Per-Space proxy / tunnel routing powered by embedded `sing-box` (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP/SOCKS5, custom nodes, proxy chains, and bypass rules)
+- Per-Space browser environment & fingerprint isolation (device presets, timezone, language, font isolation, WebRTC IP leak protection — decoupled from proxy selection)
 - Built-in ad blocking & privacy protections (AdGuard / EasyList filters, scriptlets, cosmetic rules)
 - Built-in AI agent interface (`lino-agent` CLI & stdio MCP bridge)
 - Search engine customization, URL suggestions, and quick launcher
 - Bookmark, history, and browser data import
-- Downloads, find in page, Touch ID passkeys, passwords, and autofill
-- Media playback, floating player, and Picture in Picture
+- Downloads, find in page, native passkeys (Touch ID & hybrid phone QR), passwords, and autofill
+- Media playback, floating player, Picture in Picture, and RAM-scaled background tab reclamation
 - In-app Sparkle 2 EdDSA-verified delta auto-updates
 
 ## Quick Start
@@ -77,6 +77,7 @@ The setup script installs required tooling via Homebrew and regenerates the Xcod
 - Run tests in Xcode with `Product > Test` or via `xcodebuild test -scheme lino -destination "platform=macOS"`
 - Unsigned (ad-hoc) releases with Sparkle 2 delta auto-updates run via GitHub Actions (`.github/workflows/release.yml`) and `./scripts/build-unsigned.sh`. See [docs/release-and-auto-update.md](docs/release-and-auto-update.md).
 - Developer ID signed & notarized packaging uses `./scripts/build.sh` and requires local signing credentials from `.env`. See `.env.example`.
+- Official website source lives on the standalone `website` branch (Astro 5 static site deployed via Cloudflare Pages)
 - Engineering docs and documentation rules: [docs/README.md](docs/README.md)
 
 ## License

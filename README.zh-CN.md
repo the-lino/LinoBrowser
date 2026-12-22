@@ -10,7 +10,7 @@
 </div>
 <br/>
 <p align="center">
-  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.2.0/brightgreen" alt="Release v1.2.0"></a>
+  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.4.0/brightgreen" alt="Release v1.4.0"></a>
   <a href="https://www.apple.com/macos/"><img src="https://badgen.net/badge/macOS/15+/blue" alt="macOS 15+"></a>
   <a href="https://developer.apple.com/xcode/"><img src="https://badgen.net/badge/Xcode/26+/blue" alt="Xcode 26+"></a>
   <a href="https://swift.org"><img src="https://badgen.net/badge/Swift/5.9/orange" alt="Swift 5.9"></a>
@@ -24,7 +24,7 @@ Lino Browser 是一款使用 SwiftUI、AppKit 和 WebKit 构建的 macOS 浏览�
 - 下载：[最新正式版（DMG）](https://github.com/the-lino/LinoBrowser/releases/latest)
 - 仓库：[the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
 - 组织：[the-lino](https://github.com/the-lino)
-- 当前版本：`1.2.0`
+- 当前版本：`1.4.0`
 - 平台：macOS 15 及以上（支持 Apple Silicon 与 Intel）
 
 ## 下载与安装
@@ -47,14 +47,14 @@ Lino Browser 是一款使用 SwiftUI、AppKit 和 WebKit 构建的 macOS 浏览�
 
 - 原生 macOS 界面（SwiftUI + AppKit）与基于 WebKit 的浏览体验
 - Space 隔离、侧边栏标签页、收藏标签与固定标签
-- 按 Space 独立配置内置代理 / 隧道（内嵌 `sing-box`，支持 Shadowsocks、VMess、VLESS、Trojan、Hysteria2、HTTP/SOCKS5）
-- 按 Space 独立配置浏览器环境与指纹隔离（设备预设、时区、语言、字体隔离与 WebRTC 防泄露）
+- 按 Space 独立配置内置代理 / 隧道（内嵌 `sing-box`，支持 Shadowsocks、VMess、VLESS、Trojan、Hysteria2、HTTP/SOCKS5、自定义节点、代理链与绕过规则）
+- 按 Space 独立配置浏览器环境与指纹隔离（设备预设、时区、语言、字体隔离与 WebRTC 防泄露，与代理选择解耦）
 - 内置广告拦截与隐私保护（AdGuard / EasyList 规则、Scriptlets 与元素隐藏）
 - 内置 AI Agent 浏览器控制接口（`lino-agent` CLI 与 stdio MCP 服务）
 - 搜索引擎自定义、地址建议与快速启动器
 - 书签、历史记录与主流浏览器数据导入
-- 下载管理、页内查找、Touch ID 通行密钥（Passkeys）、密码管理与自动填充
-- 媒体播放、悬浮播放器与画中画
+- 下载管理、页内查找、原生通行密钥（Touch ID 与手机扫码混合传输）、密码管理与自动填充
+- 媒体播放、悬浮播放器、画中画与按内存大小自动回收后台标签页
 - 应用内 Sparkle 2 EdDSA 签名校验与二进制增量自动更新
 
 ## 快速开始
@@ -77,6 +77,7 @@ open Lino.xcodeproj
 - 在 Xcode 中通过 `Product > Test` 运行测试，或使用 `xcodebuild test -scheme lino -destination "platform=macOS"`
 - 无签名（ad-hoc）自动发布与 Sparkle 2 增量更新通过 GitHub Actions（`.github/workflows/release.yml`）及 `./scripts/build-unsigned.sh` 完成，详见 [docs/release-and-auto-update.md](docs/release-and-auto-update.md)。
 - Apple Developer ID 签名与公证打包使用 `./scripts/build.sh`，需要 `.env` 中的本地签名配置。参见 `.env.example`。
+- 官网源码独立维护在 `website` 分支（Astro 5 静态站，由 Cloudflare Pages 构建部署）
 - 工程文档索引与文档规则：[docs/README.md](docs/README.md)
 
 ## 许可证

@@ -8,6 +8,7 @@
 | [release-and-auto-update.md](release-and-auto-update.md) | 无签名发布、Sparkle 2 增量更新、EdDSA 密钥 | 改发布脚本、CI、Sparkle、`Info.plist`、entitlements 前 |
 | [webkit-content-perf.md](webkit-content-perf.md) | WebKit 内容进程性能、滚动/内存与点击路径不变量 | 改 `WKWebView`/`BrowserPage`、`LinoBrowserScripts`、AdBlock 注入、自动填充、环境脚本、多标签内存前 |
 | [release-notes/](release-notes/) | Sparkle 更新弹窗的中英文更新说明 | 发版时 |
+| `website` 分支 `README.md` | 官网源码（Astro 5）、本地预览、Cloudflare Pages 构建与 Release 自动同步 | 修改或部署官网时 |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 第三方许可证声明 | 新增/升级依赖时 |
 
 ## 规则
