@@ -444,6 +444,17 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             """, arguments: ["src": "postMessage(\(probe));"], in: nil, contentWorld: .page) as? String
         XCTAssertEqual(worker, expected)
 
+        let moduleWorker = try await webView.callAsyncJavaScript("""
+            const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+            return await new Promise((resolve) => {
+                const w = new Worker(url, { type: 'module' });
+                w.onmessage = (e) => resolve(e.data);
+                w.onerror = (e) => resolve('error:' + e.message);
+                setTimeout(() => resolve('timeout'), 5000);
+            });
+            """, arguments: ["src": "postMessage(\(probe));"], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(moduleWorker, expected)
+
         let shared = try await webView.callAsyncJavaScript("""
             const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
             return await new Promise((resolve) => {

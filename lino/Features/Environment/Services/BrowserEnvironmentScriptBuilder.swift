@@ -1401,13 +1401,10 @@ enum BrowserEnvironmentScriptBuilder {
                                             return Reflect.construct(t, args, target(nt));
                                         }
                                         let blobParts;
-                                        let extraBlobURL = null;
-                                        if (origBlob && !isModule) {
-                                            // Inline the source Blob directly so empty MIME (`type: ""`) and immediate revoke both work.
+                                        if (origBlob) {
+                                            // Inline the source Blob directly so empty MIME (`type: ""`) and immediate revoke both work;
+                                            // modules too, since `import(blob:)` inside the worker is blocked by page CSP script-src (x.com chat).
                                             blobParts = [ensureBootHead() + href + ',true);})();\\n', origBlob];
-                                        } else if (origBlob && isModule) {
-                                            extraBlobURL = origCreateObjectURL.call(win.URL, new win.Blob([origBlob], { type: 'text/javascript' }));
-                                            blobParts = [buildWorkerBootstrap(JSON.stringify(extraBlobURL), true, null)];
                                         } else {
                                             blobParts = [buildWorkerBootstrap(href, isModule, readyChannel)];
                                         }
@@ -1416,7 +1413,6 @@ enum BrowserEnvironmentScriptBuilder {
                                         const inner = Reflect.construct(t, [blobURL].concat(rest), target(nt));
                                         win.setTimeout(() => {
                                             try { win.URL.revokeObjectURL(blobURL); } catch (_) {}
-                                            if (extraBlobURL) { try { win.URL.revokeObjectURL(extraBlobURL); } catch (_) {} }
                                         }, 60000);
                                         if (!needsHttpCspGuard) {
                                             return inner;
