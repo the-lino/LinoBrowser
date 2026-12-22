@@ -1,0 +1,63 @@
+---
+import Base from '../layouts/Base.astro';
+import { copy, type Locale } from '../i18n/content';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = copy[locale];
+const homeHref = locale === 'zh' ? '/zh/' : '/';
+---
+
+<Base locale={locale} page="docs">
+  <div class="container docs-layout">
+    <aside class="docs-toc" aria-label={t.docs.onThisPage}>
+      <p>{t.docs.onThisPage}</p>
+      <ul>
+        {t.docs.sections.map((section) => (
+          <li><a href={`#${section.id}`}>{section.title}</a></li>
+        ))}
+      </ul>
+    </aside>
+
+    <article class="docs-article">
+      <a class="back-link" href={homeHref}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 12H5" />
+          <path d="m12 19-7-7 7-7" />
+        </svg>
+        <span>{t.docs.backHome}</span>
+      </a>
+      <h1>{t.docs.heading}</h1>
+      <p class="docs-lead">{t.docs.subheading}</p>
+
+      {t.docs.sections.map((section) => (
+        <section class="docs-section" id={section.id}>
+          <h2>{section.title}</h2>
+          {section.paragraphs.map((p) => <p>{p}</p>)}
+          {section.bullets && (
+            <ul>
+              {section.bullets.map((b) => <li>{b}</li>)}
+            </ul>
+          )}
+          {section.code && (
+            <div class="code-block">
+              <pre><code>{section.code.content}</code></pre>
+              <button
+                class="copy-btn"
+                type="button"
+                data-copy={section.code.content}
+                data-label={t.install.copy}
+                data-copied={t.install.copied}
+              >
+                {t.install.copy}
+              </button>
+            </div>
+          )}
+        </section>
+      ))}
+    </article>
+  </div>
+</Base>

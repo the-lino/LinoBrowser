@@ -1,0 +1,251 @@
+---
+import '../styles/global.css';
+import { copy, LINKS, type Locale } from '../i18n/content';
+
+interface Props {
+  locale: Locale;
+  page: 'home' | 'docs';
+}
+
+const { locale, page } = Astro.props;
+const t = copy[locale];
+const homeHref = locale === 'zh' ? '/zh/' : '/';
+const docsHref = locale === 'zh' ? '/zh/docs/' : '/docs/';
+const title = page === 'home' ? t.meta.homeTitle : t.meta.docsTitle;
+const description = page === 'home' ? t.meta.homeDescription : t.meta.docsDescription;
+const htmlLang = locale === 'zh' ? 'zh-Hans' : 'en';
+const altLangHref =
+  page === 'docs'
+    ? locale === 'zh'
+      ? '/docs/'
+      : '/zh/docs/'
+    : t.nav.langHref;
+---
+
+<!doctype html>
+<html lang={htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      try {
+        var s = localStorage.getItem('color-scheme');
+        if (s === 'light' || s === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = s;
+        }
+      } catch (e) {}
+    </script>
+    {page === 'home' && locale === 'en' && (
+      <script is:inline>
+        try {
+          if (!localStorage.getItem('lino-lang')) {
+            var lang = (navigator.language || '').toLowerCase();
+            if (lang.startsWith('zh')) {
+              localStorage.setItem('lino-lang', 'zh');
+              location.replace('/zh/' + location.hash);
+            }
+          }
+        } catch (e) {}
+      </script>
+    )}
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/icon.png" />
+    <link rel="icon" type="image/png" href="/assets/icon.png" />
+  </head>
+  <body>
+    <header class="site-header" id="site-header">
+      <div class="container header-inner" id="header-inner">
+        <a class="brand" href={homeHref}>
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 1024 1024" fill="currentColor">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M 893.76,51.09 C 956.42,28.00 996.00,67.58 972.91,130.24 C 871.50,416.35 772.55,704.94 690.10,902.83 C 651.35,996.00 549.93,985.28 526.84,884.69 C 501.28,766.78 512.82,634.86 450.98,573.02 C 389.14,511.18 257.22,522.72 139.31,497.16 C 38.72,474.07 28.00,372.65 121.17,333.90 C 319.06,251.45 607.65,152.50 893.76,51.09 Z M 512.94,445.68 A 46.00,46.00 0 1,0 420.94,445.68 A 46.00,46.00 0 1,0 512.94,445.68 Z M 790.65,355.45 A 46.00,46.00 0 1,0 698.65,355.45 A 46.00,46.00 0 1,0 790.65,355.45 Z M 582.16,450.07 L 585.20,451.55 L 588.23,452.89 L 591.25,454.07 L 594.26,455.10 L 597.26,455.97 L 600.26,456.67 L 603.25,457.21 L 606.24,457.57 L 609.22,457.75 L 612.18,457.74 L 615.12,457.54 L 618.03,457.14 L 620.90,456.53 L 623.72,455.73 L 626.47,454.72 L 629.14,453.53 L 631.73,452.14 L 634.23,450.58 L 636.64,448.84 L 638.94,446.95 L 641.14,444.90 L 643.25,442.71 L 645.26,440.37 L 647.18,437.90 L 649.01,435.30 L 650.76,432.57 L 652.42,429.71 L 654.01,426.72 A 11.00,11.00 0 0,0 634.41,416.74 L 633.20,419.00 L 631.98,421.11 L 630.74,423.05 L 629.48,424.83 L 628.23,426.45 L 626.97,427.91 L 625.70,429.23 L 624.45,430.40 L 623.20,431.43 L 621.95,432.33 L 620.70,433.11 L 619.45,433.77 L 618.20,434.34 L 616.92,434.80 L 615.61,435.18 L 614.26,435.46 L 612.86,435.66 L 611.39,435.76 L 609.85,435.76 L 608.23,435.66 L 606.53,435.46 L 604.74,435.14 L 602.86,434.69 L 600.89,434.12 L 598.83,433.42 L 596.68,432.58 L 594.45,431.59 L 592.14,430.47 A 11.00,11.00 0 0,0 582.16,450.07 Z" />
+            </svg>
+          </span>
+          <span>Lino</span>
+        </a>
+
+        <nav class="site-nav" aria-label={t.nav.label}>
+          <button
+            class="menu-button"
+            type="button"
+            popovertarget="site-menu"
+            popovertargetaction="toggle"
+            aria-controls="site-menu"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span>{t.nav.menu}</span>
+          </button>
+
+          <ul id="site-menu" class="site-menu" popover="auto">
+            <li><a href={`${homeHref}#features`}>{t.nav.features}</a></li>
+            <li><a href={`${homeHref}#install`}>{t.nav.install}</a></li>
+            <li><a href={`${homeHref}#release`}>{t.nav.releases}</a></li>
+            <li><a href={docsHref} aria-current={page === 'docs' ? 'page' : undefined}>{t.nav.docs}</a></li>
+            <li><a href={LINKS.repo} target="_blank" rel="noreferrer">{t.nav.github}</a></li>
+          </ul>
+        </nav>
+
+        <div class="header-actions">
+          <a
+            class="nav-control"
+            href={altLangHref}
+            data-lang-switch={locale === 'zh' ? 'en' : 'zh'}
+          >
+            {t.nav.langSwitch}
+          </a>
+          <button class="icon-btn theme-toggle" type="button" id="theme-toggle">
+            <span class="icon-moon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </span>
+            <span class="icon-sun" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            </span>
+            <span class="visually-hidden label-dark">{t.nav.toDark}</span>
+            <span class="visually-hidden label-light">{t.nav.toLight}</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <slot />
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div>
+          <strong>Lino Browser</strong> · {t.footer.license} · {t.footer.forkNote}
+        </div>
+        <div class="footer-links">
+          {t.footer.links.map((link) => (
+            <a
+              href={link.href}
+              target={link.href.startsWith('http') ? '_blank' : undefined}
+              rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </footer>
+
+    <script is:inline>
+      document.querySelectorAll('[data-lang-switch]').forEach(function (el) {
+        el.addEventListener('click', function () {
+          try {
+            localStorage.setItem('lino-lang', el.getAttribute('data-lang-switch'));
+          } catch (e) {}
+        });
+      });
+
+      document.querySelectorAll('[data-copy]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy');
+          var label = btn.getAttribute('data-label');
+          var copied = btn.getAttribute('data-copied');
+          if (!navigator.clipboard || !text) return;
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = copied;
+            setTimeout(function () { btn.textContent = label; }, 1600);
+          });
+        });
+      });
+
+      (function () {
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var btn = document.getElementById('theme-toggle');
+        var mql = matchMedia('(prefers-color-scheme: dark)');
+
+        function syncFromStorage() {
+          try {
+            var stored = localStorage.getItem('color-scheme');
+            meta.content = stored === 'light' || stored === 'dark' ? stored : 'light dark';
+          } catch (e) {}
+        }
+
+        if (btn && meta) {
+          btn.addEventListener('click', function () {
+            var rendered =
+              meta.content === 'dark' || meta.content === 'light'
+                ? meta.content
+                : mql.matches
+                  ? 'dark'
+                  : 'light';
+            var target = rendered === 'dark' ? 'light' : 'dark';
+            var system = mql.matches ? 'dark' : 'light';
+            try {
+              if (target === system) localStorage.removeItem('color-scheme');
+              else localStorage.setItem('color-scheme', target);
+            } catch (e) {}
+            meta.content = target === system ? 'light dark' : target;
+          });
+        }
+
+        window.addEventListener('storage', function (ev) {
+          if (ev.key === 'color-scheme') syncFromStorage();
+        });
+      })();
+
+      (function () {
+        var header = document.getElementById('site-header');
+        var inner = document.getElementById('header-inner');
+        var menu = document.getElementById('site-menu');
+        if (!header || !inner || !menu) return;
+
+        var lastWidth = 0;
+        var measuring = false;
+
+        function update() {
+          if (measuring) return;
+          var width = header.clientWidth;
+          if (!header.classList.contains('is-wide') && width <= lastWidth && lastWidth !== 0) {
+            return;
+          }
+          measuring = true;
+          lastWidth = width;
+          var wasOpen = false;
+          try {
+            wasOpen = menu.matches(':popover-open');
+          } catch (e) {}
+
+          header.classList.add('is-measuring', 'is-wide');
+          menu.removeAttribute('popover');
+
+          var wide = inner.scrollWidth <= inner.clientWidth;
+          if (!wide) {
+            header.classList.remove('is-wide');
+            menu.setAttribute('popover', 'auto');
+            if (wasOpen && typeof menu.showPopover === 'function') {
+              try { menu.showPopover(); } catch (e) {}
+            }
+          }
+
+          requestAnimationFrame(function () {
+            header.classList.remove('is-measuring');
+            measuring = false;
+          });
+        }
+
+        update();
+        if (typeof ResizeObserver === 'function') {
+          var ro = new ResizeObserver(update);
+          ro.observe(header);
+          ro.observe(menu);
+        }
+      })();
+    </script>
+  </body>
+</html>
