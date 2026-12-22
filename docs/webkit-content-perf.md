@@ -34,7 +34,7 @@ Keep:
 - Throttle / scroll-defer patches; scroll/wheel quiet window only — **no** pointerdown/mousemove/keydown “interact” markers that defer scans on every click.
 - `sanitizeAdvancedRules` stripping unscoped `#?#` / `#$?#` / `#%#` / `#$`.
 - `isPathologicalCSSSelectorRule` dropping `*=` / `^=` / `$=` selectors from injected CSS.
-- Global `css-display-none` scoped to `top-frame` + `document` + `^https?://` in `optimizeSafariRulesJSON` (do **not** coalesce many global selectors into multi-KB strings — that regressed NewsSite).
+- Domain-scoped `css-display-none` rules converted to per-domain URL-trie prefixes (`^[^:]+://+([^:/]+\.)?<domain>[/:]`, `resource-type: ["document"]`), unscoped global `css-display-none` dropped, and non-exact mid-`.*` triggers pruned (after lossless trailing `.*`/`.*$` stripping) in `optimizeSafariRulesJSON`. Keeping `url-filter: "^https?://"` on 5k CSS rules or ~4.5k mid-`.*` rules forces WebKit's `DFABytecodeInterpreter` through 200+ linear `DFACheckpoint` fallback sub-DFAs per subresource load (~120 ms warm / ~1s cold swap stalls on scroll). Also never rewrite `^[^:]+://+` prefixes to `^https?://` — that nearly doubles compiled DFA size (~45 MB → ~79 MB).
 - Early AdBlock scripts skipping non-`http(s)` frames.
 - `isPathologicalAdvancedRule` / `isPathologicalScriptletCall` stripping hot-prototype Proxy hooks (`WeakMap.prototype`, `Map.prototype`, `Set.prototype`, `Object.prototype`, `Array.prototype`, `Element.prototype.replaceChildren`, `Node.prototype.appendChild`, `Node.prototype.insertBefore`, `prevent-requestAnimationFrame`) and hoisted regex compilation / deduplicated bodies in `trusted-replace-outbound-text`.
 - Autofill **loader** eager-boot only on `input[type=password]` (not newsletter email fields) and skipping dedicated challenge hosts (`challenges.cloudflare.com`, `hcaptcha.com`, etc.).
@@ -61,7 +61,7 @@ Keep:
 Keep:
 
 - **No global `wheel` listeners.** Never add `window.addEventListener('wheel', ...)` (even `{ passive: true }`) in `LinoBrowserScripts`, autofill, or AdBlock scripts; global wheel listeners force `Document::updateEventRegions()` rounded-rect math every frame (~40% CPU on mutating pages). Use capture-phase `scroll` instead.
-- **Safari-parity & WebKit rendering prefs** in `BrowserPage.applyPerformancePreferences(to:)`: `_setHiddenPageDOMTimerThrottlingAutoIncreases: true`, `LayerBasedSVGEngineEnabled`, `AcceleratedCompositingForFixedPositionEnabled`, and `ThreadedTimeBasedAnimationsEnabled`. Disabling these brings back `LegacyRenderSVGRoot::layout()` relayout storms (~30% of scroll frames on SVG-heavy feeds), root-layer fixed-position repaints, and ~8% idle CPU from CSS keyframe animations.
+- **Safari-parity & WebKit rendering prefs** in `BrowserPage.applyPerformancePreferences(to:)`: `_setHiddenPageDOMTimerThrottlingAutoIncreases: true`, `AcceleratedCompositingForFixedPositionEnabled`, and `ThreadedTimeBasedAnimationsEnabled`. Keep experimental `LayerBasedSVGEngineEnabled` **off** (Safari default) — enabling it triggers deep `RenderLayer::paintForegroundChildrenForSVG` / `paintSVGEventRegion` / `FEGaussianBlurSoftwareApplier` storms on animated SVG avatars (~17–42% idle CPU and ~2× scroll CPU).
 - **Scroll-deferred `history.replaceState` sync.** `LinoBrowserScripts` defers `replaceState`-only `'listener'` IPC until `scrollingUntil` expires and skips `extractFaviconHref()` DOM queries on `replaceState`; `TabBrowserPageDelegate` debounces same-host SPA URL updates (`2.0s`) so post-number / chat scroll ticks never churn SwiftData/SQLite mid-scroll.
 
 ### 7. Multi-tab memory & database hygiene
@@ -77,14 +77,15 @@ Keep:
 ## Known traps & engine boundaries
 
 - **Chrome `masksToBounds` (do not "fix" via chrome):** `masksToBounds = true` on an **ancestor** of `WKWebView` (e.g. `cardClipView`) blocks WindowServer overlay promotion and makes scrolling/interaction feel soft; it also correlates with large Speedometer drops. If this comes up again, fix it only with an **explicit product request** for chrome changes — not as a silent perf side quest. Prefer measuring whether a content-tax change is the real regression first.
-- **Site-side hydration & WebKit heap ceiling:** Non-virtualized infinite-scroll feeds (e.g. Discourse/`linux.do` at ~400 rows / 20k DOM) still exhibit periodic 0.6–3s site-JS spikes inside Ember/Glimmer `renderRoots` during batch appends and reach ~1.3–1.6 GB WebKit footprint (matching stock Safari). When profiling, separate steady-state scroll frames (`p50` ~17–33 ms) and `LegacyRenderSVG`/`EventRegion`/Turnstile stacks from site-side XHR/Ember hydration spikes.
+- **Cold-swap `WKContentRuleList` DFA trap:** A bloated or `DFACheckpoint`-heavy rule list can feel smooth right after compiling while hot in RAM page cache, then stall for ~1s per scroll batch the next day on an 8 GB Mac once scattered sub-DFA pages are swapped out. Always benchmark rule-list changes across diverse URLs (`DFABytecodeInterpreter::interpret`) rather than one repeated host, and never re-enable experimental `LayerBasedSVGEngineEnabled` (off in Safari).
+- **Site-side hydration & WebKit heap ceiling:** Non-virtualized infinite-scroll feeds (e.g. Discourse/`linux.do` at ~400 rows / 20k DOM) still exhibit periodic 0.6–3s site-JS spikes inside Ember/Glimmer `renderRoots` during batch appends and reach ~1.3–1.6 GB WebKit footprint (matching stock Safari). When profiling, separate steady-state scroll frames (`p50` ~17–33 ms) and `DFABytecodeInterpreter`/`EventRegion`/Turnstile stacks from site-side XHR/Ember hydration spikes.
 
 ## Verification before landing
 
 Run what you touched; for click or content-tax changes run all that apply:
 
-1. `linoTests/BrowserPageHostViewTests` (click routing + feature flags + navigation script checks).
-2. Relevant `linoTests/AdBlockEngineTests` (EventTracker patch, sanitize, optimizeSafariRulesJSON, no `__linoAbInteractUntil` in extended-css wrapper).
+1. `linoTests/BrowserPageHostViewTests` (click routing + feature flags incl. `LayerBasedSVGEngineEnabled == false` + navigation script checks).
+2. Relevant `linoTests/AdBlockEngineTests` (EventTracker patch, sanitize, `optimizeSafariRulesJSON` CSS URL-trie / mid-`.*` pruning, no `__linoAbInteractUntil` in extended-css wrapper).
 3. Manual: short click links/buttons — immediate response, not long-press.
 4. If the change injects scripts, touches WebKit prefs, AdBlock, autofill, or environment isolation: run Speedometer 3.1 once and compare to the **~35** floor (export JSON). Across-the-board Sync/Async inflation ⇒ content tax; revert before merging.
 

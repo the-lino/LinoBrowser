@@ -257,6 +257,28 @@ struct BrowserPageHostViewTests {
                 let fn = unsafeBitCast(method_getImplementation(method), to: BoolGetter.self)
                 #expect(fn(prefs, getter) == true)
             }
+            let featuresSel = NSSelectorFromString("_features")
+            let isEnabledSel = NSSelectorFromString("_isEnabledForFeature:")
+            if WKPreferences.responds(to: featuresSel),
+               let features = WKPreferences.perform(featuresSel)?.takeUnretainedValue() as? [AnyObject],
+               let method = class_getInstanceMethod(type(of: prefs), isEnabledSel)
+            {
+                typealias FeatureGetter = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+                let isEnabled = unsafeBitCast(method_getImplementation(method), to: FeatureGetter.self)
+                let keySel = NSSelectorFromString("key")
+                var states: [String: Bool] = [:]
+                for feature in features {
+                    if feature.responds(to: keySel),
+                       let key = feature.perform(keySel)?.takeUnretainedValue() as? String
+                    {
+                        states[key] = isEnabled(prefs, isEnabledSel, feature)
+                    }
+                }
+                // Keep experimental LayerBasedSVGEngineEnabled off (Safari default) to avoid animated SVG layer/blur storms.
+                #expect(states["LayerBasedSVGEngineEnabled"] == false)
+                #expect(states["AcceleratedCompositingForFixedPositionEnabled"] == true)
+                #expect(states["ThreadedTimeBasedAnimationsEnabled"] == true)
+            }
         }
     }
 

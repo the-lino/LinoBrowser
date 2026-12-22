@@ -2441,11 +2441,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Applies Safari-parity timer throttling and WebKit rendering optimizations that avoid
-    /// main-thread LegacyRenderSVG relayout storms, root-layer fixed-position repaints, and
-    /// main-thread CSS animation stalls while keeping AppKit gestures and 60fps pacing intact.
+    /// root-layer fixed-position repaints and main-thread CSS animation stalls while keeping
+    /// AppKit gestures, 60fps pacing, and Safari's default (non-experimental) SVG engine intact.
     static func applyPerformancePreferences(to preferences: WKPreferences) {
         invokeBoolSetter("_setHiddenPageDOMTimerThrottlingAutoIncreases:", value: true, on: preferences)
-        setWebKitFeature("LayerBasedSVGEngineEnabled", enabled: true, on: preferences)
         setWebKitFeature("AcceleratedCompositingForFixedPositionEnabled", enabled: true, on: preferences)
         setWebKitFeature("ThreadedTimeBasedAnimationsEnabled", enabled: true, on: preferences)
     }

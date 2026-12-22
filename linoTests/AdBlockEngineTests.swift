@@ -363,8 +363,13 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertEqual(result.ruleCount, outRules.count)
         XCTAssertEqual(outRules.count, 4)
 
-        // 0: unscoped global CSS dropped; domain-scoped non-:has() CSS kept and scoped to ["document"]
+        // 0: unscoped global CSS dropped; domain-scoped non-:has() CSS converted to URL-trie prefix & scoped to ["document"]
         XCTAssertEqual((outRules[0]["action"] as? [String: Any])?["selector"] as? String, "div[data-ad=\"1\"] > span.promo")
+        XCTAssertEqual(
+            (outRules[0]["trigger"] as? [String: Any])?["url-filter"] as? String,
+            #"^[^:]+://+([^:/]+\.)?example\.com[/:]"#
+        )
+        XCTAssertNil((outRules[0]["trigger"] as? [String: Any])?["if-domain"])
         XCTAssertEqual((outRules[0]["trigger"] as? [String: Any])?["resource-type"] as? [String], ["document"])
         XCTAssertNil((outRules[0]["trigger"] as? [String: Any])?["load-context"])
 
@@ -521,5 +526,89 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertEqual(declCount, 1)
         XCTAssertTrue(early.contains("var __linoS0=("))
         XCTAssertEqual(early.components(separatedBy: "__linoS0(").count - 1, 2)
+    }
+
+    func testOptimizeSafariRulesJSONStripsTrailingDotStarPrunesMidDotStarAndUsesCSSTrie() throws {
+        let inputRules: [[String: Any]] = [
+            // Multiple CSS rules for the same domain coalesce into one URL-trie rule (exact vs wildcard subdomain preserved)
+            [
+                "trigger": ["url-filter": ".*", "if-domain": ["*news.example.com", "exact.example.org"]],
+                "action": ["type": "css-display-none", "selector": ".ad-slot-a"]
+            ],
+            [
+                "trigger": ["url-filter": ".*", "if-domain": ["*news.example.com"]],
+                "action": ["type": "css-display-none", "selector": ".ad-slot-b"]
+            ],
+            // Trailing `.*` / `.*$` is stripped losslessly
+            [
+                "trigger": ["url-filter": #"\/wp-content\/plugins\/anti-adblock\/.*"#],
+                "action": ["type": "block"]
+            ],
+            [
+                "trigger": ["url-filter": #"^[^:]+://+([^:/]+\.)?tracker\.test\/beacon\/.*$"#],
+                "action": ["type": "block"]
+            ],
+            // Mid-`.*` rule is pruned to avoid WebKit DFACheckpoint linear sub-DFAs
+            [
+                "trigger": ["url-filter": #"^[^:]+://+([^:/]+\.)?cdn\.example\.net\/a\/.*\/ad\.js"#],
+                "action": ["type": "block"]
+            ],
+            [
+                "trigger": ["url-filter": #"^[^:]+://+([^:/]+\.)?ads\.example\.net\/.*\/allow\.js"#],
+                "action": ["type": "ignore-previous-rules"]
+            ],
+            // Exact `.*` domain allowlist is preserved
+            [
+                "trigger": ["url-filter": ".*", "if-domain": ["*safe.example.com"]],
+                "action": ["type": "ignore-previous-rules"]
+            ]
+        ]
+
+        let inputData = try JSONSerialization.data(withJSONObject: inputRules)
+        let inputJSON = try XCTUnwrap(String(data: inputData, encoding: .utf8))
+        let result = AdBlockFilterUpdater.optimizeSafariRulesJSON(inputJSON)
+        let outData = try XCTUnwrap(result.json.data(using: .utf8))
+        let outRules = try XCTUnwrap(JSONSerialization.jsonObject(with: outData) as? [[String: Any]])
+
+        XCTAssertEqual(result.ruleCount, 5)
+        XCTAssertEqual(outRules.count, 5)
+
+        // Coalesced wildcard-subdomain CSS trie rule
+        XCTAssertEqual(
+            (outRules[0]["trigger"] as? [String: Any])?["url-filter"] as? String,
+            #"^[^:]+://+([^:/]+\.)?news\.example\.com[/:]"#
+        )
+        XCTAssertEqual((outRules[0]["action"] as? [String: Any])?["selector"] as? String, ".ad-slot-a, .ad-slot-b")
+        // Exact-domain CSS trie rule (no optional subdomain prefix)
+        XCTAssertEqual(
+            (outRules[1]["trigger"] as? [String: Any])?["url-filter"] as? String,
+            #"^[^:]+://+exact\.example\.org[/:]"#
+        )
+        // Lossless trailing `.*` / `.*$` stripping
+        XCTAssertEqual((outRules[2]["trigger"] as? [String: Any])?["url-filter"] as? String, #"\/wp-content\/plugins\/anti-adblock\/"#)
+        XCTAssertEqual((outRules[3]["trigger"] as? [String: Any])?["url-filter"] as? String, #"^[^:]+://+([^:/]+\.)?tracker\.test\/beacon\/"#)
+        // Exact `.*` allowlist preserved; mid-`.*` rules pruned
+        XCTAssertEqual((outRules[4]["trigger"] as? [String: Any])?["url-filter"] as? String, ".*")
+        XCTAssertEqual((outRules[4]["action"] as? [String: Any])?["type"] as? String, "ignore-previous-rules")
+
+        // Verify the optimized JSON compiles cleanly in WebKit's WKContentRuleListStore
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-ab-opt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: tmpDir))
+        let exp = expectation(description: "Compile optimized Safari content rule list")
+        var compiledList: WKContentRuleList?
+        var compileError: Error?
+        DispatchQueue.main.async {
+            store.compileContentRuleList(forIdentifier: "opt-test", encodedContentRuleList: result.json) { list, error in
+                compiledList = list
+                compileError = error
+                exp.fulfill()
+            }
+        }
+        wait(for: [exp], timeout: 10)
+        XCTAssertNil(compileError)
+        XCTAssertNotNil(compiledList)
     }
 }

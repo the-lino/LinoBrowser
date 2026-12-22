@@ -268,14 +268,15 @@ final class AdBlockFilterUpdater {
         )
     }
 
-    /// Post-processes Safari Content Blocker JSON to eliminate WebKit per-subresource and `StyleResolver` bottlenecks
-    /// while preserving full ad/tracker blocking semantics:
-    /// 1. Restricts every `css-display-none` rule without `resource-type` to `["document"]` so ~19k `.*` CSS rules
-    ///    never evaluate against image/font/script/XHR subresources.
+    /// Post-processes Safari Content Blocker JSON to eliminate WebKit `DFABytecodeInterpreter` and `StyleResolver`
+    /// bottlenecks while preserving ad/tracker blocking semantics:
+    /// 1. Converts domain-scoped `css-display-none` rules from `url-filter: ".*"`/`"^https?://"` + `if-domain` into
+    ///    per-domain URL-trie prefixes (`^[^:]+://+([^:/]+\.)?<domain>[/:]`) with `resource-type: ["document"]` so
+    ///    subresource (`<img>`/script/XHR) loads never scan 5,000+ CSS triggers.
     /// 2. Restricts pre-block `ignore-previous-rules` (`$elemhide` exceptions) to `["document"]`.
-    /// 3. Coalesces contiguous `.*` + `if-domain`-only `ignore-previous-rules` entries into one rule.
-    /// 4. Prunes unbucketable global CSS selectors (`[style*=]`, `[class*=]`, combinators) from unscoped global rules
-    ///    while preserving 100% of domain-scoped `if-domain` CSS and O(1) `#id` / `.class` global selectors.
+    /// 3. Strips lossless trailing `.*`/`.*$` and prunes remaining non-exact mid-`.*` rules that force WebKit to split
+    ///    into hundreds of linear `DFACheckpoint` fallback sub-DFAs per subresource load.
+    /// 4. Coalesces contiguous `.*` + `if-domain`-only `ignore-previous-rules` entries into one rule.
     static func optimizeSafariRulesJSON(_ rawJSON: String) -> (json: String, ruleCount: Int) {
         guard let data = rawJSON.data(using: .utf8),
               let rules = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
@@ -286,6 +287,39 @@ final class AdBlockFilterUpdater {
         var seenNonCSSAction = false
         var optimized: [[String: Any]] = []
         optimized.reserveCapacity(rules.count)
+
+        // Coalesce contiguous domain-scoped `css-display-none` rules into per-domain URL-trie entries,
+        // flushing before any non-CSS barrier so `$elemhide` `ignore-previous-rules` order is preserved.
+        var pendingCSSOrder: [String] = []
+        var pendingCSSByDomainKey: [String: [String]] = [:]
+
+        func flushPendingCSS() {
+            guard !pendingCSSOrder.isEmpty else { return }
+            let maxSelectorsPerRule = 40
+            for domainKey in pendingCSSOrder {
+                guard let selectors = pendingCSSByDomainKey[domainKey], !selectors.isEmpty,
+                      let urlFilter = cssDomainKeyToURLFilter(domainKey)
+                else { continue }
+                var start = 0
+                while start < selectors.count {
+                    let end = min(selectors.count, start + maxSelectorsPerRule)
+                    let chunk = selectors[start..<end].joined(separator: ", ")
+                    optimized.append([
+                        "trigger": [
+                            "url-filter": urlFilter,
+                            "resource-type": ["document"]
+                        ],
+                        "action": [
+                            "type": "css-display-none",
+                            "selector": chunk
+                        ]
+                    ])
+                    start = end
+                }
+            }
+            pendingCSSOrder.removeAll(keepingCapacity: true)
+            pendingCSSByDomainKey.removeAll(keepingCapacity: true)
+        }
 
         for var rule in rules {
             guard var action = rule["action"] as? [String: Any],
@@ -298,7 +332,7 @@ final class AdBlockFilterUpdater {
             if actionType == "css-display-none" {
                 // Drop unscoped global `css-display-none` rules (4,000+ selectors dumped into every page's StyleResolver).
                 // Keep only domain-scoped, non-`:has()` CSS rules so fast scrolling & virtualized DOM remounts stay smooth.
-                guard trigger["if-domain"] != nil else {
+                guard let domains = trigger["if-domain"] as? [String], !domains.isEmpty else {
                     continue
                 }
                 if let selector = action["selector"] as? String {
@@ -309,15 +343,60 @@ final class AdBlockFilterUpdater {
                     action["selector"] = filtered
                     rule["action"] = action
                 }
-                if (trigger["url-filter"] as? String) == ".*" {
-                    trigger["url-filter"] = "^https?://"
+                let rawFilter = (trigger["url-filter"] as? String) ?? ".*"
+                if (rawFilter == ".*" || rawFilter == "^https?://"),
+                   trigger["unless-domain"] == nil,
+                   trigger["load-type"] == nil,
+                   trigger["load-context"] == nil,
+                   trigger["if-top-url"] == nil,
+                   trigger["unless-top-url"] == nil,
+                   trigger["if-frame-url"] == nil,
+                   let selector = action["selector"] as? String
+                {
+                    var convertedAny = false
+                    for rawDomain in domains {
+                        guard let key = normalizedCSSDomainKey(rawDomain) else { continue }
+                        if pendingCSSByDomainKey[key] == nil {
+                            pendingCSSOrder.append(key)
+                            pendingCSSByDomainKey[key] = [selector]
+                        } else {
+                            pendingCSSByDomainKey[key]?.append(selector)
+                        }
+                        convertedAny = true
+                    }
+                    if convertedAny {
+                        continue
+                    }
                 }
+
+                // Fallback for CSS rules with custom path filters or unsupported domain encodings.
+                let stripped = stripTrailingDotStar(rawFilter)
+                if stripped != ".*" && stripped.contains(".*") {
+                    continue
+                }
+                flushPendingCSS()
+                trigger["url-filter"] = stripped == ".*" ? "^https?://" : stripped
                 if trigger["resource-type"] == nil {
                     trigger["resource-type"] = ["document"]
                 }
                 rule["trigger"] = trigger
                 optimized.append(rule)
                 continue
+            }
+
+            flushPendingCSS()
+
+            if let rawFilter = trigger["url-filter"] as? String {
+                let stripped = stripTrailingDotStar(rawFilter)
+                // Non-exact mid-`.*` patterns force WebKit ContentExtensions to split into hundreds of
+                // linear `DFACheckpoint` fallback sub-DFAs evaluated on every subresource load.
+                if stripped != ".*" && stripped.contains(".*") {
+                    continue
+                }
+                if stripped != rawFilter {
+                    trigger["url-filter"] = stripped
+                    rule["trigger"] = trigger
+                }
             }
 
             if actionType == "ignore-previous-rules" && !seenNonCSSAction {
@@ -351,6 +430,8 @@ final class AdBlockFilterUpdater {
             optimized.append(rule)
         }
 
+        flushPendingCSS()
+
         guard let encodedData = try? JSONSerialization.data(
             withJSONObject: optimized,
             options: [.withoutEscapingSlashes]
@@ -360,6 +441,45 @@ final class AdBlockFilterUpdater {
             return (rawJSON, rules.count)
         }
         return (encoded, optimized.count)
+    }
+
+    /// Strips redundant trailing `.*` / `.*$` quantifiers from non-exact Safari `url-filter` patterns.
+    static func stripTrailingDotStar(_ pattern: String) -> String {
+        guard pattern != ".*" else { return pattern }
+        var result = pattern
+        while true {
+            if result.hasSuffix(".*$"), result.count > 3 {
+                result.removeLast(3)
+            } else if result.hasSuffix(".*"), result.count > 2 {
+                result.removeLast(2)
+            } else {
+                break
+            }
+        }
+        return result
+    }
+
+    private static func normalizedCSSDomainKey(_ rawDomain: String) -> String? {
+        let lower = rawDomain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let includeSubdomains = lower.hasPrefix("*")
+        let host = includeSubdomains ? String(lower.dropFirst()) : lower
+        guard !host.isEmpty,
+              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })
+        else {
+            return nil
+        }
+        return includeSubdomains ? "*\(host)" : host
+    }
+
+    private static func cssDomainKeyToURLFilter(_ domainKey: String) -> String? {
+        let includeSubdomains = domainKey.hasPrefix("*")
+        let host = includeSubdomains ? String(domainKey.dropFirst()) : domainKey
+        guard !host.isEmpty else { return nil }
+        let escaped = host.replacingOccurrences(of: ".", with: "\\.")
+        if includeSubdomains {
+            return "^[^:]+://+([^:/]+\\.)?\(escaped)[/:]"
+        }
+        return "^[^:]+://+\(escaped)[/:]"
     }
 
     private static func isPlainDomainOnlyTrigger(_ trigger: [String: Any]) -> Bool {

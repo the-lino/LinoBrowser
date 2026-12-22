@@ -126,8 +126,8 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
 }
 
 struct AdBlockMetadata: Codable, Equatable {
-    /// v11: prune hot-prototype Proxy scriptlets (WeakMap/Map/Set/replaceChildren/rAF) and hoist outbound-text regexes.
-    static let currentCompilerVersion = 11
+    /// v12: convert domain-scoped CSS rules to URL-trie prefixes, strip trailing `.*`, and prune mid-`.*` rules that trigger WebKit DFACheckpoint sub-DFAs.
+    static let currentCompilerVersion = 12
 
     var compilerVersion: Int
     var lastUpdated: Date?
