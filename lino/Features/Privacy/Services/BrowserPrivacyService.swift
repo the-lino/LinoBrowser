@@ -92,19 +92,6 @@ struct FingerprintingProtectionProfile: Equatable {
 
         return """
         (function () {
-            if (window.__linoFingerprintingProtectionInstalled) {
-                return;
-            }
-            try {
-                Object.defineProperty(window, '__linoFingerprintingProtectionInstalled', {
-                    value: true,
-                    enumerable: false,
-                    configurable: true
-                });
-            } catch (_) {}
-
-            const profile = \(profileJSON);
-
             if (window !== window.top) {
                 var __linoFpProto = location.protocol;
                 if (__linoFpProto !== 'http:' && __linoFpProto !== 'https:') return;
@@ -117,6 +104,19 @@ struct FingerprintingProtectionProfile: Equatable {
                     return;
                 }
             } catch (_) {}
+
+            if (window.__linoFingerprintingProtectionInstalled) {
+                return;
+            }
+            try {
+                Object.defineProperty(window, '__linoFingerprintingProtectionInstalled', {
+                    value: true,
+                    enumerable: false,
+                    configurable: true
+                });
+            } catch (_) {}
+
+            const profile = \(profileJSON);
 
             const nativeNames = new WeakMap();
             const origFnToString = Function.prototype.toString;
