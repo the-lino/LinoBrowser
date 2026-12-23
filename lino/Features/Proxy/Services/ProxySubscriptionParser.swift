@@ -214,6 +214,7 @@ enum ProxySubscriptionParser {
             config.connectionProxyDictionary = [:]
         }
         let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.setValue("clash.meta/1.18.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
@@ -293,7 +294,7 @@ enum ProxySubscriptionParser {
         else { return nil }
 
         let query = queryDict(comps)
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
         let security = query["security"]?.lowercased() ?? "none"
         let tls = security == "tls" || security == "reality"
 
@@ -371,7 +372,7 @@ enum ProxySubscriptionParser {
         else { return nil }
 
         let query = queryDict(comps)
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
 
         return ProxyNode(
             name: name.isEmpty ? "\(host):\(port)" : name,
@@ -393,15 +394,15 @@ enum ProxySubscriptionParser {
 
     private static func parseShadowsocks(_ link: String) -> ProxyNode? {
         let withoutScheme = String(link.dropFirst("ss://".count))
-        let parts = withoutScheme.split(separator: "#", maxSplits: 1)
+        let parts = withoutScheme.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         let name = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? "") : ""
-        let mainAndQuery = String(parts[0]).split(separator: "?", maxSplits: 1)
-        let mainPart = mainAndQuery[0]
+        let mainAndQuery = String(parts[0]).split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let mainPart = mainAndQuery.first, !mainPart.isEmpty else { return nil }
         var pluginName: String?
         var pluginOpts: String?
         if mainAndQuery.count > 1,
            let comps = URLComponents(string: "ss://dummy?\(mainAndQuery[1])"),
-           let pluginParam = queryDict(comps)["plugin"]?.removingPercentEncoding,
+           let pluginParam = queryDict(comps)["plugin"],
            !pluginParam.isEmpty
         {
             let pluginParts = pluginParam.split(separator: ";", maxSplits: 1)
@@ -474,7 +475,7 @@ enum ProxySubscriptionParser {
         let port = comps.port ?? 443
         let password = comps.user ?? ""
         let query = queryDict(comps)
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
 
         return ProxyNode(
             name: name.isEmpty ? "\(host):\(port)" : name,
@@ -499,7 +500,7 @@ enum ProxySubscriptionParser {
         let port = comps.port ?? 443
         let password = comps.user ?? ""
         let query = queryDict(comps)
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
 
         return ProxyNode(
             name: name.isEmpty ? "\(host):\(port)" : name,
@@ -524,7 +525,7 @@ enum ProxySubscriptionParser {
         let password = comps.password ?? ""
         guard !uuid.isEmpty else { return nil }
         let query = queryDict(comps)
-        let name = comps.fragment?.removingPercentEncoding ?? "\(host):\(port)"
+        let name = comps.fragment ?? "\(host):\(port)"
 
         return ProxyNode(
             name: name.isEmpty ? "\(host):\(port)" : name,
