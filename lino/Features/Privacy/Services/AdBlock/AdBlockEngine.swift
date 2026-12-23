@@ -166,6 +166,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             self.lastUpdated = outcome.metadata.lastUpdated
             self.bucketSafariRuleCounts = Self.mapCounts(outcome.metadata.bucketSafariRuleCounts)
             self.bucketAdvancedRuleCounts = Self.mapCounts(outcome.metadata.bucketAdvancedRuleCounts)
+            self.maskSafariRuleCounts = outcome.metadata.maskSafariRuleCounts
             self.lastUpdateError = outcome.errorMessage
             self.isUpdating = false
             if !outcome.changedBuckets.isEmpty {
