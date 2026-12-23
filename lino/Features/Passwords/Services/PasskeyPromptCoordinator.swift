@@ -282,7 +282,7 @@ final class PasskeyPromptCoordinator {
         }
 
         return await withCheckedContinuation { continuation in
-            var viewModelRef: PasskeyPromptViewModel?
+            weak var viewModelRef: PasskeyPromptViewModel?
 
             let beginPhoneQR: () -> Void = { [weak self] in
                 guard let self, let vm = viewModelRef else { return }

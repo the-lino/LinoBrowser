@@ -52,7 +52,9 @@ enum ProxyLinkSerializer {
         var url = "ss://\(creds)@\(host):\(node.port)"
         if let plugin = node.plugin, !plugin.isEmpty {
             let fullPlugin = (node.pluginOpts?.isEmpty == false) ? "\(plugin);\(node.pluginOpts!)" : plugin
-            if let encoded = fullPlugin.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&=+;")
+            if let encoded = fullPlugin.addingPercentEncoding(withAllowedCharacters: allowed) {
                 url += "?plugin=\(encoded)"
             }
         }
