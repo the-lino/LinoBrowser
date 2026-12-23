@@ -135,12 +135,13 @@ struct LauncherView: View {
                 trigger: match != nil
             )
             .padding(.horizontal, 20)
+            // No scale/spring: suggestions land a frame after focus, and a centered
+            // scale or overshoot makes the top edge jitter while the height grows.
             .offset(y: isVisible ? 250 : 242)
-            .scaleEffect(isVisible ? 1.0 : 0.96)
             .opacity(isVisible ? 1.0 : 0.0)
             .onAppear {
                 isDismissing = false
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                withAnimation(.easeOut(duration: 0.18)) {
                     isVisible = true
                 }
                 // Modal launcher auto-focuses; home search stays collapsed until tapped.
@@ -195,7 +196,7 @@ struct LauncherView: View {
                 }
                 if newValue {
                     isDismissing = false
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    withAnimation(.easeOut(duration: 0.18)) {
                         isVisible = true
                     }
                 } else {
