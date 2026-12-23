@@ -296,6 +296,9 @@ struct TabItem: View, Equatable {
             if isSelected {
                 onRestoreActive()
             }
+            if tab.faviconLocalFile == nil, !tab.isWebViewReady, !tab.isPrivate {
+                tab.setFavicon(allowNetworkFetch: true)
+            }
         }
         .padding(.horizontal, 8)
         .frame(height: 34)

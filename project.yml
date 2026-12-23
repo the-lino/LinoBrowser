@@ -17,6 +17,9 @@ packages:
   SafariConverterLib:
     url: https://github.com/AdguardTeam/SafariConverterLib
     from: 4.3.2
+  FaviconFinder:
+    url: https://github.com/will-lumley/FaviconFinder
+    from: 5.1.5
 
 targets:
   lino:
@@ -50,6 +53,7 @@ targets:
       - package: Inject
       - package: SafariConverterLib
         product: ContentBlockerConverter
+      - package: FaviconFinder
       - sdk: WebKit.framework
       - sdk: AuthenticationServices.framework
       - sdk: Network.framework

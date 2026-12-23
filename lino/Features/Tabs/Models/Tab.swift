@@ -167,6 +167,8 @@ class Tab: ObservableObject, Identifiable {
     }
 
     func updateURL(_ newURL: URL) {
+        let oldKey = FaviconService.cacheKey(for: url)
+        let newKey = FaviconService.cacheKey(for: newURL)
         if url != newURL {
             url = newURL
         }
@@ -174,26 +176,48 @@ class Tab: ObservableObject, Identifiable {
         if urlString != nextString {
             urlString = nextString
         }
+        if oldKey != newKey {
+            lastRequestedFaviconURL = nil
+            lastFaviconDomain = nil
+            if isPrivate || container.isEphemeral {
+                faviconLocalFile = nil
+            } else {
+                faviconLocalFile = FaviconService.shared.cachedFaviconFileURL(for: newURL)
+            }
+            if let currentFavicon = favicon, FaviconService.isLikelyDirectIconURL(currentFavicon) {
+                favicon = newURL.host.flatMap { FaviconService.shared.faviconURL(for: $0) }
+            }
+        }
     }
 
     func setFavicon(preferredURL: URL? = nil, allowNetworkFetch: Bool = true) {
-        guard let host = self.url.host else { return }
+        guard let host = self.url.host,
+              let cacheKey = FaviconService.cacheKey(for: self.url)
+        else { return }
 
         let domain = FaviconService.normalizedDomain(from: host)
-        let domainChanged = lastFaviconDomain != domain
+        let domainChanged = lastFaviconDomain != cacheKey
         // `favicon` becomes the post-redirect URL after a fetch, so also compare against what we last requested;
         // otherwise every title/URL update re-downloads a redirecting icon.
         let hasNewPreferredIcon = preferredURL != nil && preferredURL != self.favicon
             && preferredURL != lastRequestedFaviconURL
-        if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon {
-            return
-        }
-        lastFaviconDomain = domain
 
         let effectivePrivate = isPrivate || container.isEphemeral
             || SettingsStore.shared.environmentSettings(for: container.id).isEphemeral
 
-        // Preserve an already-known direct icon URL for the same domain while a fetch is still in flight.
+        let faviconDir = FileManager.default.faviconDirectory
+        let saveURL = FaviconService.faviconSaveURL(forDomain: cacheKey, in: faviconDir)
+        let filename = saveURL.lastPathComponent
+        let isKnownOnDisk = !effectivePrivate
+            && FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir)
+        let isStaleOnDisk = isKnownOnDisk && FaviconService.shared.isSavedFaviconStale(at: saveURL)
+
+        if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon, !isStaleOnDisk {
+            return
+        }
+        lastFaviconDomain = cacheKey
+
+        // Preserve an already-known direct icon URL for the same host/port while a fetch is still in flight.
         let existingDirectIcon: URL? = (!domainChanged && self.favicon.map(FaviconService.isLikelyDirectIconURL) == true)
             ? self.favicon
             : nil
@@ -212,20 +236,16 @@ class Tab: ObservableObject, Identifiable {
             return
         }
 
-        let faviconDir = FileManager.default.faviconDirectory
-        let saveURL = FaviconService.faviconSaveURL(forDomain: domain, in: faviconDir)
-        let filename = saveURL.lastPathComponent
-        let isKnownOnDisk = FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir)
         if isKnownOnDisk {
             if self.faviconLocalFile != saveURL {
                 LocalFavIconCache.invalidate(saveURL)
                 self.faviconLocalFile = saveURL
             }
-            if !hasNewPreferredIcon {
+            if !hasNewPreferredIcon, !isStaleOnDisk {
                 return
             }
         } else if domainChanged, self.faviconLocalFile != nil {
-            // Immediately drop the previous domain's cached icon so we never display a stale icon from another site.
+            // Immediately drop the previous host's cached icon so we never display a stale icon from another site.
             self.faviconLocalFile = nil
         }
 
@@ -245,12 +265,15 @@ class Tab: ObservableObject, Identifiable {
                 faviconURL: faviconURL,
                 to: saveURL,
                 isPrivate: false,
-                socks5Port: proxyPort
+                socks5Port: proxyPort,
+                forceRefresh: isStaleOnDisk
             ) { [weak self] sourceURL, success in
                 if success {
                     Task { @MainActor in
                         LocalFavIconCache.notifyUpdated(saveURL)
-                        guard let self, self.lastFaviconDomain == domain else { return }
+                        guard let self,
+                              FaviconService.cacheKey(for: self.url) == cacheKey
+                        else { return }
                         if self.faviconLocalFile != saveURL {
                             self.faviconLocalFile = saveURL
                         }

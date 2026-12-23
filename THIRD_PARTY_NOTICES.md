@@ -54,6 +54,17 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 - **[gumob/PunycodeSwift](https://github.com/gumob/PunycodeSwift)** (`3.0.0`, MIT) — IDNA / Punycode domain conversion
 - **[apple/swift-argument-parser](https://github.com/apple/swift-argument-parser)** (`1.5.0`, Apache-2.0) — transitive package dependency of `SafariConverterLib`
 
+### FaviconFinder
+
+- Project: [will-lumley/FaviconFinder](https://github.com/will-lumley/FaviconFinder)
+- Version: `5.1.5+` (constraint `from: 5.1.5`)
+- Use: website favicon discovery across HTML `<link>` tags, Web Application Manifests, and `/favicon.ico`
+- License: MIT
+
+#### Transitive SwiftPM packages (via FaviconFinder)
+
+- **[scinfu/SwiftSoup](https://github.com/scinfu/SwiftSoup)** (MIT) — HTML5 DOM parser used by `FaviconFinder`
+
 ---
 
 ## Bundled native binary

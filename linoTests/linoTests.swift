@@ -7,6 +7,7 @@
 
 import AppKit
 import Combine
+import FaviconFinder
 import Foundation
 import Network
 import SwiftData
@@ -543,67 +544,72 @@ struct LinoTests {
         #expect(parsed[0].emojis[1].searchName == "fire")
     }
 
-    @Test func nativeFaviconExtractorPicksBestIconAndIgnoresMaskIcon() throws {
-        let html = """
-        <!doctype html>
-        <html>
-        <head>
-            <link rel="mask-icon" href="/safari-pinned-tab.svg" color="#000000">
-            <link rel="icon" sizes="16x16" href="/icon-16.png">
-            <link rel="icon" sizes="64x64" href="/icon-64.png">
-            <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-        </head>
-        <body></body>
-        </html>
-        """
-        let baseURL = try #require(URL(string: "https://example.com/path/page"))
-        let best = FaviconService.extractBestIconURL(fromHTML: html, baseURL: baseURL)
-        #expect(best?.absoluteString == "https://example.com/icon-64.png")
+    @Test func faviconCandidateRankingPrefersRegularIconsOverAppleTouchAndSupportsSVGFallback() throws {
+        let icon16 = FaviconURL(
+            source: try #require(URL(string: "https://example.com/icon-16.png")),
+            format: .icon,
+            sourceType: .html,
+            htmlSizeTag: "16x16"
+        )
+        let icon64 = FaviconURL(
+            source: try #require(URL(string: "https://example.com/icon-64.png")),
+            format: .icon,
+            sourceType: .html,
+            htmlSizeTag: "64x64"
+        )
+        let appleTouch = FaviconURL(
+            source: try #require(URL(string: "https://example.com/apple-touch-icon.png")),
+            format: .appleTouchIcon,
+            sourceType: .html,
+            htmlSizeTag: "180x180"
+        )
+        let svgIcon = FaviconURL(
+            source: try #require(URL(string: "https://example.com/favicon.svg")),
+            format: .icon,
+            sourceType: .html
+        )
+
+        let ranked = FaviconService.rankedCandidateURLs(from: [appleTouch, svgIcon, icon16, icon64, icon64])
+        #expect(ranked.count == 4)
+        #expect(ranked.first?.source.absoluteString == "https://example.com/icon-64.png")
+        #expect(ranked.last?.source.absoluteString == "https://example.com/apple-touch-icon.png")
+
+        // Bilibili-style: shortcut icon beats apple-touch-icon video thumbnail.
+        let bilibiliShortcut = FaviconURL(
+            source: try #require(URL(string: "https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico")),
+            format: .shortcutIcon,
+            sourceType: .html
+        )
+        let bilibiliThumb = FaviconURL(
+            source: try #require(URL(string: "https://i1.hdslb.com/bfs/archive/thumb.jpg")),
+            format: .appleTouchIcon,
+            sourceType: .html
+        )
+        let bilibiliRanked = FaviconService.rankedCandidateURLs(from: [bilibiliThumb, bilibiliShortcut])
+        #expect(bilibiliRanked.first?.source == bilibiliShortcut.source)
     }
 
-    @Test func nativeFaviconExtractorPrefersShortcutIconOverAppleTouchThumbnail() throws {
-        // Bilibili video pages put the video thumbnail in apple-touch-icon alongside shortcut icon.
-        let html = """
-        <!doctype html>
-        <html>
-        <head>
-            <link rel="shortcut icon" href="https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico">
-            <link data-vue-meta="true" rel="apple-touch-icon" href="https://i1.hdslb.com/bfs/archive/thumb.jpg@57w_57h">
-        </head>
-        <body></body>
-        </html>
-        """
-        let baseURL = try #require(URL(string: "https://www.bilibili.com/video/BV1test/"))
-        let best = FaviconService.extractBestIconURL(fromHTML: html, baseURL: baseURL)
-        #expect(best?.absoluteString == "https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico")
+    @Test func faviconCacheKeyPreservesNonDefaultPortsAndDetectsSVG() throws {
+        let cambly = try #require(URL(string: "https://www.cambly.com/english"))
+        #expect(FaviconService.cacheKey(for: cambly) == "cambly.com")
 
-        // When no rel="icon" exists, apple-touch-icon-precomposed still acts as fallback (e.g. 163.com).
-        let fallbackHTML = """
-        <html><head>
-            <link rel="apple-touch-icon-precomposed" href="//static.ws.126.net/www/logo/logo-ipad-icon.png" />
-        </head></html>
-        """
-        let fallbackBase = try #require(URL(string: "https://www.163.com/"))
-        let fallback = FaviconService.extractBestIconURL(fromHTML: fallbackHTML, baseURL: fallbackBase)
-        #expect(fallback?.absoluteString == "https://static.ws.126.net/www/logo/logo-ipad-icon.png")
-    }
+        let defaultHTTPSPort = try #require(URL(string: "https://example.com:443/page"))
+        #expect(FaviconService.cacheKey(for: defaultHTTPSPort) == "example.com")
 
-    @Test func nativeFaviconExtractorPrefersRasterOverSVGAndSupportsSVGFallback() throws {
-        let mixedHTML = """
-        <html><head>
-            <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
-            <link rel="icon" href="/favicon.ico">
-        </head></html>
-        """
-        let baseURL = try #require(URL(string: "https://example.com/"))
-        #expect(FaviconService.extractBestIconURL(fromHTML: mixedHTML, baseURL: baseURL)?.absoluteString == "https://example.com/favicon.ico")
+        let local3000 = try #require(URL(string: "http://localhost:3000/app"))
+        let local8080 = try #require(URL(string: "http://localhost:8080/app"))
+        #expect(FaviconService.cacheKey(for: local3000) == "localhost_3000")
+        #expect(FaviconService.cacheKey(for: local8080) == "localhost_8080")
 
-        let svgOnlyHTML = """
-        <html><head>
-            <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-        </head></html>
-        """
-        #expect(FaviconService.extractBestIconURL(fromHTML: svgOnlyHTML, baseURL: baseURL)?.absoluteString == "https://example.com/favicon.svg")
+        let svgURL = try #require(URL(string: "https://example.com/icon.svg"))
+        let pngURL = try #require(URL(string: "https://example.com/icon"))
+        let svgData = Data("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".utf8)
+        let pngData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        #expect(FaviconService.looksLikeSVG(data: Data(), url: svgURL, mimeType: nil))
+        #expect(FaviconService.looksLikeSVG(data: Data(), url: pngURL, mimeType: "image/svg+xml"))
+        #expect(FaviconService.looksLikeSVG(data: svgData, url: pngURL, mimeType: "application/octet-stream"))
+        #expect(!FaviconService.looksLikeSVG(data: pngData, url: pngURL, mimeType: "image/png"))
     }
 
     @Test func faviconOriginCandidatesPreserveWWWAndCustomPorts() throws {
