@@ -515,6 +515,7 @@ final class PasswordManagerService: ObservableObject {
 
         let initialEntries = scopedEntries(for: containerID, includeLegacyFallback: true)
         var existingByKey: [String: SavedPasswordSummary] = [:]
+        var insertedKeys = Set<String>()
         for entry in initialEntries {
             let keyHost = entry.origin ?? Self.normalizeHost(entry.host)
             let key = "\(keyHost)|\(entry.username)"
@@ -534,8 +535,19 @@ final class PasswordManagerService: ObservableObject {
             }
 
             let trimmedUsername = record.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            let existing = existingByKey["\(normalizedOrigin)|\(trimmedUsername)"]
-                ?? existingByKey["\(normalizedHost)|\(trimmedUsername)"]
+            let originKey = "\(normalizedOrigin)|\(trimmedUsername)"
+            let hostKey = "\(normalizedHost)|\(trimmedUsername)"
+            if existingByKey[originKey] == nil, existingByKey[hostKey] == nil, insertedKeys.contains(originKey) {
+                refresh()
+                for entry in scopedEntries(for: containerID, includeLegacyFallback: true) {
+                    let keyHost = entry.origin ?? Self.normalizeHost(entry.host)
+                    let key = "\(keyHost)|\(entry.username)"
+                    if existingByKey[key] == nil {
+                        existingByKey[key] = entry
+                    }
+                }
+            }
+            let existing = existingByKey[originKey] ?? existingByKey[hostKey]
 
             try upsertCredential(
                 for: url,
@@ -551,6 +563,7 @@ final class PasswordManagerService: ObservableObject {
             if existing != nil {
                 updated += 1
             } else {
+                insertedKeys.insert(originKey)
                 added += 1
             }
         }
@@ -1044,7 +1057,8 @@ final class PasswordManagerService: ObservableObject {
                 createdAt: entry.createdAt,
                 updatedAt: entry.updatedAt,
                 lastUsedAt: entry.lastUsedAt,
-                containerID: destinationContainerID
+                containerID: destinationContainerID,
+                notes: entry.notes
             )
 
             let attributes: [String: Any] = try [
