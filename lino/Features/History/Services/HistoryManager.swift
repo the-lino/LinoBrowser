@@ -497,8 +497,11 @@ class HistoryManager: ObservableObject {
     }
 
     func clearHistoryInBatches(for containerId: UUID, batchSize: Int = 400) async {
+        if lastRecordedEntry?.containerId == containerId {
+            lastRecordedEntry = nil
+        }
         await storeActor.invalidateCache(for: containerId)
-        _ = await Self.clearHistory(for: containerId, modelContainer: modelContainer, batchSize: batchSize)
+        _ = await storeActor.clearHistoryInBatches(for: containerId, batchSize: batchSize)
     }
 
     static func clearHistory(

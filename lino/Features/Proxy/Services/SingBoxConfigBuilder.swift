@@ -433,8 +433,15 @@ enum SingBoxConfigBuilder {
             if let up = node.upMbps { dict["up_mbps"] = up }
             if let down = node.downMbps { dict["down_mbps"] = down }
             if let ports = node.portsRange, !ports.isEmpty {
-                dict["server_ports"] = [ports]
-                dict.removeValue(forKey: "server_port")
+                let normalizedPorts = ports
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "-", with: ":") }
+                    .filter { !$0.isEmpty }
+                    .map { $0.contains(":") ? $0 : "\($0):\($0)" }
+                if !normalizedPorts.isEmpty {
+                    dict["server_ports"] = normalizedPorts
+                    dict.removeValue(forKey: "server_port")
+                }
             }
             if let hop = node.hopInterval { dict["hop_interval"] = "\(hop)s" }
             if let obfsType = node.obfsType, !obfsType.isEmpty {
