@@ -8,10 +8,13 @@ struct SectionDropDelegate: DropDelegate {
     let tabManager: TabManager
     var dragCoordinator: TabDragCoordinator?
 
-    private static let reorderAnimation: Animation = .interactiveSpring(
-        response: 0.24,
-        dampingFraction: 0.84
-    )
+    private static func sectionRank(_ section: TabSection) -> Int {
+        switch section {
+        case .fav: return 0
+        case .pinned: return 1
+        case .normal: return 2
+        }
+    }
 
     func dropEntered(info: DropInfo) {
         if let uuid = draggedItem {
@@ -38,11 +41,16 @@ struct SectionDropDelegate: DropDelegate {
         else { return }
 
         let newType = tabType(for: targetSection)
-        if items.isEmpty || from.type != newType {
-            performHapticFeedback(pattern: .alignment)
-            withAnimation(Self.reorderAnimation) {
-                container.moveTabToEndOfSection(from, section: targetSection)
-            }
+        guard items.isEmpty || from.type != newType else { return }
+
+        if from.type != newType, let dragCoordinator, !dragCoordinator.shouldAllowSectionChange() {
+            return
+        }
+
+        let insertAtStart = Self.sectionRank(section(for: from)) < Self.sectionRank(targetSection)
+        performHapticFeedback(pattern: .alignment)
+        withAnimation(TabDragCoordinator.reorderAnimation) {
+            container.moveTabToSection(from, section: targetSection, atStart: insertAtStart)
         }
     }
 

@@ -59,6 +59,10 @@ class TabContainer: ObservableObject, Identifiable {
     }
 
     func moveTabToEndOfSection(_ tab: Tab, section: TabSection) {
+        moveTabToSection(tab, section: section, atStart: false)
+    }
+
+    func moveTabToSection(_ tab: Tab, section: TabSection, atStart: Bool) {
         let newType = tabType(for: section)
         let sectionTabs = tabs
             .filter { $0.type == newType && $0.id != tab.id }
@@ -74,7 +78,11 @@ class TabContainer: ObservableObject, Identifiable {
             }
         }
 
-        if let minOrder = sectionTabs.last?.order {
+        if atStart, let maxOrder = sectionTabs.first?.order {
+            if tab.order <= maxOrder {
+                tab.order = maxOrder + 1
+            }
+        } else if !atStart, let minOrder = sectionTabs.last?.order {
             if tab.order >= minOrder {
                 tab.order = minOrder - 1
             }

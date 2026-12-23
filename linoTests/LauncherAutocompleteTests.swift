@@ -191,6 +191,21 @@ struct LauncherAutocompleteTests {
         container.moveTabToEndOfSection(tabC, section: .pinned)
         #expect(tabC.type == .pinned)
         #expect(orderedTitles() == ["D", "B", "A"])
+
+        // Move A to start of pinned section (simulating dragging downward from above)
+        container.moveTabToSection(tabA, section: .pinned, atStart: true)
+        let pinnedTitles = container.tabs.filter { $0.type == .pinned }.sorted { $0.order > $1.order }.map(\.title)
+        #expect(pinnedTitles == ["A", "C"])
+    }
+
+    @Test func dragCoordinatorThrottlesCrossSectionBounce() {
+        let coordinator = TabDragCoordinator()
+        #expect(coordinator.shouldAllowSectionChange(now: 1.0) == true)
+        #expect(coordinator.shouldAllowSectionChange(now: 1.1) == false)
+        #expect(coordinator.shouldAllowSectionChange(now: 1.35) == true)
+
+        coordinator.reset()
+        #expect(coordinator.shouldAllowSectionChange(now: 1.36) == true)
     }
 
     @Test func rankHistoryRemainsFastAtLargeScale() throws {

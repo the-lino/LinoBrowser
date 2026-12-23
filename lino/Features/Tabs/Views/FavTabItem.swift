@@ -123,15 +123,19 @@ struct FavTabItem: View, Equatable {
         .foregroundColor(theme.foreground)
         .frame(height: 48)
         .frame(maxWidth: .infinity)
-        .opacity(isDragging ? 0.0 : 1.0)
-        .background(backgroundColor)
-        .cornerRadius(10)
+        .opacity(isDragging ? 0.22 : 1.0)
+        .background(
+            isDragging
+                ? theme.invertedSolidWindowBackgroundColor.opacity(0.06)
+                : backgroundColor,
+            in: .rect(cornerRadius: 10)
+        )
         .overlay {
             if isDragging {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(
-                        theme.invertedSolidWindowBackgroundColor.opacity(0.25),
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+                        theme.invertedSolidWindowBackgroundColor.opacity(0.22),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
             } else {
                 ZStack {
@@ -148,11 +152,10 @@ struct FavTabItem: View, Equatable {
                 }
             }
         }
-        .highPriorityGesture(
-            TapGesture().onEnded {
-                onTap()
-            }
-        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture {
+            onTap()
+        }
         .onHover { isHovering = $0 }
         .contextMenu {
             Button(action: onFavoriteToggle) {

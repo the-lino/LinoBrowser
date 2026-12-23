@@ -30,24 +30,15 @@ struct FavTabsGrid: View {
     }
 
     var body: some View {
+        let activeTabID = tabManager.activeTab?.id
         LazyVGrid(columns: adaptiveColumns, spacing: 10) {
             if tabs.isEmpty {
                 EmptyFavTabItem()
-                    .onDrop(
-                        of: [.text],
-                        delegate: SectionDropDelegate(
-                            items: tabs,
-                            draggedItem: $draggedItem,
-                            targetSection: .fav,
-                            tabManager: tabManager,
-                            dragCoordinator: dragCoordinator
-                        )
-                    )
             } else {
                 ForEach(tabs) { tab in
                     FavTabItem(
                         tab: tab,
-                        isSelected: tabManager.isActive(tab),
+                        isSelected: activeTabID == tab.id,
                         isDragging: draggedItem == tab.id,
                         isAgentActive: agentInterfaceEnabled && activeAgentTabIDs.contains(tab.id),
                         onTap: { onSelect(tab) },
@@ -80,7 +71,7 @@ struct FavTabsGrid: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.1), value: adaptiveColumns.count)
+        .animation(TabDragCoordinator.reorderAnimation, value: adaptiveColumns.count)
         .onDrop(
             of: [.text],
             delegate: SectionDropDelegate(
