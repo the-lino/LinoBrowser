@@ -709,9 +709,8 @@ class TabManager: ObservableObject {
         let runTeardown = { [weak self] in
             tab.stopMedia { [weak self] in
                 DispatchQueue.main.async {
-                    guard let self else { return }
                     tab.destroyWebView()
-                    if !isNormalTab {
+                    if !isNormalTab, let self {
                         try? self.modelContext.save()
                     }
                 }
