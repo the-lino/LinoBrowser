@@ -12,7 +12,7 @@ final class AgentMCPHandler {
             return makeError(id: id, code: -32600, message: "Invalid Request")
         }
 
-        if method == "notifications/initialized" || method == "notifications/cancelled" {
+        if method.hasPrefix("notifications/") || id == nil {
             return nil
         }
 

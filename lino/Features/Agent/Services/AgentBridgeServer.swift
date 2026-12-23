@@ -162,6 +162,8 @@ final class AgentBridgeServer {
         }
     }
 
+    private static let maxFrameBytes = 16 * 1024 * 1024
+
     private func handleUDSClient(fd: Int32) {
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
@@ -188,6 +190,10 @@ final class AgentBridgeServer {
                 return
             }
             buffer.append(chunk, count: n)
+            if buffer.count > Self.maxFrameBytes, buffer.firstIndex(of: 0x0A) == nil {
+                cleanup()
+                return
+            }
             while let newlineIdx = buffer.firstIndex(of: 0x0A) {
                 let lineData = buffer.subdata(in: buffer.startIndex..<newlineIdx)
                 buffer.removeSubrange(buffer.startIndex...newlineIdx)
