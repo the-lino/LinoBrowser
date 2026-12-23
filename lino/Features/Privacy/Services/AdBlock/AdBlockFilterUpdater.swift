@@ -99,6 +99,7 @@ final class AdBlockFilterUpdater {
         if !changedBuckets.isEmpty || metadata.compilerVersion != AdBlockMetadata.currentCompilerVersion {
             storage.clearCompiledMasks()
             metadata.maskHashes.removeAll()
+            metadata.maskSafariRuleCounts.removeAll()
         }
 
         metadata.compilerVersion = AdBlockMetadata.currentCompilerVersion
@@ -131,6 +132,7 @@ final class AdBlockFilterUpdater {
                 if current.compilerVersion != AdBlockMetadata.currentCompilerVersion {
                     current.bucketHashes.removeAll()
                     current.maskHashes.removeAll()
+                    current.maskSafariRuleCounts.removeAll()
                     current.compilerVersion = AdBlockMetadata.currentCompilerVersion
                     didUpgradeSchema = true
                 }
@@ -192,6 +194,7 @@ final class AdBlockFilterUpdater {
                 if current.compilerVersion != AdBlockMetadata.currentCompilerVersion {
                     current.bucketHashes.removeAll()
                     current.maskHashes.removeAll()
+                    current.maskSafariRuleCounts.removeAll()
                     current.compilerVersion = AdBlockMetadata.currentCompilerVersion
                     didUpgradeSchema = true
                 }
@@ -354,8 +357,12 @@ final class AdBlockFilterUpdater {
                    let selector = action["selector"] as? String
                 {
                     var convertedAny = false
+                    var unencodedDomains: [String] = []
                     for rawDomain in domains {
-                        guard let key = normalizedCSSDomainKey(rawDomain) else { continue }
+                        guard let key = normalizedCSSDomainKey(rawDomain) else {
+                            unencodedDomains.append(rawDomain)
+                            continue
+                        }
                         if pendingCSSByDomainKey[key] == nil {
                             pendingCSSOrder.append(key)
                             pendingCSSByDomainKey[key] = [selector]
@@ -364,8 +371,11 @@ final class AdBlockFilterUpdater {
                         }
                         convertedAny = true
                     }
-                    if convertedAny {
+                    if convertedAny && unencodedDomains.isEmpty {
                         continue
+                    }
+                    if !unencodedDomains.isEmpty {
+                        trigger["if-domain"] = unencodedDomains
                     }
                 }
 
