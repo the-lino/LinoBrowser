@@ -433,6 +433,7 @@ final class SingBoxManager {
         }
 
         let stderrCapture = BoundedStderrCapture()
+        var tempConfigURL: URL?
         do {
             let fingerprint = try SingBoxConfigBuilder.buildConfigData(
                 listenPort: 0,
@@ -456,6 +457,7 @@ final class SingBoxManager {
                 .appendingPathComponent("lino-singbox", isDirectory: true)
             try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
             let configURL = configDir.appendingPathComponent("pid-\(getpid())-\(spaceId.uuidString).json")
+            tempConfigURL = configURL
             try configData.write(to: configURL, options: .atomic)
 
             let process = Process()
@@ -521,6 +523,9 @@ final class SingBoxManager {
             return port
         } catch {
             stderrCapture.close()
+            if let tempConfigURL {
+                try? FileManager.default.removeItem(at: tempConfigURL)
+            }
             updateRuntimeStatus(for: spaceId, status: .failed(.invalidConfig(error.localizedDescription)))
             return nil
         }
@@ -547,6 +552,7 @@ final class SingBoxManager {
             instances.removeValue(forKey: spaceId)
             restartHistory[spaceId] = recent
             lock.unlock()
+            try? FileManager.default.removeItem(at: current.configURL)
             postRestartNotification(spaceId: spaceId, port: nil)
             return
         }
