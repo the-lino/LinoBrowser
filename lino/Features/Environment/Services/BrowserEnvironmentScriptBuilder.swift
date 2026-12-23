@@ -617,7 +617,7 @@ enum BrowserEnvironmentScriptBuilder {
                     const offsetMsCache = new Map();
                     const offsetMsAt = (t) => {
                         if (t !== t) return NaN;
-                        const bucket = Math.floor(t / 3600000);
+                        const bucket = Math.floor(t / 900000);
                         const cached = offsetMsCache.get(bucket);
                         if (cached !== undefined) return cached;
                         const fmt = getOffsetFmt();
@@ -1223,7 +1223,10 @@ enum BrowserEnvironmentScriptBuilder {
                                 for (let j = 0; j < parts.length; j++) {
                                     const seg = parts[j].trim();
                                     const sp = seg.search(/\\s/);
-                                    if (sp > 0) dirs[seg.slice(0, sp)] = seg.slice(sp + 1);
+                                    if (sp > 0) {
+                                        const key = seg.slice(0, sp);
+                                        if (!(key in dirs)) dirs[key] = seg.slice(sp + 1);
+                                    }
                                 }
                                 const eff = dirs['worker-src'] || dirs['child-src'] || dirs['script-src'] || dirs['default-src'];
                                 if (eff && eff.indexOf('blob:') === -1) return true;
