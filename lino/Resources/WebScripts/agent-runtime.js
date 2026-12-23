@@ -485,10 +485,10 @@
                     const target = (step.ref || step.selector) ? resolveTarget(step) : (document.activeElement || document.body);
                     const key = step.key || 'Enter';
                     const init = { key, code: key, bubbles: true, cancelable: true };
-                    target.dispatchEvent(new KeyboardEvent('keydown', init));
+                    const keydownNotCancelled = target.dispatchEvent(new KeyboardEvent('keydown', init));
                     target.dispatchEvent(new KeyboardEvent('keypress', init));
                     target.dispatchEvent(new KeyboardEvent('keyup', init));
-                    if (key === 'Enter' && target.form) {
+                    if (key === 'Enter' && keydownNotCancelled && target.form) {
                         if (typeof target.form.requestSubmit === 'function') {
                             target.form.requestSubmit();
                         } else {
@@ -510,7 +510,11 @@
 
                 if (op === 'click') {
                     el.focus && el.focus({ preventScroll: true });
-                    el.click();
+                    if (typeof el.click === 'function') {
+                        el.click();
+                    } else {
+                        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                    }
                 } else if (op === 'dblclick') {
                     el.focus && el.focus({ preventScroll: true });
                     el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
@@ -527,8 +531,13 @@
                     }
                 } else if (op === 'type') {
                     el.focus && el.focus({ preventScroll: true });
-                    const nextVal = (el.value || '') + (step.text || '');
-                    setNativeValue(el, nextVal);
+                    if (el.isContentEditable) {
+                        el.textContent = (el.textContent || '') + (step.text || '');
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                    } else {
+                        const nextVal = (el.value || '') + (step.text || '');
+                        setNativeValue(el, nextVal);
+                    }
                 } else if (op === 'select') {
                     el.focus && el.focus({ preventScroll: true });
                     const val = step.value !== undefined ? step.value : step.text;
@@ -547,7 +556,11 @@
                 } else if (op === 'check') {
                     const desired = step.checked !== undefined ? Boolean(step.checked) : true;
                     if (Boolean(el.checked) !== desired) {
-                        el.click();
+                        if (typeof el.click === 'function') {
+                            el.click();
+                        } else {
+                            el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                        }
                     }
                 } else {
                     throw new Error('UNKNOWN_OP:' + op);
