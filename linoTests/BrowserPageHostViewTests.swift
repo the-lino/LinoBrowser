@@ -282,6 +282,19 @@ struct BrowserPageHostViewTests {
         }
     }
 
+    @Test func browserEngineProcessPoolEnablesPSONAndDisablesProcessCache() {
+        let pool = BrowserEngine.shared.processPool(isPrivate: true)
+        let configSel = NSSelectorFromString("_configuration")
+        guard pool.responds(to: configSel),
+              let cfg = pool.perform(configSel)?.takeUnretainedValue() as? NSObject
+        else {
+            return
+        }
+        #expect((cfg.value(forKey: "suspendsWebProcessesAggressivelyOnMemoryPressure") as? Bool) == true)
+        #expect((cfg.value(forKey: "processSwapsOnNavigation") as? Bool) == true)
+        #expect((cfg.value(forKey: "usesWebProcessCache") as? Bool) == false)
+    }
+
     @Test func mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks() async throws {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)

@@ -2893,4 +2893,199 @@ struct LinoTests {
         // 3) Verify BrowserEngine process pool cache clearing executes safely.
         BrowserEngine.shared.clearWebProcessCaches()
     }
+
+    @Test @MainActor func memoryBudgetDeduplicatesSharedPIDsProtectsActivePIDAndFallsBackToAgedPinnedTabs() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let mediaController = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: mediaController,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let container = try #require(tabManager.activeContainer)
+
+        let settings = SettingsStore.shared
+        let originalTimeout = settings.tabAliveTimeout
+        defer { settings.tabAliveTimeout = originalTimeout }
+        settings.tabAliveTimeout = 60 * 60
+
+        let now = Date()
+        let activeTab = Lino.Tab(
+            url: URL(string: "https://active.example.com")!,
+            title: "Active",
+            container: container,
+            type: .normal,
+            order: 0,
+            isPrivate: true
+        )
+        let sharedWithActiveTab = Lino.Tab(
+            url: URL(string: "https://active.example.com/popup")!,
+            title: "Popup",
+            container: container,
+            type: .normal,
+            order: 1,
+            isPrivate: true
+        )
+        let sharedBgA = Lino.Tab(
+            url: URL(string: "https://shared.example.com/a")!,
+            title: "Shared A",
+            container: container,
+            type: .normal,
+            order: 2,
+            isPrivate: true
+        )
+        let sharedBgB = Lino.Tab(
+            url: URL(string: "https://shared.example.com/b")!,
+            title: "Shared B",
+            container: container,
+            type: .normal,
+            order: 3,
+            isPrivate: true
+        )
+        let recentPinned = Lino.Tab(
+            url: URL(string: "https://recent-pin.example.com")!,
+            title: "Recent Pinned",
+            container: container,
+            type: .pinned,
+            order: 4,
+            isPrivate: true
+        )
+        let agedPinned = Lino.Tab(
+            url: URL(string: "https://aged-pin.example.com")!,
+            title: "Aged Pinned",
+            container: container,
+            type: .pinned,
+            order: 5,
+            isPrivate: true
+        )
+
+        for tab in [activeTab, sharedWithActiveTab, sharedBgA, sharedBgB, recentPinned, agedPinned] {
+            tab.isWebViewReady = true
+            modelContext.insert(tab)
+            container.tabs.append(tab)
+        }
+        tabManager.activeTab = activeTab
+        sharedWithActiveTab.lastAccessedAt = now.addingTimeInterval(-600)
+        sharedBgA.lastAccessedAt = now.addingTimeInterval(-600)
+        sharedBgB.lastAccessedAt = now.addingTimeInterval(-600)
+        recentPinned.lastAccessedAt = now.addingTimeInterval(-300) // 5m (< 15m pinned grace)
+        agedPinned.lastAccessedAt = now.addingTimeInterval(-1200) // 20m (>= 15m pinned grace)
+
+        let pids: [UUID: pid_t] = [
+            activeTab.id: 1001,
+            sharedWithActiveTab.id: 1001, // shares active tab's PID
+            sharedBgA.id: 2002,
+            sharedBgB.id: 2002,           // shares PID 2002 (must count once, not 2x)
+            recentPinned.id: 3003,
+            agedPinned.id: 4004
+        ]
+        // Total unique non-active background = 200MB (PID 2002) + 150MB (3003) + 150MB (4004) = 500MB.
+        // Without PID deduplication or active-PID exclusion this would look like 1,300MB.
+        let footprints: [UUID: UInt64] = [
+            activeTab.id: 600 * 1024 * 1024,
+            sharedWithActiveTab.id: 600 * 1024 * 1024,
+            sharedBgA.id: 200 * 1024 * 1024,
+            sharedBgB.id: 200 * 1024 * 1024,
+            recentPinned.id: 150 * 1024 * 1024,
+            agedPinned.id: 150 * 1024 * 1024
+        ]
+
+        // 1) Under 550MB budget, unique non-active total is 500MB -> 0 evictions.
+        let evictedWithinBudget = tabManager.enforceBackgroundMemoryBudget(
+            now: now,
+            budgetBytes: 550 * 1024 * 1024,
+            containers: [container],
+            footprintProvider: { footprints[$0.id] },
+            pidProvider: { pids[$0.id] }
+        )
+        #expect(evictedWithinBudget == 0)
+        #expect(sharedWithActiveTab.isWebViewReady == true)
+
+        // 2) With normal tabs gone, aged heavy pinned tab is evicted when total (300MB) > 200MB budget,
+        //    while recent pinned tab (< 15m idle) and active-PID tab remain untouched.
+        sharedBgA.isWebViewReady = false
+        sharedBgB.isWebViewReady = false
+        let evictedPinned = tabManager.enforceBackgroundMemoryBudget(
+            now: now,
+            budgetBytes: 200 * 1024 * 1024,
+            containers: [container],
+            footprintProvider: { footprints[$0.id] },
+            pidProvider: { pids[$0.id] }
+        )
+        #expect(evictedPinned == 1)
+        #expect(agedPinned.isWebViewReady == false)
+        #expect(recentPinned.isWebViewReady == true)
+        #expect(sharedWithActiveTab.isWebViewReady == true)
+    }
+
+    @Test @MainActor func tabInteractionStateIsBoundedAndOmittedForPinnedTabs() throws {
+        let smallBlob = Data(repeating: 0xAA, count: 1024)
+        let hugeBlob = Data(repeating: 0xBB, count: Lino.Tab.maxSavedInteractionStateBytes + 1)
+
+        #expect(Lino.Tab.boundedInteractionState(smallBlob) as? Data == smallBlob)
+        #expect(Lino.Tab.boundedInteractionState(hugeBlob) == nil)
+        #expect(Lino.Tab.boundedInteractionState(nil) == nil)
+
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let container = TabContainer(name: "Main", emoji: "🌐")
+        modelContext.insert(container)
+
+        let pinnedTab = Lino.Tab(
+            url: URL(string: "https://example.com")!,
+            title: "Pinned",
+            container: container,
+            type: .pinned,
+            order: 0,
+            isPrivate: true
+        )
+        pinnedTab.savedInteractionState = smallBlob
+        pinnedTab.destroyWebView(preserveInteractionState: true)
+        #expect(pinnedTab.savedInteractionState == nil)
+    }
+
+    @Test @MainActor func webContentProcessTerminationBreaksRapidReloadLoop() async throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let mediaController = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: mediaController,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let container = try #require(tabManager.activeContainer)
+
+        let tab = Lino.Tab(
+            url: URL(string: "https://heavy.example.com")!,
+            title: "Heavy",
+            container: container,
+            type: .normal,
+            order: 0,
+            tabManager: tabManager,
+            isPrivate: true
+        )
+        tab.isWebViewReady = true
+        modelContext.insert(tab)
+        container.tabs.append(tab)
+        tabManager.activeTab = tab
+
+        let delegate = TabBrowserPageDelegate()
+        delegate.tab = tab
+
+        let t0 = Date()
+        // First crash on active tab attempts reload cleanly without error screen.
+        delegate.handleWebContentProcessTermination(for: tab, now: t0)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(tab.hasNavigationError == false)
+
+        // Second crash within 15s breaks the reload loop and surfaces a recoverable error.
+        delegate.handleWebContentProcessTermination(for: tab, now: t0.addingTimeInterval(5))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(tab.hasNavigationError == true)
+    }
 }

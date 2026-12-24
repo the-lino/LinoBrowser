@@ -6,7 +6,12 @@ final class AgentMCPHandler {
 
     private init() {}
 
-    func handleJSONRPC(_ request: [String: Any]) async -> [String: Any]? {
+    func handleJSONRPC(
+        _ request: [String: Any],
+        defaultSessionID: String? = nil,
+        defaultClientName: String? = nil,
+        onClientIdentify: ((String) -> Void)? = nil
+    ) async -> [String: Any]? {
         let id = request["id"]
         guard let method = request["method"] as? String else {
             return makeError(id: id, code: -32600, message: "Invalid Request")
@@ -18,10 +23,17 @@ final class AgentMCPHandler {
 
         switch method {
         case "initialize":
+            if let params = request["params"] as? [String: Any],
+               let clientInfo = params["clientInfo"] as? [String: Any],
+               let rawName = clientInfo["name"] as? String,
+               !rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                onClientIdentify?(rawName)
+            }
             return makeResult(id: id, result: [
                 "protocolVersion": "2025-03-26",
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "lino-browser", "version": "1.0.0"]
+                "serverInfo": ["name": "lino-browser", "version": "2.2.0"]
             ])
 
         case "ping":
@@ -36,7 +48,13 @@ final class AgentMCPHandler {
             else {
                 return makeError(id: id, code: -32602, message: "Missing tool name")
             }
-            let args = (params["arguments"] as? [String: Any]) ?? [:]
+            var args = (params["arguments"] as? [String: Any]) ?? [:]
+            if let defaultSessionID, (args["session_id"] as? String)?.isEmpty ?? true {
+                args["session_id"] = defaultSessionID
+            }
+            if let defaultClientName, (args["client"] as? String)?.isEmpty ?? true {
+                args["client"] = defaultClientName
+            }
             let result = await executeTool(name: toolName, arguments: args)
             return makeResult(id: id, result: result)
 
@@ -46,27 +64,61 @@ final class AgentMCPHandler {
     }
 
     private func executeTool(name: String, arguments: [String: Any]) async -> [String: Any] {
-        var rpcMethod = ""
+        let rpcMethod: String
         var params = arguments
 
         switch name {
-        case "lino_space":
+        case "browser_space":
             let action = (arguments["action"] as? String) ?? "list"
             rpcMethod = "space.\(action)"
-        case "lino_tab":
+
+        case "browser_tab":
             let action = (arguments["action"] as? String) ?? "list"
             rpcMethod = "tab.\(action)"
-        case "lino_nav":
+
+        case "browser_nav":
             let action = (arguments["action"] as? String) ?? "goto"
             rpcMethod = "nav.\(action)"
-        case "lino_observe":
-            let mode = (arguments["mode"] as? String) ?? "snap"
-            rpcMethod = "observe.\(mode)"
-        case "lino_act":
-            rpcMethod = "act.batch"
-        case "lino_eval":
+
+        case "browser_snapshot":
+            let isDiff = (arguments["diff"] as? Bool) ?? false
+            rpcMethod = isDiff ? "snapshot.diff" : "snapshot.capture"
+
+        case "browser_act":
+            rpcMethod = "act.run"
+
+        case "browser_inspect":
+            let mode = (arguments["mode"] as? String) ?? "read"
+            switch mode {
+            case "read": rpcMethod = "inspect.read"
+            case "screenshot": rpcMethod = "inspect.screenshot"
+            case "find": rpcMethod = "inspect.find"
+            case "get": rpcMethod = "inspect.get"
+            case "frames": rpcMethod = "frame.list"
+            case "logs": rpcMethod = "inspect.logs"
+            case "downloads": rpcMethod = "inspect.downloads"
+            case "dialog": rpcMethod = "dialog.handle"
+            default:
+                return [
+                    "isError": true,
+                    "content": [["type": "text", "text": "Unknown inspect mode: \(mode)"]]
+                ]
+            }
+
+        case "browser_eval":
             rpcMethod = "eval"
+
         default:
+            if name.hasPrefix("lino_") {
+                let cmd = AgentCLIContract.updateCommand()
+                return [
+                    "isError": true,
+                    "content": [[
+                        "type": "text",
+                        "text": "[CLI_OUTDATED] Tool '\(name)' is from Lino Browser MCP v1 and has been replaced in v\(AgentCLIContract.cliVersion) by: browser_space, browser_tab, browser_nav, browser_snapshot, browser_act, browser_inspect, browser_eval. Refresh your MCP tool list and run \(cmd) to update your lino-browser SKILL.md."
+                    ]]
+                ]
+            }
             return [
                 "isError": true,
                 "content": [["type": "text", "text": "Unknown tool: \(name)"]]
@@ -135,15 +187,15 @@ final class AgentMCPHandler {
         return dict
     }
 
-    // Ultra-compact 6-tool surface (~520 tokens total)
+    // Compact 7-tool v2.2 surface (~780 tokens total, parallel-safe, zero schema drift)
     static let toolDefinitions: [[String: Any]] = [
         [
-            "name": "lino_space",
-            "description": "List, bind, or create Spaces (isolated cookies/proxy). Call when SPACE_REQUIRED.",
+            "name": "browser_space",
+            "description": "List, bind, create, or close ephemeral Lino Spaces (isolated cookies/proxy). Call when SPACE_REQUIRED.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "action": ["type": "string", "enum": ["list", "bind", "create"]],
+                    "action": ["type": "string", "enum": ["list", "bind", "create", "close"]],
                     "space": ["type": "string"],
                     "name": ["type": "string"],
                     "emoji": ["type": "string"],
@@ -154,65 +206,77 @@ final class AgentMCPHandler {
             ]
         ],
         [
-            "name": "lino_tab",
-            "description": "Manage tabs in bound Space. open loads full page + snap by default; set lite=true to block images/media.",
+            "name": "browser_tab",
+            "description": "Manage tabs in bound Space (parallel-safe via per-session tab leases). Supports handoff (CAPTCHA/2FA) and offscreen viewport emulation.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "action": ["type": "string", "enum": ["list", "open", "close", "switch", "focus", "lite"]],
+                    "action": ["type": "string", "enum": ["list", "open", "close", "switch", "focus", "lite", "handoff", "viewport"]],
                     "tab_id": ["type": "string"],
                     "url": ["type": "string"],
-                    "full": ["type": "boolean"],
+                    "reason": ["type": "string"],
+                    "preset": ["type": "string", "enum": ["mobile", "tablet", "desktop"]],
+                    "width": ["type": "integer"],
+                    "height": ["type": "integer"],
                     "lite": ["type": "boolean"],
+                    "focus": ["type": "boolean"],
                     "enabled": ["type": "boolean"],
-                    "until": ["type": "string", "enum": ["ready", "load", "idle"]],
-                    "observe": ["type": "string", "enum": ["snap", "read", "none"]],
+                    "takeover": ["type": "boolean"],
+                    "until": ["type": "string", "enum": ["ready", "load", "idle", "network_idle"]],
+                    "observe": ["type": "string", "enum": ["snapshot", "read", "none"]],
+                    "timeout_ms": ["type": "integer"],
                     "session_id": ["type": "string"]
                 ],
                 "required": ["action"]
             ]
         ],
         [
-            "name": "lino_nav",
-            "description": "Navigate or wait; returns compact snap by default.",
+            "name": "browser_nav",
+            "description": "Navigate or wait on session tab (auto-opens fresh tab if session owns none); returns compact semantic snapshot by default.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "action": ["type": "string", "enum": ["goto", "back", "forward", "reload", "wait"]],
                     "url": ["type": "string"],
-                    "until": ["type": "string", "enum": ["ready", "load", "idle", "selector", "text"]],
+                    "until": ["type": "string", "enum": ["ready", "load", "idle", "network_idle", "selector", "hidden", "text", "text_gone", "url", "fn", "ms"]],
                     "selector": ["type": "string"],
                     "text": ["type": "string"],
-                    "observe": ["type": "string", "enum": ["snap", "read", "none"]],
+                    "expression": ["type": "string"],
+                    "ms": ["type": "integer"],
+                    "observe": ["type": "string", "enum": ["snapshot", "read", "none"]],
+                    "timeout_ms": ["type": "integer"],
+                    "frame": ["type": "string"],
                     "tab_id": ["type": "string"],
+                    "takeover": ["type": "boolean"],
                     "session_id": ["type": "string"]
                 ],
                 "required": ["action"]
             ]
         ],
         [
-            "name": "lino_observe",
-            "description": "Observe page: snap (stable refs), diff, read (paginated Markdown), shot (auto full-res JPEG), or logs.",
+            "name": "browser_snapshot",
+            "description": "Capture compact semantic tree with stable @eN refs and inline context (or incremental diff=true). Use out to save giant pages to file.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "mode": ["type": "string", "enum": ["snap", "diff", "read", "shot", "logs"]],
+                    "detail": ["type": "string", "enum": ["compact", "interactive", "full"]],
+                    "diff": ["type": "boolean"],
                     "viewport": ["type": "boolean"],
                     "scope": ["type": "string"],
+                    "depth": ["type": "integer"],
+                    "frame": ["type": "string"],
                     "max_nodes": ["type": "integer"],
                     "max_chars": ["type": "integer"],
-                    "offset": ["type": "integer"],
-                    "links": ["type": "boolean"],
-                    "enable": ["type": "boolean"],
+                    "out": ["type": "string"],
                     "tab_id": ["type": "string"],
+                    "takeover": ["type": "boolean"],
                     "session_id": ["type": "string"]
-                ],
-                "required": ["mode"]
+                ]
             ]
         ],
         [
-            "name": "lino_act",
-            "description": "Run steps atomically in-page and return minimal stable-ref diff in 1 round-trip.",
+            "name": "browser_act",
+            "description": "Execute steps atomically (with ref, selector, or semantic find) and return minimal incremental diff.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -221,34 +285,105 @@ final class AgentMCPHandler {
                         "items": [
                             "type": "object",
                             "properties": [
-                                "op": ["type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "select", "check", "hover", "scroll", "wait"]],
+                                "op": ["type": "string", "enum": ["click", "dblclick", "contextmenu", "click_xy", "hover", "fill", "type", "press", "select", "check", "drag", "scroll", "wait", "upload", "dialog", "frame"]],
                                 "ref": ["type": "string"],
                                 "selector": ["type": "string"],
+                                "files": ["type": "array", "items": ["type": "string"]],
+                                "find": [
+                                    "type": "object",
+                                    "properties": [
+                                        "role": ["type": "string"],
+                                        "name": ["type": "string"],
+                                        "text": ["type": "string"],
+                                        "label": ["type": "string"],
+                                        "placeholder": ["type": "string"],
+                                        "testid": ["type": "string"],
+                                        "nth": ["type": "integer"]
+                                    ]
+                                ],
+                                "to_ref": ["type": "string"],
+                                "to_selector": ["type": "string"],
+                                "x": ["type": "number"],
+                                "y": ["type": "number"],
                                 "text": ["type": "string"],
-                                "key": ["type": "string"],
+                                "delay_ms": ["type": "integer"],
                                 "value": ["type": "string"],
+                                "key": ["type": "string"],
+                                "checked": ["type": "boolean"],
+                                "direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
+                                "dx": ["type": "integer"],
+                                "dy": ["type": "integer"],
                                 "until": ["type": "string"],
+                                "url": ["type": "string"],
+                                "accept": ["type": "boolean"],
+                                "prompt_text": ["type": "string"],
+                                "frame": ["type": "string"],
                                 "timeout_ms": ["type": "integer"]
                             ],
                             "required": ["op"]
                         ]
                     ],
-                    "return": ["type": "string", "enum": ["diff", "snap", "none"]],
+                    "return": ["type": "string", "enum": ["diff", "snapshot", "none"]],
+                    "detail": ["type": "string", "enum": ["compact", "interactive", "full"]],
+                    "frame": ["type": "string"],
                     "tab_id": ["type": "string"],
+                    "takeover": ["type": "boolean"],
                     "session_id": ["type": "string"]
                 ],
                 "required": ["steps"]
             ]
         ],
         [
-            "name": "lino_eval",
-            "description": "Evaluate JS expression in page context.",
+            "name": "browser_inspect",
+            "description": "Inspect page: read (Markdown), get (un-truncated element details), screenshot (annotate/scope/full_page), find, frames, logs, downloads, or dialog.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "mode": ["type": "string", "enum": ["read", "get", "screenshot", "find", "frames", "logs", "downloads", "dialog"]],
+                    "ref": ["type": "string"],
+                    "selector": ["type": "string"],
+                    "annotate": ["type": "boolean"],
+                    "full_page": ["type": "boolean"],
+                    "max_width": ["type": "integer"],
+                    "out": ["type": "string"],
+                    "links": ["type": "boolean"],
+                    "offset": ["type": "integer"],
+                    "max_chars": ["type": "integer"],
+                    "scope": ["type": "string"],
+                    "role": ["type": "string"],
+                    "name": ["type": "string"],
+                    "text": ["type": "string"],
+                    "label": ["type": "string"],
+                    "placeholder": ["type": "string"],
+                    "testid": ["type": "string"],
+                    "limit": ["type": "integer"],
+                    "enable": ["type": "boolean"],
+                    "clear": ["type": "boolean"],
+                    "level": ["type": "string", "enum": ["all", "error", "warn", "info"]],
+                    "kind": ["type": "string", "enum": ["all", "console", "network", "error"]],
+                    "filter": ["type": "string"],
+                    "action": ["type": "string", "enum": ["accept", "dismiss", "arm", "status"]],
+                    "accept": ["type": "boolean"],
+                    "prompt_text": ["type": "string"],
+                    "frame": ["type": "string"],
+                    "tab_id": ["type": "string"],
+                    "takeover": ["type": "boolean"],
+                    "session_id": ["type": "string"]
+                ],
+                "required": ["mode"]
+            ]
+        ],
+        [
+            "name": "browser_eval",
+            "description": "Evaluate JS expression or async statement block in page context.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "expression": ["type": "string"],
+                    "frame": ["type": "string"],
                     "max_chars": ["type": "integer"],
                     "tab_id": ["type": "string"],
+                    "takeover": ["type": "boolean"],
                     "session_id": ["type": "string"]
                 ],
                 "required": ["expression"]

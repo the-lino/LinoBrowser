@@ -8,7 +8,28 @@ struct AgentSessionSnapshot: Identifiable, Sendable {
     let spaceName: String?
     let activeTabID: UUID?
     let activeURL: String?
+    let ownedTabCount: Int
     let lastActivityAt: Date
+
+    init(
+        id: String,
+        clientName: String,
+        spaceID: UUID?,
+        spaceName: String?,
+        activeTabID: UUID?,
+        activeURL: String?,
+        ownedTabCount: Int = 0,
+        lastActivityAt: Date
+    ) {
+        self.id = id
+        self.clientName = clientName
+        self.spaceID = spaceID
+        self.spaceName = spaceName
+        self.activeTabID = activeTabID
+        self.activeURL = activeURL
+        self.ownedTabCount = ownedTabCount
+        self.lastActivityAt = lastActivityAt
+    }
 }
 
 struct AgentCursorState: Equatable, Sendable {
@@ -16,6 +37,21 @@ struct AgentCursorState: Equatable, Sendable {
     var status: String
     var isBusy: Bool
     var lastUpdatedAt: Date
+    var agentLabel: String?
+
+    init(
+        point: CGPoint?,
+        status: String,
+        isBusy: Bool,
+        lastUpdatedAt: Date,
+        agentLabel: String? = nil
+    ) {
+        self.point = point
+        self.status = status
+        self.isBusy = isBusy
+        self.lastUpdatedAt = lastUpdatedAt
+        self.agentLabel = agentLabel
+    }
 }
 
 @MainActor
@@ -23,14 +59,19 @@ final class AgentActivityTracker: ObservableObject {
     static let shared = AgentActivityTracker()
 
     /// Eviction protection duration for tabs operated by an agent (2 minutes).
-    static let protectionDuration: TimeInterval = 120
-    /// Maximum concurrent live background Agent WebViews kept in RAM before LRU eviction.
-    static let maxLiveAgentWebViews: Int = 3
+    nonisolated static let protectionDuration: TimeInterval = 120
+    /// RAM-scaled maximum concurrent live background Agent WebViews kept in RAM before idle LRU eviction.
+    nonisolated static var maxLiveAgentWebViews: Int {
+        let gb = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        if gb <= 8 { return 4 }
+        if gb <= 16 { return 6 }
+        return 8
+    }
     /// Duration visual control indicators (edge glow, cursor, tab shimmer) linger after
     /// the last Agent command completes before fading out automatically.
-    static let visualControlIdleTimeout: TimeInterval = 4.5
+    nonisolated static let visualControlIdleTimeout: TimeInterval = 4.5
     /// Delay after an operation ends before the cursor label transitions from busy to idle.
-    static let cursorBusyCooldown: TimeInterval = 1.2
+    nonisolated static let cursorBusyCooldown: TimeInterval = 1.2
 
     @Published private(set) var activeSessions: [AgentSessionSnapshot] = []
     @Published private(set) var activeSpaceIDs: Set<UUID> = []
@@ -58,6 +99,13 @@ final class AgentActivityTracker: ObservableObject {
         disconnectHandler?(sessionID)
     }
 
+    func disconnectAllSessions() {
+        let ids = activeSessions.map(\.id)
+        for id in ids {
+            disconnectSession(id)
+        }
+    }
+
     func disconnectTab(_ tabID: UUID) {
         let matchingSessionIDs = activeSessions
             .filter { $0.activeTabID == tabID }
@@ -73,6 +121,7 @@ final class AgentActivityTracker: ObservableObject {
         for tabID: UUID,
         status: String? = nil,
         point: CGPoint? = nil,
+        agentLabel: String? = nil,
         now: Date = Date()
     ) {
         inFlightOperationCounts[tabID, default: 0] += 1
@@ -85,20 +134,23 @@ final class AgentActivityTracker: ObservableObject {
         tabLastTouchedAt[tabID] = now
         activeTabIDs.insert(tabID)
 
+        let resolvedLabel = agentLabel ?? cursorStates[tabID]?.agentLabel
         if let status {
             let previousPoint = cursorStates[tabID]?.point
             cursorStates[tabID] = AgentCursorState(
                 point: point ?? previousPoint,
                 status: status,
                 isBusy: true,
-                lastUpdatedAt: now
+                lastUpdatedAt: now,
+                agentLabel: resolvedLabel
             )
         } else if cursorStates[tabID] == nil {
             cursorStates[tabID] = AgentCursorState(
                 point: point,
                 status: "Active",
                 isBusy: false,
-                lastUpdatedAt: now
+                lastUpdatedAt: now,
+                agentLabel: resolvedLabel
             )
         }
     }
@@ -159,8 +211,11 @@ final class AgentActivityTracker: ObservableObject {
                             point: nil,
                             status: "Active",
                             isBusy: false,
-                            lastUpdatedAt: now
+                            lastUpdatedAt: now,
+                            agentLabel: snapshot.clientName
                         )
+                    } else if cursorStates[tabID]?.agentLabel == nil {
+                        cursorStates[tabID]?.agentLabel = snapshot.clientName
                     }
                     if !isInFlight {
                         let remaining = max(0.05, visualIdleTimeout - elapsed)
@@ -211,15 +266,18 @@ final class AgentActivityTracker: ObservableObject {
         for tabID: UUID,
         status: String,
         point: CGPoint? = nil,
-        isBusy: Bool = true
+        isBusy: Bool = true,
+        agentLabel: String? = nil
     ) {
         let now = Date()
         let previousPoint = cursorStates[tabID]?.point
+        let resolvedLabel = agentLabel ?? cursorStates[tabID]?.agentLabel
         cursorStates[tabID] = AgentCursorState(
             point: point ?? previousPoint,
             status: status,
             isBusy: isBusy,
-            lastUpdatedAt: now
+            lastUpdatedAt: now,
+            agentLabel: resolvedLabel
         )
 
         idleResetTasks[tabID]?.cancel()
@@ -261,7 +319,11 @@ final class AgentActivityTracker: ObservableObject {
     }
 
     func isTabBusy(_ tabID: UUID) -> Bool {
-        cursorStates[tabID]?.isBusy == true
+        inFlightOperationCounts[tabID, default: 0] > 0 || cursorStates[tabID]?.isBusy == true
+    }
+
+    func isTabEvictable(_ tabID: UUID) -> Bool {
+        !isTabBusy(tabID) && AgentDialogBroker.shared.pendingDialog(for: tabID) == nil
     }
 
     func lastTouchedDate(for tabID: UUID) -> Date {

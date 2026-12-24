@@ -120,19 +120,24 @@ final class BrowserEngine {
         }
     }
 
-    /// Builds a `WKProcessPool` with Safari's aggressive memory-pressure suspension enabled
+    /// Builds a `WKProcessPool` with Safari's process-swapping & aggressive memory-pressure
+    /// suspension enabled, process cache disabled so evicted/swapped processes exit promptly,
     /// and an optional native timezone override.
     private static func makeConfiguredProcessPool(timeZone: String?) -> WKProcessPool {
         guard let configClass = NSClassFromString("_WKProcessPoolConfiguration") as? NSObject.Type else {
             return WKProcessPool()
         }
         let poolConfig = configClass.init()
-        let aggressiveSel = NSSelectorFromString("setSuspendsWebProcessesAggressivelyOnMemoryPressure:")
-        if let method = class_getInstanceMethod(configClass, aggressiveSel) {
+        let setBool: (String, Bool) -> Void = { selectorName, value in
+            let sel = NSSelectorFromString(selectorName)
+            guard let method = class_getInstanceMethod(configClass, sel) else { return }
             typealias BoolSetter = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
             let fn = unsafeBitCast(method_getImplementation(method), to: BoolSetter.self)
-            fn(poolConfig, aggressiveSel, ObjCBool(true))
+            fn(poolConfig, sel, ObjCBool(value))
         }
+        setBool("setSuspendsWebProcessesAggressivelyOnMemoryPressure:", true)
+        setBool("setProcessSwapsOnNavigation:", true)
+        setBool("setUsesWebProcessCache:", false)
         if let timeZone {
             let setTZSel = NSSelectorFromString("setTimeZoneOverride:")
             guard poolConfig.responds(to: setTZSel) else { return WKProcessPool() }

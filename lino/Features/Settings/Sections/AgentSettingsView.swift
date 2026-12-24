@@ -12,19 +12,14 @@ struct AgentSettingsView: View {
     @State private var copiedPrompt = false
 
     private var helperBinaryPath: String {
-        let bundled = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/lino-agent")
-            .path
-        if FileManager.default.fileExists(atPath: bundled) {
-            return bundled
-        }
-        return "/Applications/Lino.app/Contents/Helpers/lino-agent"
+        AgentCLIContract.bundledHelperPath()
     }
 
     private var setupPromptText: String {
         L10n.format(
-            "Run \"%@\" setup to install Lino Browser control for yourself, then let me know when it's ready.",
-            helperBinaryPath
+            "Run \"%@\" setup directly (using this exact path, not an older lino-agent in PATH) to install or update Lino Browser Agent v%@ CLI and lino-browser SKILL.md, then let me know when it's ready.",
+            helperBinaryPath,
+            AgentCLIContract.cliVersion
         )
     }
 
@@ -82,10 +77,24 @@ struct AgentSettingsView: View {
                 }
 
                 if !tracker.activeSessions.isEmpty {
-                    ForEach(tracker.activeSessions) { session in
+                    if tracker.activeSessions.count >= 2 {
                         SettingsRow(
-                            title: "\(session.clientName) · \(session.spaceName ?? L10n.string("Unbound"))",
-                            subtitle: session.activeURL ?? L10n.string("Connected"),
+                            title: "\(tracker.activeSessions.count) active AI sessions",
+                            subtitle: "Running in parallel with isolated tab leases.",
+                            isLocalized: false
+                        ) {
+                            LinoButton(label: "Disconnect All", variant: .secondary, size: .sm) {
+                                tracker.disconnectAllSessions()
+                            }
+                        }
+                    }
+
+                    ForEach(tracker.activeSessions) { session in
+                        let tabBadge = session.ownedTabCount > 0 ? " · \(session.ownedTabCount) tab\(session.ownedTabCount == 1 ? "" : "s")" : ""
+                        let shortSid = String(session.id.prefix(12))
+                        SettingsRow(
+                            title: "\(session.clientName) · \(session.spaceName ?? L10n.string("Unbound"))\(tabBadge)",
+                            subtitle: "\(shortSid) · \(session.activeURL ?? L10n.string("Connected"))",
                             isLocalized: false
                         ) {
                             LinoButton(label: "Disconnect", variant: .secondary, size: .sm) {

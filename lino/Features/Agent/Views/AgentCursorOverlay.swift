@@ -86,21 +86,34 @@ struct AgentCursorLayout: Equatable {
         )
     }
 
-    static func displayLabel(status: String, isBusy: Bool, reduceMotion: Bool) -> String {
+    static func displayLabel(
+        status: String,
+        isBusy: Bool,
+        reduceMotion: Bool,
+        agentLabel: String? = nil
+    ) -> String {
+        let baseName: String = {
+            guard let raw = agentLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return "Agent"
+            }
+            return raw
+        }()
         let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
         if !isBusy && (trimmed.isEmpty || trimmed == "Active") {
-            return "Agent"
+            return baseName
         }
-        guard isBusy && !reduceMotion else {
-            return trimmed.isEmpty ? "Agent" : trimmed
+        var formatted = trimmed.isEmpty ? baseName : trimmed
+        if isBusy && !reduceMotion {
+            if formatted.hasSuffix("…") {
+                formatted = String(formatted.dropLast())
+            } else if formatted.hasSuffix("...") {
+                formatted = String(formatted.dropLast(3))
+            }
         }
-        if trimmed.hasSuffix("…") {
-            return String(trimmed.dropLast())
+        if baseName != "Agent", formatted != baseName {
+            return "\(baseName) · \(formatted)"
         }
-        if trimmed.hasSuffix("...") {
-            return String(trimmed.dropLast(3))
-        }
-        return trimmed
+        return formatted
     }
 }
 
@@ -123,7 +136,8 @@ struct AgentCursorCanvas: View {
             let label = AgentCursorLayout.displayLabel(
                 status: state.status,
                 isBusy: state.isBusy,
-                reduceMotion: reduceMotion
+                reduceMotion: reduceMotion,
+                agentLabel: state.agentLabel
             )
 
             ZStack(alignment: .topLeading) {

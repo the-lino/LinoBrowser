@@ -11,19 +11,14 @@ struct AgentSetupStepView: View {
     private var colors: OnboardingColors { OnboardingColors(colorScheme: colorScheme) }
 
     private var helperBinaryPath: String {
-        let bundled = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/lino-agent")
-            .path
-        if FileManager.default.fileExists(atPath: bundled) {
-            return bundled
-        }
-        return "/Applications/Lino.app/Contents/Helpers/lino-agent"
+        AgentCLIContract.bundledHelperPath()
     }
 
     private var setupPromptText: String {
         L10n.format(
-            "Run \"%@\" setup to install Lino Browser control for yourself, then let me know when it's ready.",
-            helperBinaryPath
+            "Run \"%@\" setup directly (using this exact path, not an older lino-agent in PATH) to install or update Lino Browser Agent v%@ CLI and lino-browser SKILL.md, then let me know when it's ready.",
+            helperBinaryPath,
+            AgentCLIContract.cliVersion
         )
     }
 

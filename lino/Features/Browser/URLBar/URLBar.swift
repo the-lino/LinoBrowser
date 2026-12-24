@@ -102,7 +102,8 @@ struct URLBar: View {
                 privacyMode: windowServices.privacyMode,
                 onSubmit: onLauncherSubmit,
                 onDismiss: dismissEditing,
-                navigateInCurrentTab: true
+                navigateInCurrentTab: true,
+                showBookmarksOnEmptyQuery: false
             )
         }
 
@@ -426,21 +427,11 @@ struct URLBar: View {
     @ViewBuilder
     private func suggestionsOverlay() -> some View {
         if !launcherViewModel.suggestions.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(launcherViewModel.suggestions) { suggestion in
-                    LauncherSuggestionItem(
-                        suggestion: suggestion,
-                        isFocused: launcherViewModel.focusedElement == suggestion.id,
-                        query: launcherInput,
-                        onHoverFocus: {
-                            if launcherViewModel.focusedElement != suggestion.id {
-                                launcherViewModel.focusedElement = suggestion.id
-                            }
-                        }
-                    )
-                }
-            }
-            .transaction { $0.animation = nil }
+            LauncherSuggestionsView(
+                text: $launcherInput,
+                suggestions: $launcherViewModel.suggestions,
+                focusedElement: $launcherViewModel.focusedElement
+            )
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.launcherMainBackground)

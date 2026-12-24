@@ -99,16 +99,44 @@ final class UDSClient {
     }
 
     static func defaultSessionID() -> String {
-        if let env = ProcessInfo.processInfo.environment["LINO_SESSION"], !env.isEmpty {
-            return env
+        let env = ProcessInfo.processInfo.environment
+        if let explicit = env["LINO_SESSION"], !explicit.isEmpty {
+            return explicit
         }
-        let cwd = FileManager.default.currentDirectoryPath
+        // Incorporate terminal / agent session environment keys so parallel shells or subagents
+        // working in the same repository directory do not collide on the same session ID.
+        let isolationKeys = [
+            "CLAUDE_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "CURSOR_SESSION_ID",
+            "TERM_SESSION_ID",
+            "ITERM_SESSION_ID",
+            "TMUX_PANE",
+            "KITTY_WINDOW_ID",
+            "WEZTERM_PANE",
+            "WT_SESSION"
+        ]
+        var seed = FileManager.default.currentDirectoryPath
+        for key in isolationKeys {
+            if let val = env[key], !val.isEmpty {
+                seed += "|\(key)=\(val)"
+            }
+        }
         var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in cwd.utf8 {
+        for byte in seed.utf8 {
             hash ^= UInt64(byte)
             hash &*= 1_099_511_628_211
         }
         return String(format: "s_%08llx", hash & 0xFFFF_FFFF)
+    }
+
+    static func defaultClientName() -> String {
+        let env = ProcessInfo.processInfo.environment
+        if let custom = env["LINO_AGENT_NAME"], !custom.isEmpty { return custom }
+        if env["CLAUDECODE"] != nil || env["CLAUDE_SESSION_ID"] != nil { return "Claude" }
+        if env["CODEX_THREAD_ID"] != nil || env["CODEX_SANDBOX"] != nil { return "Codex" }
+        if env["CURSOR_SESSION_ID"] != nil || env["CURSOR_TRACE_ID"] != nil { return "Cursor" }
+        return "CLI"
     }
 
     static func send(payload: [String: Any], autoLaunch: Bool = true) throws -> [String: Any] {

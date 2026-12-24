@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 final class TabBrowserPageDelegate: BrowserPageDelegate {
     weak var tab: Tab?
@@ -11,6 +12,9 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     private var lastRecordedHistoryURL: String?
     private var lastRecordedHistoryHost: String?
     private var lastRecordedHistoryTitle: String?
+    private var lastProcessTerminationAt: Date?
+    private var rapidProcessTerminationCount: Int = 0
+    static let rapidTerminationWindowSeconds: TimeInterval = 15
 
     func browserPage(
         _ page: BrowserPage,
@@ -25,6 +29,20 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         return .openInNewTab
     }
 
+    func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand]) {
+        guard let tab else { return }
+        if Thread.isMainThread {
+            if tab.userscriptMenuCommands != commands {
+                tab.userscriptMenuCommands = commands
+            }
+        } else {
+            DispatchQueue.main.async { [weak tab] in
+                guard let tab, tab.userscriptMenuCommands != commands else { return }
+                tab.userscriptMenuCommands = commands
+            }
+        }
+    }
+
     func browserPage(_ page: BrowserPage, didRequestOpenInNewTab url: URL) {
         guard let tab,
               let tabManager = tab.tabManager,
@@ -34,6 +52,20 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         }
 
         MainActor.assumeIsolated {
+            if tab.isAgentControlled {
+                let shouldFocus = tabManager.activeTab?.id == tab.id && NSApp.isActive
+                let opened = tabManager.openTabInContainer(
+                    tab.container,
+                    url: url,
+                    historyManager: historyManager,
+                    downloadManager: tab.downloadManager,
+                    focusAfterOpening: shouldFocus,
+                    loadSilently: !shouldFocus,
+                    isAgentControlled: true
+                )
+                AgentSessionStore.shared.recordPopupTab(openerTabID: tab.id, popupTabID: opened.id)
+                return
+            }
             _ = tabManager.openTab(
                 url: url,
                 historyManager: historyManager,
@@ -53,8 +85,13 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         }
 
         return MainActor.assumeIsolated {
-            let shouldFocus = tabManager.activeTab == nil || tabManager.activeTab?.id == tab.id
-            _ = tabManager.openPopupTab(
+            let shouldFocus: Bool = {
+                if tab.isAgentControlled {
+                    return tabManager.activeTab?.id == tab.id && NSApp.isActive
+                }
+                return tabManager.activeTab == nil || tabManager.activeTab?.id == tab.id
+            }()
+            let popupTab = tabManager.openPopupTab(
                 in: tab.container,
                 url: navigationAction.request.url,
                 page: popupPage,
@@ -64,6 +101,10 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
                 focusAfterOpening: shouldFocus,
                 isPrivate: tab.isPrivate
             )
+            if tab.isAgentControlled {
+                popupTab.isAgentControlled = true
+                AgentSessionStore.shared.recordPopupTab(openerTabID: tab.id, popupTabID: popupTab.id)
+            }
             return true
         }
     }
@@ -91,6 +132,12 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
 
         case .committed:
             tab.clearNavigationError()
+            if tab.isAgentControlled {
+                let tabID = tab.id
+                MainActor.assumeIsolated {
+                    AgentDialogBroker.shared.cancelPending(for: tabID)
+                }
+            }
             if tab.isLoading != event.isLoading {
                 tab.isLoading = event.isLoading
             }
@@ -168,11 +215,7 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     func browserPageWebContentProcessDidTerminate(_ page: BrowserPage) {
         guard let tab else { return }
         let handleTermination: @MainActor () -> Void = {
-            if tab.tabManager?.activeTab?.id == tab.id {
-                tab.reload()
-            } else {
-                tab.destroyWebView(preserveInteractionState: true)
-            }
+            self.handleWebContentProcessTermination(for: tab, now: Date())
         }
         if Thread.isMainThread {
             MainActor.assumeIsolated(handleTermination)
@@ -181,6 +224,40 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
                 handleTermination()
             }
         }
+    }
+
+    @MainActor
+    func handleWebContentProcessTermination(for tab: Tab, now: Date = Date()) {
+        guard tab.tabManager?.activeTab?.id == tab.id else {
+            rapidProcessTerminationCount = 0
+            lastProcessTerminationAt = nil
+            tab.destroyWebView(preserveInteractionState: true)
+            return
+        }
+
+        if let last = lastProcessTerminationAt,
+           now.timeIntervalSince(last) <= Self.rapidTerminationWindowSeconds
+        {
+            rapidProcessTerminationCount += 1
+        } else {
+            rapidProcessTerminationCount = 1
+        }
+        lastProcessTerminationAt = now
+
+        // Break rapid OOM crash-reload loops (Safari/Chrome safeguard) instead of spinning forever.
+        if rapidProcessTerminationCount >= 2 {
+            let error = NSError(
+                domain: WKError.errorDomain,
+                code: WKError.webContentProcessTerminated.rawValue,
+                userInfo: [
+                    NSLocalizedDescriptionKey: L10n.string("This webpage was reloaded repeatedly because it ran out of memory.")
+                ]
+            )
+            tab.setNavigationError(error, for: tab.currentPageURL ?? tab.url)
+            return
+        }
+
+        tab.reload()
     }
 
     func browserPage(_ page: BrowserPage, didReceiveScriptMessage message: BrowserScriptMessage) {
@@ -298,6 +375,23 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         runOpenPanelWith options: BrowserOpenPanelOptions,
         completion: @escaping ([URL]?) -> Void
     ) {
+        if let tab, tab.isAgentControlled {
+            let tabID = tab.id
+            let allowMulti = options.allowsMultipleSelection
+            MainActor.assumeIsolated {
+                if let armed = AgentDialogBroker.shared.consumeArmedUpload(for: tabID), !armed.isEmpty {
+                    let chosen = allowMulti ? armed : [armed[0]]
+                    completion(chosen)
+                } else {
+                    AgentDialogBroker.shared.recordNotice(
+                        tabID: tabID,
+                        message: "file_chooser blocked (use upload op with /tmp or ~/Downloads file path)"
+                    )
+                    completion(nil)
+                }
+            }
+            return
+        }
         let openPanel = NSOpenPanel()
         openPanel.canChooseFiles = true
         openPanel.canChooseDirectories = options.allowsDirectories
@@ -308,6 +402,13 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     }
 
     func browserPage(_ page: BrowserPage, runJavaScriptAlert message: String) {
+        if let tab, tab.isAgentControlled {
+            let tabID = tab.id
+            MainActor.assumeIsolated {
+                AgentDialogBroker.shared.handleAlert(tabID: tabID, message: message)
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L10n.string("Alert")
         alert.informativeText = message
@@ -317,6 +418,13 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     }
 
     func browserPage(_ page: BrowserPage, runJavaScriptConfirm message: String, completion: @escaping (Bool) -> Void) {
+        if let tab, tab.isAgentControlled {
+            let tabID = tab.id
+            MainActor.assumeIsolated {
+                AgentDialogBroker.shared.handleConfirm(tabID: tabID, message: message, completion: completion)
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L10n.string("Confirm")
         alert.informativeText = message
@@ -332,6 +440,18 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         defaultText: String?,
         completion: @escaping (String?) -> Void
     ) {
+        if let tab, tab.isAgentControlled {
+            let tabID = tab.id
+            MainActor.assumeIsolated {
+                AgentDialogBroker.shared.handlePrompt(
+                    tabID: tabID,
+                    prompt: prompt,
+                    defaultText: defaultText,
+                    completion: completion
+                )
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L10n.string("Prompt")
         alert.informativeText = prompt
@@ -354,6 +474,11 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     func browserPageDidRequestClose(_ page: BrowserPage) {
         MainActor.assumeIsolated {
             guard let tab, let tabManager = tab.tabManager else { return }
+            if tab.isAgentControlled {
+                AgentSessionStore.shared.releaseTabLease(tab.id)
+                AgentDialogBroker.shared.cancelPending(for: tab.id)
+                AgentActivityTracker.shared.handleTabWebViewDestroyed(tabID: tab.id)
+            }
             tabManager.closeTab(tab: tab, shouldTrackForRestore: false)
         }
     }
@@ -373,6 +498,18 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         requestHTTPAuthenticationFor challenge: BrowserHTTPAuthenticationChallenge,
         completion: @escaping ((username: String, password: String)?) -> Void
     ) {
+        if let tab, tab.isAgentControlled {
+            let tabID = tab.id
+            let host = challenge.host
+            MainActor.assumeIsolated {
+                AgentDialogBroker.shared.recordNotice(
+                    tabID: tabID,
+                    message: "http_auth required for \(host) (call handoff for user login)"
+                )
+            }
+            completion(nil)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L10n.string("Authentication Required")
         let target = challenge.port > 0 && challenge.port != 80 && challenge.port != 443

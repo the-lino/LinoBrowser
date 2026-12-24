@@ -1,0 +1,463 @@
+import CryptoKit
+import Foundation
+import os.log
+
+private let logger = Logger(subsystem: "com.linobrowser.lino", category: "UserscriptStore")
+
+enum UserscriptStoreError: LocalizedError {
+    case invalidURL
+    case unsupportedScheme
+    case downloadFailed(String)
+    case emptySource
+    case persistenceFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return L10n.string("Invalid userscript URL.")
+        case .unsupportedScheme:
+            return L10n.string("Only http and https URLs are supported.")
+        case .downloadFailed(let detail):
+            return detail
+        case .emptySource:
+            return L10n.string("The userscript file is empty.")
+        case .persistenceFailed(let detail):
+            return detail
+        }
+    }
+}
+
+@MainActor
+final class UserscriptStore: ObservableObject {
+    static let shared = UserscriptStore()
+
+    private static let maxScriptBytes = 10 * 1024 * 1024
+    private static let maxRequireBytes = 5 * 1024 * 1024
+
+    @Published private(set) var scripts: [UserscriptRecord] = []
+    @Published private(set) var revision: UInt64 = 0
+
+    let baseDirectory: URL
+    private let fileManager: FileManager
+    private let scriptsDirectory: URL
+    private let requiresDirectory: URL
+    private let storageDirectory: URL
+    private let manifestURL: URL
+
+    /// In-memory KV cache keyed by `(spaceID, scriptID)` for synchronous injection snapshots.
+    private var storageCache: [String: [String: UserscriptJSONValue]] = [:]
+    private var storageRevisionBySpace: [UUID: UInt64] = [:]
+
+    func storageRevision(for spaceID: UUID) -> UInt64 {
+        storageRevisionBySpace[spaceID] ?? 0
+    }
+
+    init(baseDirectory: URL? = nil, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        if let baseDirectory {
+            self.baseDirectory = baseDirectory
+        } else {
+            let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.temporaryDirectory
+            self.baseDirectory = appSupport
+                .appendingPathComponent("Lino", isDirectory: true)
+                .appendingPathComponent("Userscripts", isDirectory: true)
+        }
+        self.scriptsDirectory = self.baseDirectory.appendingPathComponent("scripts", isDirectory: true)
+        self.requiresDirectory = self.baseDirectory.appendingPathComponent("requires", isDirectory: true)
+        self.storageDirectory = self.baseDirectory.appendingPathComponent("storage", isDirectory: true)
+        self.manifestURL = self.baseDirectory.appendingPathComponent("manifest.json", isDirectory: false)
+
+        ensureDirectoriesExist()
+        loadManifest()
+    }
+
+    // MARK: - Install Preparation & Commit
+
+    func prepareInstall(fromFile fileURL: URL, fetchRequires: Bool = true) async throws -> UserscriptInstallDraft {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { fileURL.stopAccessingSecurityScopedResource() }
+        }
+        let data = try Data(contentsOf: fileURL)
+        guard data.count <= Self.maxScriptBytes else {
+            throw UserscriptStoreError.downloadFailed(L10n.string("Userscript exceeds 10 MB size limit."))
+        }
+        guard let source = String(data: data, encoding: .utf8),
+              !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw UserscriptStoreError.emptySource
+        }
+        return await prepareInstall(
+            source: source,
+            sourceURL: nil,
+            suggestedFileName: fileURL.lastPathComponent,
+            fetchRequires: fetchRequires
+        )
+    }
+
+    func prepareInstall(fromURL url: URL, fetchRequires: Bool = true) async throws -> UserscriptInstallDraft {
+        guard UserscriptURLMatcher.isSupportedWebURL(url) else {
+            throw UserscriptStoreError.unsupportedScheme
+        }
+        let source = try await downloadText(from: url, maxBytes: Self.maxScriptBytes)
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw UserscriptStoreError.emptySource
+        }
+        let suggested = url.lastPathComponent.isEmpty ? "script.user.js" : url.lastPathComponent
+        return await prepareInstall(
+            source: source,
+            sourceURL: url.absoluteString,
+            suggestedFileName: suggested,
+            fetchRequires: fetchRequires
+        )
+    }
+
+    func prepareInstall(
+        source: String,
+        sourceURL: String? = nil,
+        suggestedFileName: String = "script.user.js",
+        fetchRequires: Bool = true
+    ) async -> UserscriptInstallDraft {
+        let metadata = UserscriptMetadataParser.parse(source: source, fallbackName: suggestedFileName)
+        var prefetched: [String: String] = [:]
+        var failed: [String] = []
+
+        if fetchRequires {
+            for requireRaw in metadata.requires {
+                guard let reqURL = URL(string: requireRaw),
+                      UserscriptURLMatcher.isSupportedWebURL(reqURL)
+                else {
+                    failed.append(requireRaw)
+                    continue
+                }
+                if let cached = cachedRequireSource(for: requireRaw) {
+                    prefetched[requireRaw] = cached
+                    continue
+                }
+                do {
+                    let content = try await downloadText(from: reqURL, maxBytes: Self.maxRequireBytes)
+                    prefetched[requireRaw] = content
+                } catch {
+                    logger.warning("Failed to download @require \(requireRaw, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    failed.append(requireRaw)
+                }
+            }
+        }
+
+        return UserscriptInstallDraft(
+            source: source,
+            sourceURL: sourceURL,
+            suggestedFileName: suggestedFileName,
+            metadata: metadata,
+            prefetchedRequires: prefetched,
+            failedRequires: failed
+        )
+    }
+
+    @discardableResult
+    func commitInstall(_ draft: UserscriptInstallDraft) throws -> UserscriptRecord {
+        ensureDirectoriesExist()
+        let id = UUID()
+        let fileName = "\(id.uuidString).user.js"
+        let scriptFileURL = scriptsDirectory.appendingPathComponent(fileName, isDirectory: false)
+        do {
+            try draft.source.write(to: scriptFileURL, atomically: true, encoding: .utf8)
+        } catch {
+            throw UserscriptStoreError.persistenceFailed(error.localizedDescription)
+        }
+
+        for (reqURLString, content) in draft.prefetchedRequires {
+            cacheRequireSource(content, for: reqURLString)
+        }
+
+        let now = Date()
+        // Safety invariant: newly installed scripts always start disabled in every Space.
+        let record = UserscriptRecord(
+            id: id,
+            sourceFileName: fileName,
+            sourceURL: draft.sourceURL,
+            installedAt: now,
+            updatedAt: now,
+            metadata: draft.metadata,
+            enabledSpaceIDs: []
+        )
+        scripts.append(record)
+        saveManifest()
+        bumpRevision(spaceID: nil)
+        return record
+    }
+
+    // MARK: - Enable / Disable / Delete / Space Purge
+
+    func setEnabled(_ enabled: Bool, scriptID: UUID, spaceID: UUID) {
+        guard let index = scripts.firstIndex(where: { $0.id == scriptID }) else { return }
+        if enabled {
+            guard scripts[index].enabledSpaceIDs.insert(spaceID).inserted else { return }
+        } else {
+            guard scripts[index].enabledSpaceIDs.remove(spaceID) != nil else { return }
+        }
+        scripts[index].updatedAt = Date()
+        saveManifest()
+        bumpRevision(spaceID: spaceID)
+    }
+
+    func deleteScript(id: UUID) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        let removed = scripts.remove(at: index)
+        let scriptFileURL = scriptsDirectory.appendingPathComponent(removed.sourceFileName, isDirectory: false)
+        try? fileManager.removeItem(at: scriptFileURL)
+
+        // Wipe per-script storage across every Space so deleted scripts leave no residue.
+        if let spaceDirs = try? fileManager.contentsOfDirectory(
+            at: storageDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) {
+            let fileName = "\(id.uuidString).json"
+            for dir in spaceDirs {
+                try? fileManager.removeItem(at: dir.appendingPathComponent(fileName, isDirectory: false))
+            }
+        }
+        let suffix = "|\(id.uuidString)"
+        storageCache = storageCache.filter { !$0.key.hasSuffix(suffix) }
+
+        pruneUnreferencedRequires()
+        saveManifest()
+        bumpRevision(spaceID: nil)
+    }
+
+    func purgeSpace(_ spaceID: UUID) {
+        let spaceDir = storageDirectory.appendingPathComponent(spaceID.uuidString, isDirectory: true)
+        try? fileManager.removeItem(at: spaceDir)
+
+        let prefix = "\(spaceID.uuidString)|"
+        storageCache = storageCache.filter { !$0.key.hasPrefix(prefix) }
+
+        var manifestChanged = false
+        for idx in scripts.indices {
+            if scripts[idx].enabledSpaceIDs.remove(spaceID) != nil {
+                manifestChanged = true
+            }
+        }
+        if manifestChanged {
+            saveManifest()
+            bumpRevision(spaceID: spaceID)
+        }
+    }
+
+    // MARK: - Queries & Source / @require Access
+
+    func enabledScripts(for spaceID: UUID) -> [UserscriptRecord] {
+        scripts.filter { $0.enabledSpaceIDs.contains(spaceID) }
+    }
+
+    func record(for scriptID: UUID) -> UserscriptRecord? {
+        scripts.first(where: { $0.id == scriptID })
+    }
+
+    func sourceCode(for scriptID: UUID) -> String? {
+        guard let record = record(for: scriptID) else { return nil }
+        let url = scriptsDirectory.appendingPathComponent(record.sourceFileName, isDirectory: false)
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    func cachedRequireSource(for urlString: String) -> String? {
+        let url = requireCacheFileURL(for: urlString)
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    func cacheRequireSource(_ content: String, for urlString: String) {
+        ensureDirectoriesExist()
+        let url = requireCacheFileURL(for: urlString)
+        try? content.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // MARK: - Per-Space, Per-Script KV Storage
+
+    func storageSnapshot(spaceID: UUID, scriptID: UUID) -> [String: UserscriptJSONValue] {
+        let cacheKey = storageCacheKey(spaceID: spaceID, scriptID: scriptID)
+        if let cached = storageCache[cacheKey] {
+            return cached
+        }
+        let fileURL = storageFileURL(spaceID: spaceID, scriptID: scriptID)
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([String: UserscriptJSONValue].self, from: data)
+        else {
+            storageCache[cacheKey] = [:]
+            return [:]
+        }
+        storageCache[cacheKey] = decoded
+        return decoded
+    }
+
+    @discardableResult
+    func setStorageValue(
+        _ value: UserscriptJSONValue,
+        forKey key: String,
+        spaceID: UUID,
+        scriptID: UUID,
+        originPageID: ObjectIdentifier? = nil
+    ) -> UserscriptJSONValue? {
+        var dict = storageSnapshot(spaceID: spaceID, scriptID: scriptID)
+        let oldValue = dict[key]
+        dict[key] = value
+        persistStorage(dict, spaceID: spaceID, scriptID: scriptID)
+        postStorageChange(
+            spaceID: spaceID,
+            scriptID: scriptID,
+            key: key,
+            oldValue: oldValue,
+            newValue: value,
+            originPageID: originPageID
+        )
+        return oldValue
+    }
+
+    @discardableResult
+    func deleteStorageValue(
+        forKey key: String,
+        spaceID: UUID,
+        scriptID: UUID,
+        originPageID: ObjectIdentifier? = nil
+    ) -> UserscriptJSONValue? {
+        var dict = storageSnapshot(spaceID: spaceID, scriptID: scriptID)
+        let oldValue = dict.removeValue(forKey: key)
+        persistStorage(dict, spaceID: spaceID, scriptID: scriptID)
+        postStorageChange(
+            spaceID: spaceID,
+            scriptID: scriptID,
+            key: key,
+            oldValue: oldValue,
+            newValue: nil,
+            originPageID: originPageID
+        )
+        return oldValue
+    }
+
+    func storageFileURL(spaceID: UUID, scriptID: UUID) -> URL {
+        storageDirectory
+            .appendingPathComponent(spaceID.uuidString, isDirectory: true)
+            .appendingPathComponent("\(scriptID.uuidString).json", isDirectory: false)
+    }
+
+    // MARK: - Private Helpers
+
+    private func storageCacheKey(spaceID: UUID, scriptID: UUID) -> String {
+        "\(spaceID.uuidString)|\(scriptID.uuidString)"
+    }
+
+    private func persistStorage(_ dict: [String: UserscriptJSONValue], spaceID: UUID, scriptID: UUID) {
+        let cacheKey = storageCacheKey(spaceID: spaceID, scriptID: scriptID)
+        storageCache[cacheKey] = dict
+        storageRevisionBySpace[spaceID, default: 0] &+= 1
+        let fileURL = storageFileURL(spaceID: spaceID, scriptID: scriptID)
+        try? fileManager.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        if let data = try? JSONEncoder().encode(dict) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    private func postStorageChange(
+        spaceID: UUID,
+        scriptID: UUID,
+        key: String,
+        oldValue: UserscriptJSONValue?,
+        newValue: UserscriptJSONValue?,
+        originPageID: ObjectIdentifier?
+    ) {
+        var userInfo: [String: Any] = [
+            "spaceID": spaceID,
+            "scriptID": scriptID,
+            "key": key
+        ]
+        if let oldValue { userInfo["oldValue"] = oldValue }
+        if let newValue { userInfo["newValue"] = newValue }
+        if let originPageID { userInfo["originPageID"] = originPageID }
+        NotificationCenter.default.post(name: .userscriptStorageDidChange, object: self, userInfo: userInfo)
+    }
+
+    private func requireCacheFileURL(for urlString: String) -> URL {
+        let digest = SHA256.hash(data: Data(urlString.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return requiresDirectory.appendingPathComponent("\(hex).js", isDirectory: false)
+    }
+
+    private func pruneUnreferencedRequires() {
+        var referenced = Set<String>()
+        for script in scripts {
+            for req in script.metadata.requires {
+                referenced.insert(requireCacheFileURL(for: req).lastPathComponent)
+            }
+        }
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: requiresDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for file in files where !referenced.contains(file.lastPathComponent) {
+            try? fileManager.removeItem(at: file)
+        }
+    }
+
+    private func ensureDirectoriesExist() {
+        for dir in [baseDirectory, scriptsDirectory, requiresDirectory, storageDirectory] {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+    }
+
+    private func loadManifest() {
+        guard let data = try? Data(contentsOf: manifestURL) else {
+            scripts = []
+            return
+        }
+        do {
+            scripts = try JSONDecoder().decode([UserscriptRecord].self, from: data)
+        } catch {
+            logger.error("Failed to decode userscripts manifest: \(error.localizedDescription, privacy: .public)")
+            scripts = []
+        }
+    }
+
+    private func saveManifest() {
+        ensureDirectoriesExist()
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(scripts)
+            try data.write(to: manifestURL, options: .atomic)
+        } catch {
+            logger.error("Failed to save userscripts manifest: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func bumpRevision(spaceID: UUID?) {
+        revision &+= 1
+        var info: [String: Any] = ["revision": revision]
+        if let spaceID { info["spaceID"] = spaceID }
+        NotificationCenter.default.post(name: .userscriptsDidChange, object: self, userInfo: info)
+    }
+
+    private func downloadText(from url: URL, maxBytes: Int) async throws -> String {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw UserscriptStoreError.downloadFailed("HTTP \(http.statusCode)")
+        }
+        guard data.count <= maxBytes else {
+            throw UserscriptStoreError.downloadFailed(L10n.string("Downloaded file exceeds size limit."))
+        }
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            throw UserscriptStoreError.downloadFailed(L10n.string("Unable to decode text response."))
+        }
+        return text
+    }
+}

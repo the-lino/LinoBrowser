@@ -70,8 +70,8 @@ Keep:
 
 Keep:
 
-- **Process-pool & BFCache reclamation:** `setSuspendsWebProcessesAggressivelyOnMemoryPressure: true` on all `WKProcessPool`s (`BrowserEngine`), `_clearWebProcessCache` on memory pressure, and `_clearBackForwardCache` trimming (`BrowserPage`) when footprint crosses RAM-scaled thresholds.
-- **RAM-scaled background tab caps & memory budget** in `TabManager` (`defaultMaxLiveWebViews`, `backgroundMemoryBudgetBytes`, proactive runaway idle tab eviction, and warning/critical pressure eviction).
+- **Process-pool isolation & BFCache reclamation:** `setProcessSwapsOnNavigation: true` (Safari PSON — cross-site navigations leave bloated `WebContent` processes behind), `setUsesWebProcessCache: false` (exits evicted/swapped processes immediately instead of lingering 30 min cached), `setSuspendsWebProcessesAggressivelyOnMemoryPressure: true` on all `WKProcessPool`s (`BrowserEngine`), `_clearWebProcessCache` and all-live-tab `_clearBackForwardCache` on memory pressure, and periodic `trimMemoryIfHeavy(isActive:)` trimming (`BrowserPage`) for long-lived SPAs and heavy background tabs.
+- **RAM-scaled background tab caps, kernel pressure & PID-deduplicated memory budget** in `TabManager` (`defaultMaxLiveWebViews`, `backgroundMemoryBudgetBytes`, `kern.memorystatus_vm_pressure_level` sustained-pressure polling modeled on Firefox `AvailableMemoryWatcherMac`, PID-deduplicated active-PID-safe budgeting with tiered fallback to aged pinned/fav tabs modeled on Firefox `TabUnloader`, bounded `Tab.savedInteractionState` <= 2 MB for normal tabs only, and rapid OOM crash-reload loop protection in `TabBrowserPageDelegate`).
 - **Indexed, coalesced history & periodic pruning:** composite `#Index` on `History`, coalesced `HistoryManager` saves, periodic `DefaultHistoryTransaction` (`ACHANGE`) pruning, and orphaned `UserDefaults` Space key pruning.
 
 ## Known traps & engine boundaries

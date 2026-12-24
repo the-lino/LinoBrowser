@@ -1395,6 +1395,22 @@
         }
       }
     },
+    "All websites": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All websites"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有网站"
+          }
+        }
+      }
+    },
     "Allow": {
       "localizations": {
         "en": {
@@ -2093,6 +2109,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "拦截追踪器与统计脚本"
+          }
+        }
+      }
+    },
+    "Bookmarks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmarks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书签"
           }
         }
       }
@@ -3309,6 +3341,22 @@
         }
       }
     },
+    "Confirm Userscript Installation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Userscript Installation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认安装用户脚本"
+          }
+        }
+      }
+    },
     "Confirm with Face ID, Touch ID, or screen lock on your phone.": {
       "localizations": {
         "zh-Hans": {
@@ -4476,6 +4524,38 @@
         }
       }
     },
+    "Delete Userscript": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Userscript"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除用户脚本"
+          }
+        }
+      }
+    },
+    "Delete Userscript?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Userscript?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除用户脚本？"
+          }
+        }
+      }
+    },
     "Delete passkey": {
       "localizations": {
         "zh-Hans": {
@@ -4560,6 +4640,22 @@
         }
       }
     },
+    "Deleting \"%@\" will also erase all stored data for this script across every Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting \"%@\" will also erase all stored data for this script across every Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除“%@”同时会清除该脚本在所有 Space 中的本地存储数据。"
+          }
+        }
+      }
+    },
     "Deny": {
       "localizations": {
         "en": {
@@ -4572,6 +4668,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "拒绝"
+          }
+        }
+      }
+    },
+    "Dependencies (@require)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dependencies (@require)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部依赖 (@require)"
           }
         }
       }
@@ -4973,6 +5085,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已下载 %@"
+          }
+        }
+      }
+    },
+    "Downloaded file exceeds size limit.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded file exceeds size limit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载的文件超过大小限制。"
           }
         }
       }
@@ -5403,6 +5531,22 @@
         }
       }
     },
+    "Enable or disable each script independently per Space. Script storage never leaks across Spaces, and userscripts never run in Private windows.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable or disable each script independently per Space. Script storage never leaks across Spaces, and userscripts never run in Private windows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Space 独立启用或停用每个脚本。脚本存储在 Space 之间严格隔离，且不会在私密窗口运行。"
+          }
+        }
+      }
+    },
     "Enable password manager": {
       "localizations": {
         "en": {
@@ -5431,6 +5575,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启"
+          }
+        }
+      }
+    },
+    "Enabled Spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled Spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启用的 Space"
           }
         }
       }
@@ -6632,6 +6792,22 @@
         }
       }
     },
+    "History": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "历史记录"
+          }
+        }
+      }
+    },
     "History Cleared": {
       "localizations": {
         "en": {
@@ -6824,6 +7000,22 @@
         }
       }
     },
+    "Import File...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import File..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入文件..."
+          }
+        }
+      }
+    },
     "Import HTML File...": {
       "localizations": {
         "en": {
@@ -6932,6 +7124,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入链接"
+          }
+        }
+      }
+    },
+    "Import a .user.js file or URL above to get started.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import a .user.js file or URL above to get started."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在上方导入 .user.js 文件或链接。"
+          }
+        }
+      }
+    },
+    "Import a local .user.js file or fetch one from an http/https URL. Newly installed scripts start disabled in all Spaces.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import a local .user.js file or fetch one from an http/https URL. Newly installed scripts start disabled in all Spaces."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入本地 .user.js 文件或从 http/https 链接获取。新安装的脚本在所有 Space 中默认关闭。"
           }
         }
       }
@@ -7416,6 +7640,22 @@
         }
       }
     },
+    "Install (Disabled)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install (Disabled)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装（默认关闭）"
+          }
+        }
+      }
+    },
     "Install CLI to PATH": {
       "localizations": {
         "en": {
@@ -7428,6 +7668,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装 CLI 到 PATH"
+          }
+        }
+      }
+    },
+    "Install Tampermonkey-style userscripts with per-Space activation and isolated storage.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Tampermonkey-style userscripts with per-Space activation and isolated storage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Tampermonkey 风格的用户脚本，按 Space 独立启停并隔离存储。"
+          }
+        }
+      }
+    },
+    "Install Userscript": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Userscript"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装用户脚本"
+          }
+        }
+      }
+    },
+    "Installed %@ (disabled by default)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed %@ (disabled by default)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装 %@（默认关闭）"
+          }
+        }
+      }
+    },
+    "Installed Userscripts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed Userscripts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的用户脚本"
           }
         }
       }
@@ -7524,6 +7828,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无效的订阅链接或文件路径"
+          }
+        }
+      }
+    },
+    "Invalid userscript URL.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid userscript URL."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效的用户脚本链接。"
           }
         }
       }
@@ -8434,6 +8754,22 @@
         }
       }
     },
+    "Manage All Userscripts...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage All Userscripts..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理全部用户脚本..."
+          }
+        }
+      }
+    },
     "Manage Passwords": {
       "localizations": {
         "en": {
@@ -8558,6 +8894,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "匹配 IP"
+          }
+        }
+      }
+    },
+    "Matches": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匹配规则"
+          }
+        }
+      }
+    },
+    "Matching This Page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching This Page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匹配当前页面"
           }
         }
       }
@@ -9660,6 +10028,22 @@
         }
       }
     },
+    "No sites matched": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sites matched"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未匹配任何网站"
+          }
+        }
+      }
+    },
     "No sites paused in this Space.": {
       "extractionState": "manual",
       "localizations": {
@@ -9801,6 +10185,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "已是最新版本（当前：%@）"
+          }
+        }
+      }
+    },
+    "No userscripts installed yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No userscripts installed yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未安装用户脚本。"
+          }
+        }
+      }
+    },
+    "No userscripts installed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No userscripts installed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未安装用户脚本。"
           }
         }
       }
@@ -10093,6 +10509,22 @@
         }
       }
     },
+    "Only http and https URLs are supported.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only http and https URLs are supported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅支持 http 和 https 链接。"
+          }
+        }
+      }
+    },
     "Only http and https filter list URLs are supported.": {
       "localizations": {
         "en": {
@@ -10131,6 +10563,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开系统蓝牙设置"
+          }
+        }
+      }
+    },
+    "Open Tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打开标签"
           }
         }
       }
@@ -10321,6 +10769,22 @@
         }
       }
     },
+    "Other Installed Scripts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other Installed Scripts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他已安装脚本"
+          }
+        }
+      }
+    },
     "Outbound JSON must be a JSON object": {
       "localizations": {
         "en": {
@@ -10349,6 +10813,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "出站 JSON 必须包含非空的 \"type\" 字段"
+          }
+        }
+      }
+    },
+    "Page Commands": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page Commands"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "页面命令"
           }
         }
       }
@@ -10761,6 +11241,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "每个 Space 的独立代理与浏览器指纹可随时在设置中配置"
+          }
+        }
+      }
+    },
+    "Permissions (@grant)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permissions (@grant)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声明权限 (@grant)"
           }
         }
       }
@@ -12109,6 +12605,38 @@
         }
       }
     },
+    "Reload page for script changes to take effect.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload page for script changes to take effect."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新页面后脚本变更将生效。"
+          }
+        }
+      }
+    },
+    "Reload page to apply": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload page to apply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新页面生效"
+          }
+        }
+      }
+    },
     "Remark / Name": {
       "localizations": {
         "en": {
@@ -12536,6 +13064,38 @@
         }
       }
     },
+    "Review Script": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Script"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "审查脚本"
+          }
+        }
+      }
+    },
+    "Review the source code below before installing. Scripts are installed disabled by default and have no access to saved passwords or passkeys.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the source code below before installing. Scripts are installed disabled by default and have no access to saved passwords or passkeys."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装前请检查下方源码。脚本安装后默认关闭，且无法访问已保存的密码或通行密钥。"
+          }
+        }
+      }
+    },
     "Right Side Tabs": {
       "localizations": {
         "en": {
@@ -12568,18 +13128,34 @@
         }
       }
     },
-    "Run \"%@\" setup to install Lino Browser control for yourself, then let me know when it's ready.": {
+    "Run \"%@\" setup directly (using this exact path, not an older lino-agent in PATH) to install or update Lino Browser Agent v%@ CLI and lino-browser SKILL.md, then let me know when it's ready.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run \"%@\" setup to install Lino Browser control for yourself, then let me know when it's ready."
+            "value": "Run \"%@\" setup directly (using this exact path, not an older lino-agent in PATH) to install or update Lino Browser Agent v%@ CLI and lino-browser SKILL.md, then let me know when it's ready."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "运行 \"%@\" setup 为你自己安装 Lino 浏览器控制能力，完成后告诉我即可。"
+            "value": "请直接使用此完整路径运行 \"%@\" setup（不要使用 PATH 中可能存在的旧版 lino-agent），以安装或更新最新版 Lino Browser Agent v%@ CLI 和 lino-browser SKILL.md，完成后告诉我即可。"
+          }
+        }
+      }
+    },
+    "Run At": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run At"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注入时机"
           }
         }
       }
@@ -14066,6 +14642,22 @@
         }
       }
     },
+    "Source URL": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源链接"
+          }
+        }
+      }
+    },
     "Space": {
       "localizations": {
         "en": {
@@ -15058,6 +15650,22 @@
         }
       }
     },
+    "The userscript file is empty.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The userscript file is empty."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户脚本文件内容为空。"
+          }
+        }
+      }
+    },
     "There are no active tabs": {
       "localizations": {
         "en": {
@@ -15599,6 +16207,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "网址："
+          }
+        }
+      }
+    },
+    "Unable to decode text response.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to decode text response."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法解析文本响应。"
           }
         }
       }
@@ -16274,6 +16898,38 @@
         }
       }
     },
+    "Userscript exceeds 10 MB size limit.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Userscript exceeds 10 MB size limit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户脚本超过 10 MB 大小限制。"
+          }
+        }
+      }
+    },
+    "Userscripts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Userscripts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户脚本"
+          }
+        }
+      }
+    },
     "Valid JSON outbound (type: %@)": {
       "localizations": {
         "en": {
@@ -16350,6 +17006,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "垂直侧边栏与专注模式"
+          }
+        }
+      }
+    },
+    "View Source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看源码"
+          }
+        }
+      }
+    },
+    "Warning: %lld @require resource(s) failed to download and were skipped.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning: %lld @require resource(s) failed to download and were skipped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示：有 %lld 个 @require 依赖下载失败，已跳过。"
           }
         }
       }

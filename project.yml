@@ -248,6 +248,7 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: lino-agent
+      - path: lino/Features/Agent/Models/AgentCLIContract.swift
     settings:
       base:
         SWIFT_VERSION: 5.9

@@ -17,6 +17,86 @@ struct TabSearchCandidate: Sendable {
     let faviconLocalFile: URL?
 }
 
+struct PinyinKeys: Sendable, Equatable {
+    let full: String
+    let initials: String
+
+    var isEmpty: Bool { full.isEmpty && initials.isEmpty }
+}
+
+private final class PinyinCacheBox: NSObject {
+    let keys: PinyinKeys
+    init(_ keys: PinyinKeys) { self.keys = keys }
+}
+
+enum PinyinSearchIndex {
+    private static let cache: NSCache<NSString, PinyinCacheBox> = {
+        let c = NSCache<NSString, PinyinCacheBox>()
+        c.countLimit = 4096
+        return c
+    }()
+
+    static func keys(for text: String) -> PinyinKeys {
+        // Fast path: pure ASCII strings have no Chinese/diacritic characters to transform.
+        if text.isEmpty || text.utf8.allSatisfy({ $0 < 0x80 }) {
+            return PinyinKeys(full: "", initials: "")
+        }
+
+        let cacheKey = text as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached.keys
+        }
+
+        let mutable = NSMutableString(string: text)
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+        let latin = (mutable as String).lowercased()
+
+        var full = ""
+        full.reserveCapacity(latin.count)
+        var initials = ""
+        initials.reserveCapacity(text.count)
+
+        var inWord = false
+        for scalar in latin.unicodeScalars {
+            let isAlnum = (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 48 && scalar.value <= 57)
+            if isAlnum {
+                let ch = Character(scalar)
+                full.append(ch)
+                if !inWord {
+                    initials.append(ch)
+                    inWord = true
+                }
+            } else {
+                inWord = false
+            }
+        }
+
+        let result = PinyinKeys(full: full, initials: initials)
+        cache.setObject(PinyinCacheBox(result), forKey: cacheKey)
+        return result
+    }
+
+    static func matches(text: String, token: String) -> Bool {
+        guard !token.isEmpty, token.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
+        let k = keys(for: text)
+        guard !k.isEmpty else { return false }
+        return k.initials.contains(token) || k.full.contains(token)
+    }
+
+    static func score(text: String, token: String) -> Double {
+        guard !token.isEmpty, token.utf8.allSatisfy({ $0 < 0x80 }) else { return 0 }
+        let k = keys(for: text)
+        guard !k.isEmpty else { return 0 }
+        if k.initials == token { return 145 }
+        if k.initials.hasPrefix(token) { return 130 }
+        if k.full.hasPrefix(token) { return 115 }
+        if k.initials.contains(token) { return 80 }
+        if k.full.contains(token) { return 65 }
+        return 0
+    }
+}
+
 enum LauncherSuggestionRanker {
     private static let trackingQueryParams: Set<String> = [
         "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "spm", "source"
@@ -112,7 +192,10 @@ enum LauncherSuggestionRanker {
         for item in items {
             var allMatch = true
             for token in queryTokens {
-                if !item.searchableURL.contains(token), !item.searchableTitle.contains(token) {
+                if !item.searchableURL.contains(token),
+                   !item.searchableTitle.contains(token),
+                   !PinyinSearchIndex.matches(text: item.title, token: token)
+                {
                     allMatch = false
                     break
                 }
@@ -122,6 +205,68 @@ enum LauncherSuggestionRanker {
             }
         }
         return matched
+    }
+
+    static func scoreTabSearch(
+        title: String,
+        url: URL,
+        lastAccessedAt: Date?,
+        query: String,
+        now: Date = Date()
+    ) -> Double? {
+        let queryTokens = tokens(from: query)
+        guard !queryTokens.isEmpty else { return nil }
+
+        let lowerTitle = title.lowercased()
+        let host = strippedHost(for: url)
+        let path = url.path.lowercased()
+        let lowerURL = url.absoluteString.lowercased()
+
+        var score = 0.0
+        for token in queryTokens {
+            var tokenScore = 0.0
+            if host == token || host.hasPrefix(token + ".") {
+                tokenScore = max(tokenScore, 700)
+            } else if host.hasPrefix(token) {
+                tokenScore = max(tokenScore, 520)
+            } else if (host + path).hasPrefix(token) {
+                tokenScore = max(tokenScore, 460)
+            } else if host.contains(token) {
+                tokenScore = max(tokenScore, 220)
+            } else if path.contains(token) || lowerURL.contains(token) {
+                tokenScore = max(tokenScore, 90)
+            }
+
+            if lowerTitle == token {
+                tokenScore = max(tokenScore, 650)
+            } else if lowerTitle.hasPrefix(token) {
+                tokenScore = max(tokenScore, 420)
+            } else if containsWordPrefix(lowerTitle, token: token) {
+                tokenScore = max(tokenScore, 280)
+            } else if lowerTitle.contains(token) {
+                tokenScore = max(tokenScore, 180)
+            }
+
+            let pinyinScore = PinyinSearchIndex.score(text: title, token: token)
+            if pinyinScore > 0 {
+                tokenScore = max(tokenScore, pinyinScore * 2.2)
+            }
+
+            guard tokenScore > 0 else { return nil }
+            score += tokenScore
+        }
+
+        let age = max(0, now.timeIntervalSince(lastAccessedAt ?? .distantPast))
+        if age < 3600 {
+            score += 90
+        } else if age < 86400 {
+            score += 60
+        } else if age < 86400 * 7 {
+            score += 35
+        } else if age < 86400 * 30 {
+            score += 15
+        }
+        return score
     }
 
     static func scoreHistory(
@@ -157,6 +302,8 @@ enum LauncherSuggestionRanker {
                 score += 110
             } else if item.searchableTitle.contains(token) {
                 score += 55
+            } else {
+                score += PinyinSearchIndex.score(text: item.title, token: token)
             }
 
             if !hostMatched, item.searchableURL.contains(token) {
@@ -183,7 +330,12 @@ enum LauncherSuggestionRanker {
                 } else if item.searchableTitle.contains(token) {
                     score += 45
                 } else {
-                    allInTitle = false
+                    let pinyin = PinyinSearchIndex.score(text: item.title, token: token)
+                    if pinyin > 0 {
+                        score += pinyin * 0.7
+                    } else {
+                        allInTitle = false
+                    }
                 }
             }
             if allInTitle { score += 60 }

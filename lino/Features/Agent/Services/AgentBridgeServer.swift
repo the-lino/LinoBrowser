@@ -47,6 +47,7 @@ final class AgentBridgeServer {
         startUDSListener()
         isRunning = udsFD >= 0
         refreshInstalledCLISymlinkIfNeeded()
+        _ = AgentCLIContract.syncExistingSkillsIfNeeded()
     }
 
     private func stopOnQueue() {
@@ -84,6 +85,8 @@ final class AgentBridgeServer {
         }
         guard existingDest != helperURL.path,
               existingDest.hasSuffix("/Contents/Helpers/lino-agent")
+                || existingDest.hasSuffix("/Contents/Helpers/llino-agent")
+                || existingDest.hasSuffix("/Contents/Helpers/vellum-agent")
         else {
             return
         }
@@ -164,15 +167,28 @@ final class AgentBridgeServer {
 
     private static let maxFrameBytes = 16 * 1024 * 1024
 
+    private final class UDSConnectionContext: @unchecked Sendable {
+        let sessionID: String = "mcp_" + String(UUID().uuidString.prefix(8)).lowercased()
+        var clientName: String = "mcp"
+        var didUseMCP: Bool = false
+    }
+
     private func handleUDSClient(fd: Int32) {
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
         var isClosed = false
+        let context = UDSConnectionContext()
         let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         let cleanup: () -> Void = {
             guard !isClosed else { return }
             isClosed = true
             readSource.cancel()
+            if context.didUseMCP {
+                let sid = context.sessionID
+                Task { @MainActor in
+                    AgentSessionStore.shared.handleConnectionClosed(sessionID: sid)
+                }
+            }
         }
         readSource.setCancelHandler {
             close(fd)
@@ -198,7 +214,7 @@ final class AgentBridgeServer {
                 let lineData = buffer.subdata(in: buffer.startIndex..<newlineIdx)
                 buffer.removeSubrange(buffer.startIndex...newlineIdx)
                 guard !lineData.isEmpty else { continue }
-                self.processFrame(lineData) { responseData in
+                self.processFrame(lineData, context: context) { responseData in
                     guard let responseData else { return }
                     self.queue.async {
                         guard !isClosed else { return }
@@ -238,7 +254,7 @@ final class AgentBridgeServer {
 
     // MARK: - Frame Dispatch
 
-    private func processFrame(_ data: Data, completion: @escaping (Data?) -> Void) {
+    private func processFrame(_ data: Data, context: UDSConnectionContext, completion: @escaping (Data?) -> Void) {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             let err = AgentError(code: .invalidParams, message: "Invalid JSON payload").toPayload()
             completion(try? JSONSerialization.data(withJSONObject: err))
@@ -246,15 +262,33 @@ final class AgentBridgeServer {
         }
 
         let isMCP = (obj["jsonrpc"] as? String == "2.0") && isMCPMethod(obj["method"] as? String)
+        if isMCP {
+            context.didUseMCP = true
+        }
+        let connSessionID = context.sessionID
+        let connClientName = context.clientName
 
         Task { @MainActor in
             let responseDict: [String: Any]?
             if isMCP {
-                responseDict = await AgentMCPHandler.shared.handleJSONRPC(obj)
+                responseDict = await AgentMCPHandler.shared.handleJSONRPC(
+                    obj,
+                    defaultSessionID: connSessionID,
+                    defaultClientName: connClientName,
+                    onClientIdentify: { [weak self] identifiedName in
+                        self?.queue.async {
+                            context.clientName = identifiedName
+                        }
+                    }
+                )
             } else {
                 let method = (obj["method"] as? String) ?? ""
                 let params = (obj["params"] as? [String: Any]) ?? [:]
-                responseDict = await AgentBrowserCoordinator.shared.handleRPC(method: method, params: params)
+                responseDict = await AgentBrowserCoordinator.shared.handleRPC(
+                    method: method,
+                    params: params,
+                    enforceClientVersion: true
+                )
             }
             guard let responseDict else {
                 completion(nil)

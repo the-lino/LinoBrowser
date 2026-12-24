@@ -42,8 +42,20 @@ enum AgentRuntimeScriptStore {
         """
         (function(){
             try {
+                const isMain = (window === window.top);
+                const href = String(location.href || '');
+                if (!isMain) {
+                    if (!href || href === 'about:blank' || href.startsWith('javascript:')) return;
+                    const host = String(location.hostname || '').toLowerCase();
+                    if (host.includes('challenges.cloudflare.com') || host.includes('hcaptcha.com') || host.includes('recaptcha.net')) return;
+                }
                 if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(readyMessageName)) {
-                    window.webkit.messageHandlers.\(readyMessageName).postMessage(location.href || '');
+                    window.webkit.messageHandlers.\(readyMessageName).postMessage({
+                        isMain,
+                        url: href,
+                        title: String(document.title || ''),
+                        origin: String(location.origin || '')
+                    });
                 }
             } catch (_) {}
         })();
@@ -85,6 +97,10 @@ private final class WeakScriptMessageHandlerWithReply: NSObject, WKScriptMessage
         }
         if message.name == PasskeyScriptBuilder.messageHandlerName {
             target.handlePasskeyScriptMessage(message, replyHandler: replyHandler)
+            return
+        }
+        if message.name == UserscriptRuntimeBuilder.messageHandlerName {
+            target.handleUserscriptScriptMessage(message, replyHandler: replyHandler)
             return
         }
         target.handleAutofillScriptMessage(message, replyHandler: replyHandler)
@@ -199,6 +215,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let agentWorld = WKContentWorld.world(name: agentWorldName)
     static let autofillWorldName = "lino.autofill"
     static let autofillWorld = WKContentWorld.world(name: autofillWorldName)
+    static let userscriptWorld = WKContentWorld.world(name: UserscriptRuntimeBuilder.worldName)
     static let minimumPageZoom: CGFloat = 0.25
     static let maximumPageZoom: CGFloat = 4.0
     static let zoomSteps: [CGFloat] = [
@@ -222,6 +239,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var registeredAutofillMessageNames: [String] = []
     private var hasRegisteredPasskeyHandler = false
     private var hasRegisteredAgentReadyHandler = false
+    private var hasRegisteredUserscriptHandler = false
+    private let userscriptStore: UserscriptStore
+    private var userscriptsDidChangeObserver: NSObjectProtocol?
+    private var userscriptStorageDidChangeObserver: NSObjectProtocol?
+    private var lastAppliedUserscriptFingerprint: String?
+    private(set) var lastInstalledUserscriptCount: Int = 0
+    private var activeUserscriptIDs: Set<UUID> = []
+    private(set) var userscriptMenuCommands: [UserscriptMenuCommand] = []
     private var acceptLanguageHeader: String?
     private var needsFreshRequestForAcceptLanguage = false
     private var pendingFormOrPostRedirect = false
@@ -237,7 +262,20 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var isDOMReadyForCurrentNav = false
     private var isLiteRuleListDesired = false
     private var isTornDown = false
+    private struct AgentFrameEntry {
+        let frameID: String
+        let frameInfo: WKFrameInfo
+        let url: String
+        let title: String
+        let origin: String
+    }
+
     private var hasInstalledAgentRuntime = false
+    private var agentFrames: [String: AgentFrameEntry] = [:]
+    private var agentFrameOrder: [String] = []
+    private var nextAgentFrameCounter: Int = 0
+    private(set) var navigationGeneration: UInt64 = 0
+    private(set) var lastNavigationErrorMessage: String?
     private var currentAdBlockURL: URL?
     private var lastAppliedAdBlockBypass: Bool?
     private var lastAppliedAdBlockFingerprint: String?
@@ -282,12 +320,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         existingWebView: WKWebView? = nil,
         ownsUserContentController: Bool? = nil,
         initialURL: URL? = nil,
-        initialLiteMode: Bool = false
+        initialLiteMode: Bool = false,
+        userscriptStore: UserscriptStore? = nil
     ) {
         self.spaceID = profile.identifier
         self.profile = profile
         self.pageConfiguration = configuration
         self.delegate = delegate
+        self.userscriptStore = userscriptStore ?? MainActor.assumeIsolated { UserscriptStore.shared }
         self.acceptLanguageHeader = configuration.environmentSettings.acceptLanguageHeader
         self.processTimeZoneOverride = BrowserEngine.normalizedTimeZoneOverride(
             configuration.environmentSettings.effectiveTimezone
@@ -372,10 +412,19 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 name: PasskeyScriptBuilder.messageHandlerName
             )
             hasRegisteredPasskeyHandler = true
+            if !profile.isPrivate {
+                contentController.addScriptMessageHandler(
+                    weakAutofillHandler,
+                    contentWorld: Self.userscriptWorld,
+                    name: UserscriptRuntimeBuilder.messageHandlerName
+                )
+                hasRegisteredUserscriptHandler = true
+            }
             self.currentAdBlockURL = initialURL
             self.lastAppliedAdBlockBypass = !configuration.privacySettings.adBlock.enabled
                 || configuration.privacySettings.adBlock.isDomainAllowed(for: initialURL)
             rebuildUserScripts(on: contentController, targetURL: initialURL, forceRebuildStatic: true)
+            installUserscriptObserversIfNeeded()
         } else if webView.customUserAgent == nil || webView.customUserAgent?.isEmpty == true {
             webView.customUserAgent = (configuration.userAgent?.isEmpty == false)
                 ? configuration.userAgent
@@ -578,7 +627,15 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     contentWorld: Self.agentWorld
                 )
             }
+            if hasRegisteredUserscriptHandler {
+                controller.removeScriptMessageHandler(
+                    forName: UserscriptRuntimeBuilder.messageHandlerName,
+                    contentWorld: Self.userscriptWorld
+                )
+            }
         }
+        removeUserscriptObservers()
+        UserscriptXHRService.shared.cancelAll(forPageID: ObjectIdentifier(self))
     }
 
     private static func registerPage(_ page: BrowserPage, for webView: WKWebView) {
@@ -738,7 +795,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 WKUserScript(
                     source: runtimeSource,
                     injectionTime: .atDocumentEnd,
-                    forMainFrameOnly: true,
+                    forMainFrameOnly: false,
                     in: agentWorld
                 )
             )
@@ -747,7 +804,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             WKUserScript(
                 source: AgentRuntimeScriptStore.domReadyScriptSource(),
                 injectionTime: .atDocumentEnd,
-                forMainFrameOnly: true,
+                forMainFrameOnly: false,
                 in: agentWorld
             )
         )
@@ -905,18 +962,32 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         let nextFingerprint = isChallengeResponseBypassActive ? nil : nextAdvanced?.fingerprint
+        let targetURLForUserscripts = currentAdBlockURL ?? webView.url
+        let nextUserscripts: (scripts: [WKUserScript], fingerprint: String)? = MainActor.assumeIsolated {
+            UserscriptRuntimeBuilder.buildUserScripts(
+                for: targetURLForUserscripts,
+                spaceID: spaceID,
+                isPrivate: isPrivate,
+                isChallengeBypassActive: isChallengeResponseBypassActive,
+                world: Self.userscriptWorld,
+                store: userscriptStore
+            )
+        }
+        let nextUserscriptFingerprint = nextUserscripts?.fingerprint
 
         // Fast path: skip removeAllUserScripts() + XPC re-upload whenever the effective script set is unchanged.
         if hasInstalledInitialUserScripts,
            !forceRebuildStatic,
            isChallengeResponseBypassActive == lastAppliedChallengeBypass,
-           nextFingerprint == lastAppliedAdBlockFingerprint
+           nextFingerprint == lastAppliedAdBlockFingerprint,
+           nextUserscriptFingerprint == lastAppliedUserscriptFingerprint
         {
             return
         }
 
         lastAppliedChallengeBypass = isChallengeResponseBypassActive
         lastAppliedAdBlockFingerprint = nextFingerprint
+        lastAppliedUserscriptFingerprint = nextUserscriptFingerprint
         hasInstalledInitialUserScripts = true
 
         contentController.removeAllUserScripts()
@@ -936,6 +1007,26 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     contentController.addUserScript(script)
                 }
             }
+            if let userScripts = nextUserscripts?.scripts {
+                for script in userScripts {
+                    contentController.addUserScript(script)
+                }
+                lastInstalledUserscriptCount = userScripts.count
+                activeUserscriptIDs = MainActor.assumeIsolated {
+                    guard let targetURLForUserscripts else { return Set<UUID>() }
+                    return Set(
+                        userscriptStore.enabledScripts(for: spaceID)
+                            .filter { UserscriptURLMatcher.matches(metadata: $0.metadata, url: targetURLForUserscripts) }
+                            .map(\.id)
+                    )
+                }
+            } else {
+                lastInstalledUserscriptCount = 0
+                activeUserscriptIDs.removeAll()
+            }
+        } else {
+            lastInstalledUserscriptCount = 0
+            activeUserscriptIDs.removeAll()
         }
         if hasInstalledAgentRuntime {
             installAgentUserScripts(on: contentController)
@@ -1119,15 +1210,22 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// Non-destructively drops BFCache (and swapped-out suspended processes held in BFCache)
+    /// when this page's zero-IPC process footprint crosses the active or background threshold.
+    @discardableResult
+    func trimMemoryIfHeavy(isActive: Bool) -> Bool {
+        let threshold = isActive ? Self.activeBFCacheTrimFootprintBytes : Self.backgroundBFCacheTrimFootprintBytes
+        guard let footprint = webContentFootprintBytes, footprint >= threshold else {
+            return false
+        }
+        clearBackForwardCache()
+        return true
+    }
+
     /// Called right before a still-awake tab is hidden/detached; trims BFCache only when its
     /// zero-IPC process footprint already exceeds the background threshold.
     func trimMemoryForBackgrounding() {
-        guard let footprint = webContentFootprintBytes,
-              footprint >= Self.backgroundBFCacheTrimFootprintBytes
-        else {
-            return
-        }
-        clearBackForwardCache()
+        trimMemoryIfHeavy(isActive: false)
     }
 
     var magnification: CGFloat {
@@ -1513,21 +1611,96 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     @MainActor
-    func callAgentJavaScript(_ functionBody: String, arguments: [String: Any] = [:]) async throws -> Any? {
-        try await webView.callAsyncJavaScript(
+    @discardableResult
+    func setAgentViewportSize(_ size: CGSize) -> Bool {
+        guard webView.window == nil else {
+            return false
+        }
+        let clamped = CGSize(
+            width: max(320, min(size.width, 3840)),
+            height: max(320, min(size.height, 2400))
+        )
+        webView.frame = CGRect(origin: .zero, size: clamped)
+        webView.layoutSubtreeIfNeeded()
+        return true
+    }
+
+    @MainActor
+    func listAgentFrames() -> [AgentFrameSummary] {
+        let mainURL = currentURL?.absoluteString ?? "about:blank"
+        let mainOrigin: String = {
+            guard let u = currentURL, let scheme = u.scheme, let host = u.host else { return "" }
+            if let port = u.port { return "\(scheme)://\(host):\(port)" }
+            return "\(scheme)://\(host)"
+        }()
+        var out: [AgentFrameSummary] = [
+            AgentFrameSummary(
+                frameID: "main",
+                url: mainURL,
+                title: webView.title ?? "",
+                origin: mainOrigin,
+                isMain: true
+            )
+        ]
+        for fid in agentFrameOrder {
+            if let entry = agentFrames[fid] {
+                out.append(AgentFrameSummary(
+                    frameID: entry.frameID,
+                    url: entry.url,
+                    title: entry.title,
+                    origin: entry.origin,
+                    isMain: false
+                ))
+            }
+        }
+        return out
+    }
+
+    @MainActor
+    func hasAgentFrame(_ frameID: String) -> Bool {
+        frameID == "main" || agentFrames[frameID] != nil
+    }
+
+    @MainActor
+    private func resolveAgentFrameInfo(for frameID: String?) throws -> WKFrameInfo? {
+        guard let frameID, !frameID.isEmpty, frameID != "main" else {
+            return nil
+        }
+        guard let entry = agentFrames[frameID] else {
+            throw AgentError(
+                code: .frameNotFound,
+                message: "Frame '\(frameID)' not found. Call frames to list available frames."
+            )
+        }
+        return entry.frameInfo
+    }
+
+    @MainActor
+    func callAgentJavaScript(
+        _ functionBody: String,
+        arguments: [String: Any] = [:],
+        frameID: String? = nil
+    ) async throws -> Any? {
+        let targetFrame = try resolveAgentFrameInfo(for: frameID)
+        return try await webView.callAsyncJavaScript(
             functionBody,
             arguments: arguments,
-            in: nil,
+            in: targetFrame,
             contentWorld: Self.agentWorld
         )
     }
 
     @MainActor
-    func callPageJavaScript(_ functionBody: String, arguments: [String: Any] = [:]) async throws -> Any? {
-        try await webView.callAsyncJavaScript(
+    func callPageJavaScript(
+        _ functionBody: String,
+        arguments: [String: Any] = [:],
+        frameID: String? = nil
+    ) async throws -> Any? {
+        let targetFrame = try resolveAgentFrameInfo(for: frameID)
+        return try await webView.callAsyncJavaScript(
             functionBody,
             arguments: arguments,
-            in: nil,
+            in: targetFrame,
             contentWorld: .page
         )
     }
@@ -1582,9 +1755,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     @MainActor
-    func waitForNavigationReady(until readiness: BrowserNavigationReadiness = .interactive, timeoutMs: Int) async throws -> URL? {
+    func waitForNavigationReady(
+        until readiness: BrowserNavigationReadiness = .interactive,
+        timeoutMs: Int,
+        throwOnTimeout: Bool = false
+    ) async throws -> URL? {
         if readiness == .load {
-            return try await waitForNavigationFinish(timeoutMs: timeoutMs)
+            return try await waitForNavigationFinish(timeoutMs: timeoutMs, throwOnTimeout: throwOnTimeout)
         }
         if isDOMReadyForCurrentNav || (!isLoading && currentURL != nil && pendingLoadRequest == nil) {
             return currentURL
@@ -1605,13 +1782,17 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             let delay = DispatchTimeInterval.milliseconds(max(100, timeoutMs))
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.domReadyWaiters[waiterID] != nil else { return }
-                finish(.success(self.currentURL))
+                if throwOnTimeout {
+                    finish(.failure(AgentError(code: .timeout, message: "Timed out waiting for page readiness (\(timeoutMs)ms).")))
+                } else {
+                    finish(.success(self.currentURL))
+                }
             }
         }
     }
 
     @MainActor
-    func waitForNavigationFinish(timeoutMs: Int) async throws -> URL? {
+    func waitForNavigationFinish(timeoutMs: Int, throwOnTimeout: Bool = false) async throws -> URL? {
         if !isLoading, currentURL != nil, pendingLoadRequest == nil {
             return currentURL
         }
@@ -1631,7 +1812,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             let delay = DispatchTimeInterval.milliseconds(max(100, timeoutMs))
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.navigationWaiters[waiterID] != nil else { return }
-                finish(.success(self.currentURL))
+                if throwOnTimeout {
+                    finish(.failure(AgentError(code: .timeout, message: "Timed out waiting for page load (\(timeoutMs)ms).")))
+                } else {
+                    finish(.success(self.currentURL))
+                }
             }
         }
     }
@@ -1730,7 +1915,20 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 )
                 hasRegisteredAgentReadyHandler = false
             }
+            if hasRegisteredUserscriptHandler {
+                controller.removeScriptMessageHandler(
+                    forName: UserscriptRuntimeBuilder.messageHandlerName,
+                    contentWorld: Self.userscriptWorld
+                )
+                hasRegisteredUserscriptHandler = false
+            }
         }
+        removeUserscriptObservers()
+        UserscriptXHRService.shared.cancelAll(forPageID: ObjectIdentifier(self))
+        clearUserscriptMenuCommands()
+        agentFrames.removeAll()
+        agentFrameOrder.removeAll()
+        nextAgentFrameCounter = 0
 
         // Close the underlying WebPageProxy directly instead of calling `loadHTMLString("")`,
         // which would promote a suspended/swapped-out WebContent process back to Foreground.
@@ -1889,8 +2087,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func deliverScriptMessage(_ message: WKScriptMessage) {
         if message.name == AgentRuntimeScriptStore.readyMessageName {
-            isDOMReadyForCurrentNav = true
-            resolveDOMReadyWaiters(with: .success(currentURL))
+            if message.frameInfo.isMainFrame {
+                isDOMReadyForCurrentNav = true
+                resolveDOMReadyWaiters(with: .success(currentURL))
+            } else {
+                registerAgentSubframe(message: message)
+            }
             return
         }
         delegate?.browserPage(
@@ -1962,6 +2164,285 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             )
             replyHandler(response, nil)
         }
+    }
+
+    func invokeUserscriptMenuCommand(scriptID: UUID, commandID: String) {
+        guard !isPrivate, !isTornDown else { return }
+        guard let scriptLiteral = Self.jsonEncodedString(scriptID.uuidString),
+              let cmdLiteral = Self.jsonEncodedString(commandID)
+        else { return }
+        let js = """
+        (function() {
+          var reg = window.__linoUserscriptRegistry;
+          if (reg && reg[\(scriptLiteral)] && typeof reg[\(scriptLiteral)].invokeMenuCommand === 'function') {
+            reg[\(scriptLiteral)].invokeMenuCommand(\(cmdLiteral));
+          }
+        })();
+        """
+        webView.evaluateJavaScript(js, in: nil, in: Self.userscriptWorld, completionHandler: nil)
+    }
+
+    private func installUserscriptObserversIfNeeded() {
+        guard !isPrivate, ownsUserContentController else { return }
+        userscriptsDidChangeObserver = NotificationCenter.default.addObserver(
+            forName: .userscriptsDidChange,
+            object: userscriptStore,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, !self.isTornDown else { return }
+            if let changedSpace = note.userInfo?["spaceID"] as? UUID, changedSpace != self.spaceID {
+                return
+            }
+            self.rebuildUserScripts(
+                on: self.webView.configuration.userContentController,
+                targetURL: self.webView.url ?? self.currentAdBlockURL,
+                forceRebuildStatic: false
+            )
+        }
+        userscriptStorageDidChangeObserver = NotificationCenter.default.addObserver(
+            forName: .userscriptStorageDidChange,
+            object: userscriptStore,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, !self.isTornDown else { return }
+            guard let changedSpace = note.userInfo?["spaceID"] as? UUID,
+                  changedSpace == self.spaceID,
+                  let scriptID = note.userInfo?["scriptID"] as? UUID,
+                  self.activeUserscriptIDs.contains(scriptID),
+                  let key = note.userInfo?["key"] as? String
+            else { return }
+            if let originID = note.userInfo?["originPageID"] as? ObjectIdentifier,
+               originID == ObjectIdentifier(self)
+            {
+                return
+            }
+            let oldVal = note.userInfo?["oldValue"] as? UserscriptJSONValue
+            let newVal = note.userInfo?["newValue"] as? UserscriptJSONValue
+            self.pushRemoteUserscriptStorageChange(
+                scriptID: scriptID,
+                key: key,
+                oldValue: oldVal,
+                newValue: newVal
+            )
+        }
+    }
+
+    private func removeUserscriptObservers() {
+        if let obs = userscriptsDidChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            userscriptsDidChangeObserver = nil
+        }
+        if let obs = userscriptStorageDidChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            userscriptStorageDidChangeObserver = nil
+        }
+    }
+
+    private func clearUserscriptMenuCommands() {
+        guard !userscriptMenuCommands.isEmpty else { return }
+        userscriptMenuCommands.removeAll()
+        delegate?.browserPage(self, didUpdateUserscriptMenuCommands: [])
+    }
+
+    private func pushRemoteUserscriptStorageChange(
+        scriptID: UUID,
+        key: String,
+        oldValue: UserscriptJSONValue?,
+        newValue: UserscriptJSONValue?
+    ) {
+        guard let scriptLit = Self.jsonEncodedString(scriptID.uuidString),
+              let keyLit = Self.jsonEncodedString(key)
+        else { return }
+        let oldLit = oldValue.flatMap(Self.jsonEncodedValue) ?? "undefined"
+        let newLit = newValue.flatMap(Self.jsonEncodedValue) ?? "undefined"
+        let js = """
+        (function() {
+          var reg = window.__linoUserscriptRegistry;
+          if (reg && reg[\(scriptLit)] && typeof reg[\(scriptLit)].onStorageChange === 'function') {
+            reg[\(scriptLit)].onStorageChange(\(keyLit), \(oldLit), \(newLit), true);
+          }
+        })();
+        """
+        webView.evaluateJavaScript(js, in: nil, in: Self.userscriptWorld, completionHandler: nil)
+    }
+
+    fileprivate func handleUserscriptScriptMessage(
+        _ message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        if let sourceWebView = message.webView, sourceWebView !== webView {
+            if let targetPage = Self.page(for: sourceWebView) {
+                targetPage.deliverUserscriptScriptMessage(message, replyHandler: replyHandler)
+            } else {
+                replyHandler(["error": "Unknown web view"], nil)
+            }
+            return
+        }
+        deliverUserscriptScriptMessage(message, replyHandler: replyHandler)
+    }
+
+    private func deliverUserscriptScriptMessage(
+        _ message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        guard !isPrivate, !isTornDown else {
+            replyHandler(["error": "Userscripts disabled"], nil)
+            return
+        }
+        if let frameURL = message.frameInfo.request.url, !UserscriptURLMatcher.isSupportedWebURL(frameURL) {
+            replyHandler(["error": "Unsupported frame scheme"], nil)
+            return
+        }
+        guard let body = message.body as? [String: Any],
+              let action = body["action"] as? String,
+              let scriptIDRaw = body["scriptID"] as? String,
+              let scriptID = UUID(uuidString: scriptIDRaw)
+        else {
+            replyHandler(["error": "Invalid userscript message"], nil)
+            return
+        }
+
+        let scriptName = (body["scriptName"] as? String) ?? ""
+        let pageObjectID = ObjectIdentifier(self)
+
+        MainActor.assumeIsolated {
+            guard userscriptStore.record(for: scriptID)?.isEnabled(in: spaceID) == true else {
+                replyHandler(["error": "Userscript is not enabled in this Space"], nil)
+                return
+            }
+
+            switch action {
+            case "storage.set":
+                guard let key = body["key"] as? String else {
+                    replyHandler(["error": "Missing key"], nil)
+                    return
+                }
+                let val = UserscriptJSONValue.fromFoundationObject(body["value"])
+                userscriptStore.setStorageValue(
+                    val,
+                    forKey: key,
+                    spaceID: spaceID,
+                    scriptID: scriptID,
+                    originPageID: pageObjectID
+                )
+                replyHandler(["ok": true], nil)
+
+            case "storage.delete":
+                guard let key = body["key"] as? String else {
+                    replyHandler(["error": "Missing key"], nil)
+                    return
+                }
+                userscriptStore.deleteStorageValue(
+                    forKey: key,
+                    spaceID: spaceID,
+                    scriptID: scriptID,
+                    originPageID: pageObjectID
+                )
+                replyHandler(["ok": true], nil)
+
+            case "menu.register":
+                guard let commandID = body["commandID"] as? String,
+                      let caption = body["caption"] as? String,
+                      !caption.isEmpty
+                else {
+                    replyHandler(["ok": false], nil)
+                    return
+                }
+                let cmd = UserscriptMenuCommand(
+                    scriptID: scriptID,
+                    scriptName: scriptName,
+                    commandID: commandID,
+                    caption: caption
+                )
+                if let idx = userscriptMenuCommands.firstIndex(where: { $0.id == cmd.id }) {
+                    userscriptMenuCommands[idx] = cmd
+                } else {
+                    userscriptMenuCommands.append(cmd)
+                }
+                delegate?.browserPage(self, didUpdateUserscriptMenuCommands: userscriptMenuCommands)
+                replyHandler(["ok": true], nil)
+
+            case "menu.unregister":
+                if let commandID = body["commandID"] as? String {
+                    let targetID = "\(scriptID.uuidString):\(commandID)"
+                    userscriptMenuCommands.removeAll { $0.id == targetID }
+                    delegate?.browserPage(self, didUpdateUserscriptMenuCommands: userscriptMenuCommands)
+                }
+                replyHandler(["ok": true], nil)
+
+            case "openInTab":
+                if let rawURL = body["url"] as? String,
+                   let target = URL(string: rawURL),
+                   UserscriptURLMatcher.isSupportedWebURL(target)
+                {
+                    delegate?.browserPage(self, didRequestOpenInNewTab: target)
+                    replyHandler(["ok": true], nil)
+                } else {
+                    replyHandler(["error": "Unsupported URL"], nil)
+                }
+
+            case "xhr.send":
+                guard let requestID = body["requestID"] as? String,
+                      let urlString = body["url"] as? String
+                else {
+                    replyHandler(["error": "Invalid XHR request", "status": 0], nil)
+                    return
+                }
+                let method = (body["method"] as? String) ?? "GET"
+                let headers = (body["headers"] as? [String: String]) ?? [:]
+                let responseType = (body["responseType"] as? String) ?? ""
+                let timeoutMs = (body["timeout"] as? Double) ?? 0
+                let anonymous = (body["anonymous"] as? Bool) ?? false
+                let bodyData: Data? = {
+                    guard let raw = body["data"] as? String else { return nil }
+                    if (body["dataIsBase64"] as? Bool) == true {
+                        return Data(base64Encoded: raw)
+                    }
+                    return raw.data(using: .utf8)
+                }()
+                let req = UserscriptXHRRequest(
+                    requestID: requestID,
+                    method: method,
+                    urlString: urlString,
+                    headers: headers,
+                    bodyData: bodyData,
+                    responseType: responseType,
+                    timeoutMs: timeoutMs,
+                    anonymous: anonymous
+                )
+                UserscriptXHRService.shared.send(
+                    req,
+                    spaceID: spaceID,
+                    pageID: pageObjectID
+                ) { responsePayload in
+                    replyHandler(responsePayload, nil)
+                }
+
+            case "xhr.abort":
+                if let requestID = body["requestID"] as? String {
+                    UserscriptXHRService.shared.abort(requestID: requestID)
+                }
+                replyHandler(["ok": true], nil)
+
+            default:
+                replyHandler(["error": "Unknown action"], nil)
+            }
+        }
+    }
+
+    private static func jsonEncodedString(_ value: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: [value], options: []),
+              let str = String(data: data, encoding: .utf8),
+              str.count >= 2
+        else { return nil }
+        return String(str.dropFirst().dropLast())
+    }
+
+    private static func jsonEncodedValue(_ value: UserscriptJSONValue) -> String? {
+        guard let data = try? JSONEncoder().encode(value),
+              let str = String(data: data, encoding: .utf8)
+        else { return nil }
+        return str
     }
 
     fileprivate func handleAutofillScriptMessage(
@@ -2192,8 +2673,57 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func registerAgentSubframe(message: WKScriptMessage) {
+        let info = message.frameInfo
+        let body = message.body as? [String: Any]
+        let url = (body?["url"] as? String) ?? info.request.url?.absoluteString ?? ""
+        let title = (body?["title"] as? String) ?? ""
+        let origin: String = {
+            if let explicit = body?["origin"] as? String, !explicit.isEmpty, explicit != "null" {
+                return explicit
+            }
+            let sec = info.securityOrigin
+            if sec.host.isEmpty { return "" }
+            return sec.port > 0 ? "\(sec.protocol)://\(sec.host):\(sec.port)" : "\(sec.protocol)://\(sec.host)"
+        }()
+
+        // Update existing entry if same URL was already registered for this navigation
+        if let existingID = agentFrameOrder.first(where: { agentFrames[$0]?.url == url && !url.isEmpty }) {
+            agentFrames[existingID] = AgentFrameEntry(
+                frameID: existingID,
+                frameInfo: info,
+                url: url,
+                title: title,
+                origin: origin
+            )
+            return
+        }
+
+        // Cap tracked frames per navigation to avoid unbounded growth on ad-heavy pages
+        if agentFrameOrder.count >= 24 {
+            let oldest = agentFrameOrder.removeFirst()
+            agentFrames.removeValue(forKey: oldest)
+        }
+        nextAgentFrameCounter += 1
+        let fid = "f\(nextAgentFrameCounter)"
+        agentFrameOrder.append(fid)
+        agentFrames[fid] = AgentFrameEntry(
+            frameID: fid,
+            frameInfo: info,
+            url: url,
+            title: title,
+            origin: origin
+        )
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         pendingFormOrPostRedirect = false
+        navigationGeneration &+= 1
+        lastNavigationErrorMessage = nil
+        clearUserscriptMenuCommands()
+        agentFrames.removeAll()
+        agentFrameOrder.removeAll()
+        nextAgentFrameCounter = 0
         let wasChallenge = lastMainFrameResponseWasChallenge
         lastMainFrameResponseWasChallenge = false
         if !wasChallenge, isChallengeResponseBypassActive, ownsUserContentController {
@@ -2235,11 +2765,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let token = pendingBackForwardToken {
             verifyBackForwardRenderedIfNeeded(token: token)
         }
-        if let footprint = webContentFootprintBytes,
-           footprint >= Self.activeBFCacheTrimFootprintBytes
-        {
-            clearBackForwardCache()
-        }
+        trimMemoryIfHeavy(isActive: true)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -2261,6 +2787,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if handleCancelledNavigationError(error) {
             resolveNavigationWaiters(with: .success(webView.url))
         } else {
+            lastNavigationErrorMessage = error.localizedDescription
             delegate?.browserPage(self, didFailNavigationWith: error, failingURL: webView.url)
             resolveNavigationWaiters(with: .failure(error))
         }
@@ -2293,6 +2820,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         let nsError = error as NSError
         let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url
+        lastNavigationErrorMessage = error.localizedDescription
         delegate?.browserPage(self, didFailNavigationWith: error, failingURL: failingURL)
         resolveNavigationWaiters(with: .failure(error))
         originalURL = nil

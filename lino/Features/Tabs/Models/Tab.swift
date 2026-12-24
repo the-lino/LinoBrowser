@@ -102,6 +102,7 @@ class Tab: ObservableObject, Identifiable {
     @Transient @Published var pendingPasswordSave: PendingPasswordSaveState?
     @Transient @Published var isPasswordSavePopoverPresented: Bool = false
     @Transient @Published var pageZoom: CGFloat = 1.0
+    @Transient @Published var userscriptMenuCommands: [UserscriptMenuCommand] = []
     @Transient private var lastAppliedZoomHost: String?
 
     @Relationship(inverse: \TabContainer.tabs) var container: TabContainer
@@ -582,10 +583,27 @@ class Tab: ObservableObject, Identifiable {
         }
     }
 
+    static let maxSavedInteractionStateBytes = 2 * 1024 * 1024
+
+    /// Drops oversized serialized WebKit interactionState blobs so UI-process RAM stays bounded.
+    static func boundedInteractionState(_ state: Any?, maxBytes: Int = maxSavedInteractionStateBytes) -> Any? {
+        guard let state else { return nil }
+        if let data = state as? Data, data.count > maxBytes {
+            return nil
+        }
+        if let nsData = state as? NSData, nsData.length > maxBytes {
+            return nil
+        }
+        return state
+    }
+
     func destroyWebView(preserveInteractionState: Bool = true) {
         headerColorWorkItem?.cancel()
         headerColorWorkItem = nil
-        savedInteractionState = preserveInteractionState ? browserPage?.interactionState : nil
+        // Only normal tabs restore `savedInteractionState`; skip pinning unused blobs on fav/pinned tabs.
+        savedInteractionState = (preserveInteractionState && type == .normal)
+            ? Self.boundedInteractionState(browserPage?.interactionState)
+            : nil
         if let view = browserPage?.contentView, let host = view.superview as? BrowserPageHostView {
             host.detach(contentView: view)
         }
@@ -793,6 +811,10 @@ class Tab: ObservableObject, Identifiable {
         completion: @escaping (NSImage?, Error?) -> Void
     ) {
         browserPage?.takeSnapshot(configuration: configuration, completion: completion)
+    }
+
+    func invokeUserscriptMenuCommand(_ command: UserscriptMenuCommand) {
+        browserPage?.invokeUserscriptMenuCommand(scriptID: command.scriptID, commandID: command.commandID)
     }
 }
 
