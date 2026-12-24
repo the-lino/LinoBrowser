@@ -1,12 +1,39 @@
 import SwiftUI
 
 enum LauncherSuggestionType {
-    case openedTab, suggestedQuery, suggestedLink, aiChat
+    case bookmark, openedTab, suggestedQuery, suggestedLink, aiChat
+}
+
+enum LauncherSuggestionSection: String, Hashable {
+    case topHit
+    case bookmarks
+    case openTabs
+    case history
+    case search
+    case ai
+
+    var displayTitle: String? {
+        switch self {
+        case .topHit:
+            return nil
+        case .bookmarks:
+            return L10n.string("Bookmarks")
+        case .openTabs:
+            return L10n.string("Open Tabs")
+        case .history:
+            return L10n.string("History")
+        case .search:
+            return L10n.string("Search")
+        case .ai:
+            return L10n.string("AI")
+        }
+    }
 }
 
 struct LauncherSuggestion: Identifiable {
     let id: UUID
     let type: LauncherSuggestionType
+    let section: LauncherSuggestionSection
     let title: String
     let name: String?
     let url: URL?
@@ -15,11 +42,13 @@ struct LauncherSuggestion: Identifiable {
     let engineForegroundColor: Color?
     let faviconURL: URL?
     let faviconLocalFile: URL?
+    let isFavoriteBookmark: Bool
     let action: () -> Void
 
     init(
         id: UUID = UUID(),
         type: LauncherSuggestionType,
+        section: LauncherSuggestionSection? = nil,
         title: String,
         name: String? = nil,
         url: URL? = nil,
@@ -28,10 +57,12 @@ struct LauncherSuggestion: Identifiable {
         engineForegroundColor: Color? = nil,
         faviconURL: URL? = nil,
         faviconLocalFile: URL? = nil,
+        isFavoriteBookmark: Bool = false,
         action: @escaping () -> Void
     ) {
         self.id = id
         self.type = type
+        self.section = section ?? Self.defaultSection(for: type)
         self.title = title
         self.name = name
         self.url = url
@@ -40,7 +71,18 @@ struct LauncherSuggestion: Identifiable {
         self.engineForegroundColor = engineForegroundColor
         self.faviconURL = faviconURL
         self.faviconLocalFile = faviconLocalFile
+        self.isFavoriteBookmark = isFavoriteBookmark
         self.action = action
+    }
+
+    private static func defaultSection(for type: LauncherSuggestionType) -> LauncherSuggestionSection {
+        switch type {
+        case .bookmark: return .bookmarks
+        case .openedTab: return .openTabs
+        case .suggestedLink: return .history
+        case .suggestedQuery: return .search
+        case .aiChat: return .ai
+        }
     }
 
     static func stableID(namespace: String, key: String) -> UUID {

@@ -144,6 +144,10 @@ class TabManager: ObservableObject {
         )
     }
 
+    func bookmarksInActiveContainer() -> [Tab] {
+        tabSearchingService.bookmarks(in: activeContainer)
+    }
+
     func openFromEngine(
         engineName: SearchEngineID,
         query: String,
@@ -337,6 +341,7 @@ class TabManager: ObservableObject {
 
             cachedContainers = nil
             SettingsStore.shared.removeContainerSettings(for: containerId)
+            UserscriptStore.shared.purgeSpace(containerId)
             objectWillChange.send()
 
             // Website-data wipe can be slow; keep it after the Space is gone from UI/DB.

@@ -5,6 +5,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
     case general
     case spaces
     case proxies
+    case userscripts
     case passwords
     case shortcuts
     case searchEngines
@@ -14,6 +15,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         case .general: return L10n.string("General")
         case .spaces: return L10n.string("Spaces")
         case .proxies: return L10n.string("Proxies")
+        case .userscripts: return L10n.string("Userscripts")
         case .passwords: return L10n.string("Passwords")
         case .shortcuts: return L10n.string("Shortcuts")
         case .searchEngines: return L10n.string("Search")
@@ -25,6 +27,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         case .general: return "gearshape"
         case .spaces: return "rectangle.3.group"
         case .proxies: return "network"
+        case .userscripts: return "chevron.left.forwardslash.chevron.right"
         case .passwords: return "key.horizontal"
         case .shortcuts: return "command"
         case .searchEngines: return "magnifyingglass"
@@ -39,6 +42,8 @@ enum SettingsTab: String, Hashable, CaseIterable {
             return L10n.string("Space-specific defaults, proxy routing, and isolated environments.")
         case .proxies:
             return L10n.string("Manage proxy nodes, then select one per Space in Spaces or the top-right '⋯' menu.")
+        case .userscripts:
+            return L10n.string("Install Tampermonkey-style userscripts with per-Space activation and isolated storage.")
         case .passwords:
             return L10n.string("Password manager integration, vault access, and autofill behavior.")
         case .shortcuts:
@@ -50,9 +55,9 @@ enum SettingsTab: String, Hashable, CaseIterable {
 }
 
 @MainActor
-func openProxiesSettings() {
+func openSettingsTab(_ tab: SettingsTab) {
     UserDefaults.standard.set(
-        SettingsTab.proxies.rawValue,
+        tab.rawValue,
         forKey: SettingsContentView.selectedTabDefaultsKey
     )
 
@@ -68,6 +73,16 @@ func openProxiesSettings() {
 
     let hostWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
     NotificationCenter.default.post(name: .openSettingsWindow, object: hostWindow)
+}
+
+@MainActor
+func openProxiesSettings() {
+    openSettingsTab(.proxies)
+}
+
+@MainActor
+func openUserscriptsSettings() {
+    openSettingsTab(.userscripts)
 }
 
 struct SettingsWindowRoot: View {
@@ -187,6 +202,8 @@ struct SettingsContentView: View {
             SpacesSettingsView()
         case .proxies:
             ProxiesSettingsView()
+        case .userscripts:
+            UserscriptsSettingsView()
         case .passwords:
             PasswordsSettingsView()
         case .shortcuts:

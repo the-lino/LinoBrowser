@@ -102,6 +102,7 @@ class Tab: ObservableObject, Identifiable {
     @Transient @Published var pendingPasswordSave: PendingPasswordSaveState?
     @Transient @Published var isPasswordSavePopoverPresented: Bool = false
     @Transient @Published var pageZoom: CGFloat = 1.0
+    @Transient @Published var userscriptMenuCommands: [UserscriptMenuCommand] = []
     @Transient private var lastAppliedZoomHost: String?
 
     @Relationship(inverse: \TabContainer.tabs) var container: TabContainer
@@ -793,6 +794,10 @@ class Tab: ObservableObject, Identifiable {
         completion: @escaping (NSImage?, Error?) -> Void
     ) {
         browserPage?.takeSnapshot(configuration: configuration, completion: completion)
+    }
+
+    func invokeUserscriptMenuCommand(_ command: UserscriptMenuCommand) {
+        browserPage?.invokeUserscriptMenuCommand(scriptID: command.scriptID, commandID: command.commandID)
     }
 }
 

@@ -107,6 +107,7 @@ private enum PageMenuDestination {
     case root
     case proxy
     case quickAddProxy
+    case userscripts
     case passwords
     case addPassword
 }
@@ -120,6 +121,8 @@ private struct URLBarPageMenuPopover: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
     @ObservedObject private var proxyRuntimeStore = ProxyRuntimeStatusStore.shared
+    @ObservedObject private var userscriptStore = UserscriptStore.shared
+    @State private var didToggleUserscriptInMenu = false
 
     @State private var destination: PageMenuDestination = .root
     @State private var isNavigatingForward = true
@@ -181,9 +184,21 @@ private struct URLBarPageMenuPopover: View {
         switch destination {
         case .root, .passwords:
             return 268
-        case .addPassword, .proxy, .quickAddProxy:
+        case .addPassword, .proxy, .quickAddProxy, .userscripts:
             return 288
         }
+    }
+
+    private var activeMatchingUserscriptCount: Int {
+        guard !tab.isPrivate else { return 0 }
+        return userscriptStore.enabledScripts(for: tab.container.id)
+            .filter { UserscriptURLMatcher.matches(metadata: $0.metadata, url: tab.url) }
+            .count
+    }
+
+    private var userscriptsBadge: String? {
+        let count = activeMatchingUserscriptCount
+        return count > 0 ? "\(count)" : nil
     }
 
     private var pageTransition: AnyTransition {
@@ -213,6 +228,9 @@ private struct URLBarPageMenuPopover: View {
                     .transition(pageTransition)
             case .quickAddProxy:
                 quickAddProxyContent
+                    .transition(pageTransition)
+            case .userscripts:
+                userscriptsContent
                     .transition(pageTransition)
             case .passwords:
                 sitePasswordsContent
@@ -250,6 +268,18 @@ private struct URLBarPageMenuPopover: View {
                 ) {
                     proxySearchQuery = ""
                     navigate(to: .proxy, forward: true)
+                }
+            }
+
+            if !tab.isPrivate, (!userscriptStore.scripts.isEmpty || !tab.userscriptMenuCommands.isEmpty) {
+                PopoverMenuRow(
+                    icon: "chevron.left.forwardslash.chevron.right",
+                    title: L10n.string("Userscripts"),
+                    badge: userscriptsBadge,
+                    showsChevron: true
+                ) {
+                    didToggleUserscriptInMenu = false
+                    navigate(to: .userscripts, forward: true)
                 }
             }
 
@@ -350,6 +380,114 @@ private struct URLBarPageMenuPopover: View {
                     .stroke(theme.foreground.opacity(0.07), lineWidth: 0.5)
             )
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+    }
+
+    // MARK: - Userscripts Subview
+
+    private var userscriptsContent: some View {
+        let matchingScripts = userscriptStore.scripts.filter {
+            UserscriptURLMatcher.matches(metadata: $0.metadata, url: tab.url)
+        }
+        let otherScripts = userscriptStore.scripts.filter {
+            !UserscriptURLMatcher.matches(metadata: $0.metadata, url: tab.url)
+        }
+
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                PopoverIconButton(systemName: "chevron.left", help: L10n.string("Back")) {
+                    navigate(to: .root, forward: false)
+                }
+
+                Text(L10n.string("Userscripts"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+
+                Spacer()
+
+                if didToggleUserscriptInMenu {
+                    PopoverIconButton(systemName: "arrow.clockwise", tint: theme.accent, help: L10n.string("Reload page to apply")) {
+                        tab.reload()
+                        onClose()
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+
+            if didToggleUserscriptInMenu {
+                Text(L10n.string("Reload page for script changes to take effect."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedForeground)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+            }
+
+            subtleDivider
+
+            if !tab.userscriptMenuCommands.isEmpty {
+                proxySectionLabel("Page Commands")
+                ForEach(tab.userscriptMenuCommands) { command in
+                    PopoverMenuRow(
+                        icon: "bolt",
+                        title: command.caption,
+                        badge: command.scriptName.isEmpty ? nil : command.scriptName
+                    ) {
+                        tab.invokeUserscriptMenuCommand(command)
+                        onClose()
+                    }
+                }
+                subtleDivider
+            }
+
+            if !matchingScripts.isEmpty {
+                proxySectionLabel("Matching This Page")
+                ForEach(matchingScripts) { script in
+                    let isOn = script.isEnabled(in: tab.container.id)
+                    PopoverMenuRow(
+                        icon: "chevron.left.forwardslash.chevron.right",
+                        title: script.metadata.name,
+                        badge: "v\(script.metadata.version)",
+                        isChecked: isOn
+                    ) {
+                        userscriptStore.setEnabled(!isOn, scriptID: script.id, spaceID: tab.container.id)
+                        didToggleUserscriptInMenu = true
+                    }
+                }
+            }
+
+            if !otherScripts.isEmpty {
+                proxySectionLabel("Other Installed Scripts")
+                ForEach(otherScripts) { script in
+                    let isOn = script.isEnabled(in: tab.container.id)
+                    PopoverMenuRow(
+                        icon: "doc.text",
+                        title: script.metadata.name,
+                        isChecked: isOn
+                    ) {
+                        userscriptStore.setEnabled(!isOn, scriptID: script.id, spaceID: tab.container.id)
+                        didToggleUserscriptInMenu = true
+                    }
+                }
+            }
+
+            if userscriptStore.scripts.isEmpty && tab.userscriptMenuCommands.isEmpty {
+                Text(L10n.string("No userscripts installed."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.mutedForeground)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+            }
+
+            subtleDivider
+
+            PopoverMenuRow(
+                icon: "slider.horizontal.3",
+                title: L10n.string("Manage All Userscripts...")
+            ) {
+                onClose()
+                openUserscriptsSettings()
+            }
         }
     }
 

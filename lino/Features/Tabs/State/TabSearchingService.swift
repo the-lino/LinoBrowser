@@ -9,11 +9,30 @@ protocol TabSearchingProviding {
         activeContainer: TabContainer?,
         modelContext: ModelContext
     ) -> [Tab]
+
+    func bookmarks(in activeContainer: TabContainer?) -> [Tab]
 }
 
 // MARK: - Tab Searching Service
 
 final class TabSearchingService: TabSearchingProviding {
+    func bookmarks(in activeContainer: TabContainer?) -> [Tab] {
+        guard let activeContainer else { return [] }
+        return activeContainer.tabs
+            .filter { $0.type == .fav || $0.type == .pinned }
+            .sorted { lhs, rhs in
+                let lhsDate = lhs.lastAccessedAt ?? .distantPast
+                let rhsDate = rhs.lastAccessedAt ?? .distantPast
+                if lhsDate != rhsDate {
+                    return lhsDate > rhsDate
+                }
+                if lhs.type != rhs.type {
+                    return lhs.type == .fav
+                }
+                return lhs.order > rhs.order
+            }
+    }
+
     func search(
         _ text: String,
         activeContainer: TabContainer? = nil,
@@ -24,39 +43,38 @@ final class TabSearchingService: TabSearchingProviding {
         let now = Date()
 
         if trimmedText.isEmpty {
-            return activeContainer.tabs
-                .sorted { ($0.lastAccessedAt ?? .distantPast) > ($1.lastAccessedAt ?? .distantPast) }
-                .prefix(40)
-                .map { $0 }
+            return bookmarks(in: activeContainer)
         }
 
-        let lowerQuery = trimmedText.lowercased()
-        var scored: [(tab: Tab, score: Double)] = []
-        scored.reserveCapacity(min(activeContainer.tabs.count, 40))
+        var scoredBookmarks: [(tab: Tab, score: Double)] = []
+        var scoredNormal: [(tab: Tab, score: Double)] = []
 
         for tab in activeContainer.tabs {
-            let lowerTitle = tab.title.lowercased()
-            let lowerURL = tab.urlString.lowercased()
-            let match = max(scoreField(lowerTitle, query: lowerQuery), scoreField(lowerURL, query: lowerQuery))
-            guard match > 0 else { continue }
+            guard let score = LauncherSuggestionRanker.scoreTabSearch(
+                title: tab.title,
+                url: tab.url,
+                lastAccessedAt: tab.lastAccessedAt,
+                query: trimmedText,
+                now: now
+            ) else { continue }
 
-            let timeInterval = tab.lastAccessedAt.map { now.timeIntervalSince($0) } ?? 1_000_000
-            let recencyBoost = max(0, 1_000_000 - timeInterval)
-            scored.append((tab, Double(match * 1000) + recencyBoost))
+            if tab.type == .fav || tab.type == .pinned {
+                scoredBookmarks.append((tab, score))
+            } else {
+                scoredNormal.append((tab, score))
+            }
         }
 
-        scored.sort { $0.score > $1.score }
-        if scored.count > 40 {
-            return scored.prefix(40).map(\.tab)
+        scoredBookmarks.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return (lhs.tab.lastAccessedAt ?? .distantPast) > (rhs.tab.lastAccessedAt ?? .distantPast)
         }
-        return scored.map(\.tab)
-    }
+        scoredNormal.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return (lhs.tab.lastAccessedAt ?? .distantPast) > (rhs.tab.lastAccessedAt ?? .distantPast)
+        }
 
-    private func scoreField(_ field: String, query: String) -> Int {
-        if field == query { return 100 }
-        if field.hasPrefix(query) { return 90 }
-        if field.contains(query) { return 75 }
-        if !field.isEmpty, query.contains(field) { return 50 }
-        return 0
+        // Never truncate matching bookmarks; keep normal tab matches reasonably bounded.
+        return scoredBookmarks.map(\.tab) + scoredNormal.prefix(40).map(\.tab)
     }
 }

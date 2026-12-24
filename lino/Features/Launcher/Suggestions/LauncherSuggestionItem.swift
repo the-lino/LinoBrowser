@@ -89,7 +89,7 @@ struct LauncherSuggestionItem: View {
                 textColor: Color(.secondaryLabelColor)
             )
         } else {
-            Image(systemName: suggestion.type == .suggestedLink ? "globe" : "magnifyingglass")
+            Image(systemName: suggestion.type == .suggestedLink || suggestion.type == .bookmark ? "globe" : "magnifyingglass")
                 .resizable()
                 .frame(width: 14, height: 14)
                 .foregroundStyle(
@@ -112,6 +112,11 @@ struct LauncherSuggestionItem: View {
             .padding(.vertical, 4)
             .background(theme.foreground.opacity(0.07))
             .clipConditionallyConcentric(cornerRadius: 8, style: .continuous)
+        } else if suggestion.type == .bookmark {
+            Image(systemName: suggestion.isFavoriteBookmark ? "star.fill" : "pin.fill")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isFocused ? theme.foreground.opacity(0.7) : .secondary.opacity(0.6))
+                .padding(.trailing, 4)
         } else if suggestion.type == .openedTab {
             HStack(alignment: .center, spacing: 8) {
                 Text("Switch to tab ")

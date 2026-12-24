@@ -25,6 +25,20 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         return .openInNewTab
     }
 
+    func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand]) {
+        guard let tab else { return }
+        if Thread.isMainThread {
+            if tab.userscriptMenuCommands != commands {
+                tab.userscriptMenuCommands = commands
+            }
+        } else {
+            DispatchQueue.main.async { [weak tab] in
+                guard let tab, tab.userscriptMenuCommands != commands else { return }
+                tab.userscriptMenuCommands = commands
+            }
+        }
+    }
+
     func browserPage(_ page: BrowserPage, didRequestOpenInNewTab url: URL) {
         guard let tab,
               let tabManager = tab.tabManager,

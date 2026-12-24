@@ -51,6 +51,7 @@ protocol BrowserPageDelegate: AnyObject {
         completion: @escaping ((username: String, password: String)?) -> Void
     )
     func browserPageWebContentProcessDidTerminate(_ page: BrowserPage)
+    func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand])
 }
 
 extension BrowserPageDelegate {
@@ -135,4 +136,6 @@ extension BrowserPageDelegate {
     }
 
     func browserPageWebContentProcessDidTerminate(_ page: BrowserPage) {}
+
+    func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand]) {}
 }
