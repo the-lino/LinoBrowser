@@ -417,6 +417,7 @@ class Tab: ObservableObject, Identifiable {
             initialURL: targetURL,
             initialLiteMode: initialLiteMode
         )
+        page.registerWithWebExtensionManager(tabID: id)
         isAgentLiteMode = initialLiteMode
         if isAgentControlled {
             page.ensureAgentRuntimeInstalled()

@@ -272,6 +272,11 @@ struct SidebarView: View {
                     NewContainerButton()
                 }
                 .padding(.horizontal, 10)
+            } else if containers.count > 1 {
+                HStack(spacing: 4) {
+                    ContainerSwitcher(onContainerSelected: onContainerSelected)
+                }
+                .padding(.horizontal, 10)
             }
         }
         .padding(.bottom, 10)

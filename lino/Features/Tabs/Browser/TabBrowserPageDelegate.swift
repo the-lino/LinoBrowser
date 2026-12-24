@@ -304,7 +304,6 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     }
 
     private func handleThemeColorMessage(_ body: Any, for tab: Tab) {
-        guard !tab.colorUpdated else { return }
         var parsedColor: NSColor?
         if let dict = body as? [String: Any],
            let r = (dict["r"] as? NSNumber)?.doubleValue,
@@ -557,25 +556,99 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     }
 
     func takeSnapshotAfterLoad(_ page: BrowserPage) {
-        guard let tab, tab.maybeIsActive, !tab.colorUpdated else { return }
+        guard let tab, tab.maybeIsActive else { return }
         guard !page.isLoading, page.contentView.bounds.width > 0 else { return }
 
-        // Zero-CDP native IPC path: fire-and-forget CefFrame::ExecuteJavaScript posts theme color
-        // back via window.__linoNativePost without ever attaching DevTools (Runtime.enable/Page.enable)
-        // to normal browsing tabs or triggering mid-session anti-bot checks on OAuth/login pages.
-        let postColorJS = """
-        (function(){
-            try {
-                if (typeof window.__linoPostThemeColor === 'function') {
-                    window.__linoPostThemeColor();
-                } else if (typeof window.__linoExtractThemeColor === 'function' && window.__linoBridge) {
-                    var c = window.__linoExtractThemeColor();
-                    if (c) window.__linoBridge.postMessage('themeColor', c);
+        let hasExtensions = !WebExtensionStore.shared.enabledExtensions(
+            for: tab.container.id,
+            isPrivate: tab.isPrivate
+        ).isEmpty
+
+        if !tab.colorUpdated {
+            // Zero-CDP native IPC path: fire-and-forget ExecuteJavaScript posts theme color
+            // back via window.__linoNativePost.
+            let postColorJS = """
+            (function(){
+                try {
+                    if (typeof window.__linoPostThemeColor === 'function') {
+                        window.__linoPostThemeColor();
+                    } else if (typeof window.__linoExtractThemeColor === 'function' && window.__linoBridge) {
+                        var c = window.__linoExtractThemeColor();
+                        if (c) window.__linoBridge.postMessage('themeColor', c);
+                    }
+                } catch (_) {}
+            })();
+            """
+            page.evaluateJavaScript(postColorJS, completion: nil)
+        }
+
+        // When extensions (e.g. Darker) are active, sample the final rendered top strip
+        // so the URL bar reflects extension-applied dark mode / CSS filters.
+        if hasExtensions {
+            let bounds = page.contentView.bounds
+            let config = BrowserSnapshotConfiguration(
+                rect: CGRect(x: 0, y: 0, width: bounds.width, height: min(6, bounds.height)),
+                afterScreenUpdates: true,
+                snapshotWidth: 32
+            )
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak page] in
+                guard let self, let tab = self.tab, let page, tab.maybeIsActive, !page.isLoading else { return }
+                page.takeSnapshot(configuration: config) { image, _ in
+                    guard let image, let color = Self.sampleAverageColor(from: image) else { return }
+                    DispatchQueue.main.async {
+                        tab.updateBackgroundColor(Color(nsColor: color))
+                        tab.colorUpdated = true
+                    }
                 }
-            } catch (_) {}
-        })();
-        """
-        page.evaluateJavaScript(postColorJS, completion: nil)
+            }
+        }
+    }
+
+    private static func sampleAverageColor(from image: NSImage) -> NSColor? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: height * bytesPerRow)
+        guard let ctx = CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var rSum: Double = 0
+        var gSum: Double = 0
+        var bSum: Double = 0
+        var count: Double = 0
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let offset = y * bytesPerRow + x * 4
+                let a = buffer[offset + 3]
+                if a < 200 { continue }
+                rSum += Double(buffer[offset])
+                gSum += Double(buffer[offset + 1])
+                bSum += Double(buffer[offset + 2])
+                count += 1
+            }
+        }
+        guard count > 0 else { return nil }
+        return NSColor(
+            srgbRed: CGFloat(rSum / count / 255.0),
+            green: CGFloat(gSum / count / 255.0),
+            blue: CGFloat(bSum / count / 255.0),
+            alpha: 1.0
+        )
     }
 
     private static func parseCSSColor(_ raw: String) -> NSColor? {

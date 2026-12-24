@@ -4,6 +4,7 @@ import SwiftUI
 
 extension Notification.Name {
     static let webInspectorSettingChanged = Notification.Name("WebInspectorSettingChanged")
+    static let privateSpaceVisibilityDidChange = Notification.Name("SettingsStore.privateSpaceVisibilityDidChange")
 }
 
 struct SitePermissionSettings: Codable, Hashable, Identifiable {
@@ -240,6 +241,10 @@ class SettingsStore: ObservableObject {
 
     private func keyForEnvironmentSettings(for containerId: UUID) -> String {
         "settings.container.\(containerId.uuidString).environment"
+    }
+
+    private func keyForShowInPrivateMode(for containerId: UUID) -> String {
+        "settings.container.\(containerId.uuidString).showInPrivateMode"
     }
 
     private let cacheLock = NSLock()
@@ -679,6 +684,23 @@ class SettingsStore: ObservableObject {
         objectWillChange.send()
     }
 
+    func showInPrivateMode(for containerId: UUID) -> Bool {
+        defaults.bool(forKey: keyForShowInPrivateMode(for: containerId))
+    }
+
+    func setShowInPrivateMode(_ enabled: Bool, for containerId: UUID) {
+        defaults.set(enabled, forKey: keyForShowInPrivateMode(for: containerId))
+        objectWillChange.send()
+        NotificationCenter.default.post(
+            name: .privateSpaceVisibilityDidChange,
+            object: nil,
+            userInfo: [
+                "containerId": containerId,
+                "enabled": enabled
+            ]
+        )
+    }
+
     private func invalidatePrivacyCache() {
         cacheLock.lock()
         privacySettingsCache.removeAll()
@@ -993,6 +1015,7 @@ class SettingsStore: ObservableObject {
         defaults.removeObject(forKey: keyForAutoClear(for: containerId))
         defaults.removeObject(forKey: keyForPrivacySettings(for: containerId))
         defaults.removeObject(forKey: keyForEnvironmentSettings(for: containerId))
+        defaults.removeObject(forKey: keyForShowInPrivateMode(for: containerId))
         objectWillChange.send()
     }
 

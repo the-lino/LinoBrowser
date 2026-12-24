@@ -96,7 +96,8 @@ final class WindowServicesHost: ObservableObject {
         self.tabManager = TabManager(
             modelContainer: container,
             modelContext: modelContext,
-            mediaController: media
+            mediaController: media,
+            isPrivateWindow: isPrivate
         )
         self.downloadManager = DownloadManager(
             modelContainer: container,
@@ -310,6 +311,52 @@ final class WindowServicesHost: ObservableObject {
                 self.tabManager.refreshPrivacySettings(for: containerId, reloadTabs: reloadTabs)
             }
         }
+        observe(.userscriptsChanged) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, let spaceID = note.userInfo?["spaceID"] as? UUID else { return }
+                self.tabManager.refreshUserscripts(for: spaceID)
+            }
+        }
+        observe(.userscriptMenuCommandTriggered) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let spaceID = note.userInfo?["spaceID"] as? UUID,
+                      let tabID = note.userInfo?["tabID"] as? UUID,
+                      let scriptID = note.userInfo?["scriptID"] as? UUID,
+                      let commandID = note.userInfo?["commandID"] as? String
+                else { return }
+                self.tabManager.triggerUserscriptMenuCommand(
+                    spaceID: spaceID,
+                    tabID: tabID,
+                    scriptID: scriptID,
+                    commandID: commandID
+                )
+            }
+        }
+        // Optional one-shot bookmarks HTML import via environment variable (preserves existing layout).
+        if let importPath = ProcessInfo.processInfo.environment["LINO_IMPORT_BOOKMARKS_HTML"],
+           !importPath.isEmpty,
+           FileManager.default.fileExists(atPath: importPath)
+        {
+            let targetName = ProcessInfo.processInfo.environment["LINO_IMPORT_SPACE_NAME"]
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let allContainers = (try? self.tabManager.modelContext.fetch(FetchDescriptor<TabContainer>())) ?? []
+                let targetContainer = allContainers.first {
+                    if let targetName, !targetName.isEmpty {
+                        return $0.name.caseInsensitiveCompare(targetName) == .orderedSame
+                    }
+                    return $0.id == self.tabManager.activeContainer?.id
+                } ?? self.tabManager.activeContainer
+                if let targetContainer {
+                    _ = try? PinnedBookmarksHTMLImporter.importFolders(
+                        from: URL(fileURLWithPath: importPath),
+                        into: targetContainer,
+                        modelContext: self.tabManager.modelContext
+                    )
+                }
+            }
+        }
         observe(.webInspectorSettingChanged) { [weak self] note in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -353,6 +400,39 @@ final class WindowServicesHost: ObservableObject {
                 }
             }
         }
+        observe(.clearSpaceCache) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                PrivacyService.clearCache(container) {
+                    DispatchQueue.main.async {
+                        ToastManager.shared.show(L10n.string("Cache cleared"), icon: .system("trash"))
+                    }
+                }
+            }
+        }
+        observe(.clearSpaceCookies) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                PrivacyService.clearCookies(container) {
+                    DispatchQueue.main.async {
+                        ToastManager.shared.show(L10n.string("Cookies cleared"), icon: .system("trash"))
+                    }
+                }
+            }
+        }
+        observe(.clearSpaceHistory) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                let containerId = container.id
+                let modelContainer = self.tabManager.modelContainer
+                if await HistoryManager.clearHistory(for: containerId, modelContainer: modelContainer) {
+                    ToastManager.shared.show(L10n.string("History cleared"), icon: .system("trash"))
+                }
+            }
+        }
         observe(.openDevTools) { [weak self] note in
             Task { @MainActor [weak self] in
                 guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
@@ -382,6 +462,13 @@ final class WindowServicesHost: ObservableObject {
                 guard let self else { return }
                 let preferredContainerId = note.userInfo?["preferredContainerId"] as? UUID
                 self.tabManager.reloadImportedContainers(selecting: preferredContainerId)
+            }
+        }
+        if privacyMode.isPrivate {
+            observe(.privateSpaceVisibilityDidChange) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.tabManager.syncPrivateSpacesFromPersistentStore()
+                }
             }
         }
     }

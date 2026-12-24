@@ -93,7 +93,8 @@ struct LauncherMain: View {
                 LauncherSuggestionsView(
                     text: $text,
                     suggestions: $viewModel.suggestions,
-                    focusedElement: $viewModel.focusedElement
+                    focusedElement: $viewModel.focusedElement,
+                    keyboardScrollToken: viewModel.keyboardScrollToken
                 )
                 // .animation(nil, value: viewModel.suggestions.count)
             }

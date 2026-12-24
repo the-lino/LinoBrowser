@@ -227,6 +227,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static var pagesByWebViewID: [ObjectIdentifier: WeakBrowserPageBox] = [:]
 
     weak var delegate: BrowserPageDelegate?
+    var ownerTabID: UUID?
 
     let processTimeZoneOverride: String?
     private let spaceID: UUID
@@ -284,6 +285,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var cachedChallengeSafePageUserScripts: [WKUserScript] = []
     private var cachedAutofillUserScript: WKUserScript?
     private var cachedPasskeyUserScript: WKUserScript?
+    private var cachedUserscripts: [WKUserScript] = []
     private var cachedAgentUserScripts: [WKUserScript] = []
     private var isChallengeResponseBypassActive = false
     private var lastAppliedChallengeBypass = false
@@ -377,6 +379,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
             let contentController = WKUserContentController()
             webConfiguration.userContentController = contentController
+
+            if #available(macOS 15.4, *) {
+                webConfiguration.webExtensionController = WebExtensionManager.shared.controller(
+                    for: profile.identifier,
+                    dataStore: profile.dataStore,
+                    isPrivate: profile.isPrivate
+                )
+            }
 
             let createdWebView = LinoWKWebView(frame: .zero, configuration: webConfiguration)
             createdWebView.handlesBackForwardSwipeGestures = configuration.allowsBackForwardNavigationGestures
@@ -618,6 +628,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             if hasRegisteredPasskeyHandler {
                 controller.removeScriptMessageHandler(
                     forName: PasskeyScriptBuilder.messageHandlerName,
+                    contentWorld: .page
+                )
+            }
+            if hasRegisteredUserscriptHandler {
+                controller.removeScriptMessageHandler(
+                    forName: UserscriptScriptBuilder.messageHandlerName,
                     contentWorld: .page
                 )
             }
@@ -959,6 +975,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             cachedPasskeyUserScript = SettingsStore.shared.passkeyInterceptionEnabled
                 ? PasskeyScriptBuilder.userScript(platformAvailable: LinoPasskeyAuthenticator.shared.isTouchIDAvailable)
                 : nil
+            cachedUserscripts = UserscriptScriptBuilder.buildUserScripts(
+                for: spaceID,
+                bridgeSecret: userscriptSecret
+            )
         }
 
         let nextFingerprint = isChallengeResponseBypassActive ? nil : nextAdvanced?.fingerprint
@@ -1001,6 +1021,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if !isChallengeResponseBypassActive {
             if let passkeyScript = cachedPasskeyUserScript {
                 contentController.addUserScript(passkeyScript)
+            }
+            for script in cachedUserscripts {
+                contentController.addUserScript(script)
             }
             if let advancedScripts = nextAdvanced?.scripts {
                 for script in advancedScripts {
@@ -1860,6 +1883,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func teardown() {
+        if #available(macOS 15.4, *), let ownerTabID {
+            WebExtensionManager.shared.unregisterTab(
+                tabID: ownerTabID,
+                spaceID: spaceID,
+                isPrivate: profile.isPrivate
+            )
+        }
         resolveNavigationWaiters(with: .failure(CancellationError()))
         pendingLoadRequest = nil
         pendingReload = false
@@ -1907,6 +1937,16 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     contentWorld: .page
                 )
                 hasRegisteredPasskeyHandler = false
+            }
+            if hasRegisteredUserscriptHandler {
+                controller.removeScriptMessageHandler(
+                    forName: UserscriptScriptBuilder.messageHandlerName,
+                    contentWorld: .page
+                )
+                hasRegisteredUserscriptHandler = false
+            }
+            if let ownerTabID {
+                UserscriptStore.shared.clearMenuCommands(for: ownerTabID)
             }
             if hasRegisteredAgentReadyHandler {
                 controller.removeScriptMessageHandler(
@@ -2022,6 +2062,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     static func isExternalAppURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
+            return false
+        }
+        if scheme == "webkit-extension" {
             return false
         }
         return !WKWebView.handlesURLScheme(scheme)
@@ -2460,6 +2503,49 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         deliverAutofillScriptMessage(message, replyHandler: replyHandler)
     }
 
+    func registerWithWebExtensionManager(tabID: UUID) {
+        self.ownerTabID = tabID
+        if #available(macOS 15.4, *) {
+            WebExtensionManager.shared.registerWebView(
+                webView,
+                tabID: tabID,
+                spaceID: spaceID,
+                isPrivate: profile.isPrivate
+            )
+        }
+    }
+
+    func refreshUserscripts() {
+        guard ownsUserContentController else { return }
+        rebuildUserScripts(
+            on: webView.configuration.userContentController,
+            targetURL: currentAdBlockURL,
+            forceRebuildStatic: true
+        )
+    }
+
+    func triggerUserscriptMenuCommand(scriptID: UUID, commandID: String) {
+        let js = UserscriptScriptBuilder.menuCommandTriggerJS(
+            secret: userscriptSecret,
+            scriptID: scriptID,
+            commandID: commandID
+        )
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    fileprivate func handleUserscriptScriptMessage(
+        _ message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        UserscriptBridgeHandler.handle(
+            body: message.body,
+            expectedSecret: userscriptSecret,
+            spaceID: spaceID,
+            tabID: ownerTabID,
+            replyHandler: replyHandler
+        )
+    }
+
     private func deliverAutofillScriptMessage(
         _ message: WKScriptMessage,
         replyHandler: @escaping @MainActor (Any?, String?) -> Void
@@ -2661,6 +2747,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         pendingLoadRequest = nil
         pendingReload = false
         isDOMReadyForCurrentNav = false
+        if let ownerTabID {
+            UserscriptStore.shared.clearMenuCommands(for: ownerTabID)
+        }
         if !isDownloadNavigation {
             originalURL = lastCommittedURL
             emitNavigationEvent(

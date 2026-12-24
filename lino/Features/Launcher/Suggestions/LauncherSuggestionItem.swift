@@ -21,7 +21,8 @@ struct LauncherSuggestionItem: View {
 
     private var shouldShowURL: Bool {
         guard let url = suggestion.url, let formatted = formattedURL else { return false }
-        if isAIChat || suggestion.type == .suggestedQuery || suggestion.type == .openedTab { return false }
+        if isAIChat || suggestion.type == .suggestedQuery { return false }
+        if suggestion.type == .openedTab && !suggestion.isBookmark { return false }
         let urlString = url.absoluteString
         if suggestion.title == urlString
             || suggestion.title.caseInsensitiveCompare(formatted) == .orderedSame

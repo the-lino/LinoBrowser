@@ -31,6 +31,9 @@ extension Notification.Name {
     // Cache and cookies
     static let clearCacheAndReload = Notification.Name("ClearCacheAndReload")
     static let clearCookiesAndReload = Notification.Name("ClearCookiesAndReload")
+    static let clearSpaceCache = Notification.Name("ClearSpaceCache")
+    static let clearSpaceCookies = Notification.Name("ClearSpaceCookies")
+    static let clearSpaceHistory = Notification.Name("ClearSpaceHistory")
     static let spacePrivacySettingsChanged = Notification.Name("SpacePrivacySettingsChanged")
     static let adBlockRulesDidUpdate = Notification.Name("AdBlockRulesDidUpdate")
     static let spaceEnvironmentSettingsChanged = Notification.Name("SpaceEnvironmentSettingsChanged")

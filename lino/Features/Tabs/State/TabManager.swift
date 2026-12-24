@@ -50,6 +50,7 @@ class TabManager: ObservableObject {
     let modelContainer: ModelContainer
     let modelContext: ModelContext
     let mediaController: MediaController
+    let isPrivateWindow: Bool
 
     var recentTabs: [Tab] {
         guard let container = activeContainer else { return [] }
@@ -118,12 +119,14 @@ class TabManager: ObservableObject {
         modelContext: ModelContext,
         mediaController: MediaController,
         tabSearchingService: TabSearchingProviding = TabSearchingService(),
-        startBackgroundMaintenance: Bool = true
+        startBackgroundMaintenance: Bool = true,
+        isPrivateWindow: Bool = false
     ) {
         self.modelContainer = modelContainer
         self.modelContext = modelContext
         self.mediaController = mediaController
         self.tabSearchingService = tabSearchingService
+        self.isPrivateWindow = isPrivateWindow
 
         initializeActiveContainerAndTab()
 
@@ -202,23 +205,129 @@ class TabManager: ObservableObject {
     }
 
     private func initializeActiveContainerAndTab() {
+        if isPrivateWindow {
+            syncPrivateSpacesFromPersistentStore()
+        }
+
         // Ensure containers are fetched
         let containers = fetchContainers()
 
-        // Get the last accessed container
+        // Get the last accessed container, but land on the initial Home/Search view (`activeTab = nil`)
+        // on fresh app launch instead of auto-opening the previous session's last tab.
         if let lastAccessedContainer = containers.first {
             activeContainer = lastAccessedContainer
-            // Get the last accessed tab from the active container
-            if let lastAccessedTab = lastAccessedContainer.tabs
-                .sorted(by: { ($0.lastAccessedAt ?? Date.distantPast) > ($1.lastAccessedAt ?? Date.distantPast) })
-                .first
-            {
-                activeTab = lastAccessedTab
-                activeTab?.maybeIsActive = true
-            }
+            activeTab = nil
         } else {
             let newContainer = createContainer()
             activeContainer = newContainer
+        }
+    }
+
+    /// Mirrors persistent Spaces that have `showInPrivateMode` enabled into this Private window's
+    /// in-memory `ModelContext` (preserving Space & bookmark IDs for folders/extensions, while keeping
+    /// all tabs, cookies, and history isolated and ephemeral).
+    func syncPrivateSpacesFromPersistentStore(persistentContainer: ModelContainer? = nil) {
+        guard isPrivateWindow else { return }
+        guard let sourceContainer = persistentContainer ?? (try? ModelConfiguration.createLinoContainer(isPrivate: false)) else {
+            return
+        }
+
+        let sourceContext = ModelContext(sourceContainer)
+        let sourceDescriptor = FetchDescriptor<TabContainer>(
+            sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)]
+        )
+        let persistentSpaces = (try? sourceContext.fetch(sourceDescriptor)) ?? []
+        let enabledSpaces = persistentSpaces.filter { SettingsStore.shared.showInPrivateMode(for: $0.id) }
+        let enabledIDs = Set(enabledSpaces.map(\.id))
+
+        let existing = fetchContainers()
+        var existingByID: [UUID: TabContainer] = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+
+        // Remove containers that are no longer enabled in Private mode (or empty fallback Default when real spaces exist).
+        for container in existing {
+            let isFallbackPlaceholder = !enabledIDs.contains(container.id)
+                && container.name == "Default"
+                && container.tabs.isEmpty
+            let wasMirroredNowDisabled = !enabledIDs.contains(container.id)
+                && persistentSpaces.contains(where: { $0.id == container.id })
+
+            if (isFallbackPlaceholder && !enabledSpaces.isEmpty) || wasMirroredNowDisabled {
+                if activeTab?.container.id == container.id {
+                    activeTab = nil
+                }
+                if activeContainer?.id == container.id {
+                    activeContainer = nil
+                }
+                for tab in Array(container.tabs) {
+                    if tab.isWebViewReady {
+                        tab.destroyWebView()
+                    }
+                    mediaController.removeSession(for: tab.id)
+                    modelContext.delete(tab)
+                }
+                BrowserEngine.shared.releasePrivateProfile(identifier: container.id)
+                modelContext.delete(container)
+                existingByID.removeValue(forKey: container.id)
+            }
+        }
+
+        // Insert mirrors for newly enabled persistent Spaces.
+        for source in enabledSpaces where existingByID[source.id] == nil {
+            let mirror = TabContainer(
+                id: source.id,
+                name: source.name,
+                emoji: source.emoji,
+                isEphemeral: source.isEphemeral
+            )
+            mirror.createdAt = source.createdAt
+            mirror.lastAccessedAt = source.lastAccessedAt
+            modelContext.insert(mirror)
+
+            let bookmarkTabs = source.tabs
+                .filter { $0.type == .fav || $0.type == .pinned }
+                .sorted { $0.order > $1.order }
+
+            for sourceTab in bookmarkTabs {
+                let targetURL = sourceTab.savedURL ?? sourceTab.url
+                let mirrorTab = Tab(
+                    id: sourceTab.id,
+                    url: targetURL,
+                    title: sourceTab.title,
+                    favicon: sourceTab.favicon,
+                    container: mirror,
+                    type: sourceTab.type,
+                    order: sourceTab.order,
+                    historyManager: defaultHistoryManager,
+                    downloadManager: defaultDownloadManager,
+                    tabManager: self,
+                    isPrivate: true
+                )
+                mirrorTab.savedURL = sourceTab.savedURL ?? targetURL
+                mirrorTab.faviconLocalFile = sourceTab.faviconLocalFile
+                mirrorTab.backgroundColorHex = sourceTab.backgroundColorHex
+                mirrorTab.createdAt = sourceTab.createdAt
+                mirrorTab.lastAccessedAt = sourceTab.lastAccessedAt
+                modelContext.insert(mirrorTab)
+            }
+
+            existingByID[mirror.id] = mirror
+        }
+
+        try? modelContext.save()
+        cachedContainers = nil
+
+        let updated = fetchContainers()
+        if updated.isEmpty {
+            let fallback = createContainer()
+            activeContainer = fallback
+            activeTab = nil
+        } else if let current = activeContainer,
+                  let refreshed = updated.first(where: { $0.id == current.id })
+        {
+            activeContainer = refreshed
+        } else {
+            activeContainer = updated.first
+            activeTab = nil
         }
     }
 
@@ -774,6 +883,9 @@ class TabManager: ObservableObject {
         if activeTab?.id == tab.id {
             return
         }
+        if isPrivateWindow {
+            tab.isPrivate = true
+        }
         let signpost = PerformanceSignposts.signposter.beginInterval("TabSwitch")
         defer { PerformanceSignposts.signposter.endInterval("TabSwitch", signpost) }
 
@@ -789,6 +901,13 @@ class TabManager: ObservableObject {
         activeTab?.maybeIsActive = false
         activeTab = tab
         activeTab?.maybeIsActive = true
+        if #available(macOS 15.4, *) {
+            WebExtensionManager.shared.activateTab(
+                tabID: tab.id,
+                spaceID: tab.container.id,
+                isPrivate: tab.isPrivate
+            )
+        }
         tab.lastAccessedAt = now
         if activeContainer?.id != tab.container.id {
             activeContainer = tab.container
@@ -1552,6 +1671,20 @@ class TabManager: ObservableObject {
         for tab in loadedTabs {
             tab.refreshBrowserPageForPrivacySettings(reloadAfterApplying: reloadTabs)
         }
+    }
+
+    func refreshUserscripts(for spaceID: UUID) {
+        guard let container = fetchContainer(id: spaceID) else { return }
+        for tab in container.tabs where tab.isWebViewReady {
+            tab.browserPage?.refreshUserscripts()
+        }
+    }
+
+    func triggerUserscriptMenuCommand(spaceID: UUID, tabID: UUID, scriptID: UUID, commandID: String) {
+        guard let container = fetchContainer(id: spaceID),
+              let tab = container.tabs.first(where: { $0.id == tabID })
+        else { return }
+        tab.browserPage?.triggerUserscriptMenuCommand(scriptID: scriptID, commandID: commandID)
     }
 
     func refreshAllPrivacySettings(reloadTabs: Bool = false) {

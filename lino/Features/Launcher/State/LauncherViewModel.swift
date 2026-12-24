@@ -6,6 +6,7 @@ class LauncherViewModel: ObservableObject {
 
     @Published var suggestions: [LauncherSuggestion] = []
     @Published var focusedElement: UUID = .init()
+    @Published var keyboardScrollToken: Int = 0
     @Published var inlineCompletion: InlineCompletion?
 
     /// Kept in sync with the view's text binding so closures can read current input.
@@ -131,7 +132,7 @@ class LauncherViewModel: ObservableObject {
             let histories = await historyManager.searchMatches(
                 trimmed,
                 activeContainerId: activeContainerId,
-                limit: 12
+                limit: Self.maxHistorySuggestions
             )
             guard !Task.isCancelled, self.autoSuggestionRequestID == requestID else { return }
             self.latestTabs = tabs
@@ -208,6 +209,7 @@ class LauncherViewModel: ObservableObject {
         let newIndex = (idx + offset + suggestions.count) % suggestions.count
         focusedElement = suggestions[newIndex].id
         hasUserMovedFocus = newIndex != 0
+        keyboardScrollToken &+= 1
     }
 
     // MARK: - Ranking & Assembly
@@ -419,6 +421,7 @@ class LauncherViewModel: ObservableObject {
                     url: tab.url,
                     faviconURL: tab.favicon,
                     faviconLocalFile: tab.faviconLocalFile,
+                    section: L10n.string("Bookmarks"),
                     action: {
                         if !tab.isWebViewReady {
                             tab.restoreTransientState(
@@ -518,6 +521,7 @@ class LauncherViewModel: ObservableObject {
                 id: LauncherSuggestion.stableID(namespace: "default-search", key: engineName),
                 type: .suggestedQuery,
                 title: "\(text) - \(engineName)",
+                section: L10n.string("Search"),
                 action: { [weak self] in self?.onSubmit?(nil) }
             )
         )
@@ -543,6 +547,7 @@ class LauncherViewModel: ObservableObject {
                     id: LauncherSuggestion.stableID(namespace: "autosuggest", key: searchSuggestion),
                     type: .suggestedQuery,
                     title: searchSuggestion,
+                    section: L10n.string("Search"),
                     action: { [weak self] in self?.onSubmit?(searchSuggestion) }
                 )
             )
@@ -612,6 +617,7 @@ class LauncherViewModel: ObservableObject {
                     url: history.url,
                     faviconURL: history.faviconURL,
                     faviconLocalFile: history.faviconLocalFile,
+                    section: L10n.string("History"),
                     action: {
                         if navigateCurrent {
                             tabManager.activeTab?.loadURL(history.url.absoluteString)

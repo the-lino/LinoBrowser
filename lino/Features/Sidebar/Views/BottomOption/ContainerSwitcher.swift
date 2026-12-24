@@ -7,6 +7,7 @@ struct ContainerSwitcher: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var tabManager: TabManager
     @EnvironmentObject var dialogManager: DialogManager
+    @EnvironmentObject var privacyMode: PrivacyMode
     @Query var containers: [TabContainer]
 
     @State private var hoveredContainer: UUID?
@@ -78,34 +79,36 @@ struct ContainerSwitcher: View {
             }
         }
         .contextMenu {
-            Button("Edit Container") {
-                dialogManager.show { id in
-                    EditContainerModal(
-                        container: container,
-                        dismiss: { dialogManager.dismiss(id: id) }
-                    )
-                    .environmentObject(tabManager)
+            if !privacyMode.isPrivate {
+                Button("Edit Container") {
+                    dialogManager.show { id in
+                        EditContainerModal(
+                            container: container,
+                            dismiss: { dialogManager.dismiss(id: id) }
+                        )
+                        .environmentObject(tabManager)
+                    }
                 }
-            }
-            Button("Duplicate Space") {
-                _ = tabManager.duplicateContainer(container)
-            }
-            Button("New Ephemeral Space") {
-                _ = tabManager.createContainer(name: L10n.string("Ephemeral"), emoji: "🕶️", isEphemeral: true)
-            }
-            Divider()
-            Button("Delete Container") {
-                dialogManager.confirm(
-                    title: L10n.format("Delete \"%@\"?", container.name),
-                    message: L10n.string("All tabs and history in this space will be permanently removed."),
-                    icon: .spaceCards,
-                    confirmLabel: L10n.string("Delete"),
-                    variant: .destructive
-                ) {
-                    tabManager.deleteContainer(container)
+                Button("Duplicate Space") {
+                    _ = tabManager.duplicateContainer(container)
                 }
+                Button("New Ephemeral Space") {
+                    _ = tabManager.createContainer(name: L10n.string("Ephemeral"), emoji: "🕶️", isEphemeral: true)
+                }
+                Divider()
+                Button("Delete Container") {
+                    dialogManager.confirm(
+                        title: L10n.format("Delete \"%@\"?", container.name),
+                        message: L10n.string("All tabs and history in this space will be permanently removed."),
+                        icon: .spaceCards,
+                        confirmLabel: L10n.string("Delete"),
+                        variant: .destructive
+                    ) {
+                        tabManager.deleteContainer(container)
+                    }
+                }
+                .disabled(containers.count == 1) // disabled to avoid crashes
             }
-            .disabled(containers.count == 1) // disabled to avoid crashes
         }
     }
 }

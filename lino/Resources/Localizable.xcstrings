@@ -2064,6 +2064,38 @@
         }
       }
     },
+    "Show in Private Browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Private Browsing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在无痕模式中显示"
+          }
+        }
+      }
+    },
+    "Display this space and its bookmarks in Private windows. Cookies, cache, and history stay isolated and temporary.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display this space and its bookmarks in Private windows. Cookies, cache, and history stay isolated and temporary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在无痕窗口中显示此空间及其收藏和固定书签，Cookie、缓存与浏览历史仍保持完全隔离且临时。"
+          }
+        }
+      }
+    },
     "Block third-party": {
       "localizations": {
         "en": {

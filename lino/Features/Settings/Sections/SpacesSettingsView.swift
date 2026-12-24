@@ -259,6 +259,15 @@ struct SpacesSettingsView: View {
     private func privacySettingsCard(for container: TabContainer) -> some View {
         SettingsCard(header: "Privacy") {
             SettingsToggleRow(
+                title: "Show in Private Browsing",
+                subtitle: "Display this space and its bookmarks in Private windows. Cookies, cache, and history stay isolated and temporary.",
+                isOn: Binding(
+                    get: { settings.showInPrivateMode(for: container.id) },
+                    set: { settings.setShowInPrivateMode($0, for: container.id) }
+                )
+            )
+
+            SettingsToggleRow(
                 title: "Block fingerprinting",
                 subtitle: "Reduces browser and device fingerprint surface for this space. This does not block cookies or other storage by itself.",
                 isOn: privacyBinding(for: container, keyPath: \.blockFingerprinting)

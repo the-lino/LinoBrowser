@@ -246,4 +246,79 @@ struct LauncherAutocompleteTests {
         #expect(ranked.count <= 12)
         #expect(elapsedMs < 250.0, "Expected 5k-entry ranking well under 250ms, took \(elapsedMs)ms")
     }
+
+    @Test func pinyinInitialsMatchChineseTitles() throws {
+        let zhihu = try makeHistory(url: "https://www.zhihu.com/", title: "知乎 - 有问题，就会有答案", visitCount: 5, secondsAgo: 30)
+        let bilibili = try makeHistory(url: "https://www.bilibili.com/", title: "哔哩哔哩", visitCount: 3, secondsAgo: 60)
+        let github = try makeHistory(url: "https://github.com/", title: "GitHub", visitCount: 8, secondsAgo: 10)
+
+        let zhMatches = LauncherSuggestionRanker.matchHistory([zhihu, bilibili, github], query: "zh")
+        #expect(zhMatches.map(\.urlString) == ["https://www.zhihu.com/"])
+
+        let fullPinyinMatches = LauncherSuggestionRanker.matchHistory([zhihu, bilibili, github], query: "zhihu")
+        #expect(fullPinyinMatches.map(\.urlString) == ["https://www.zhihu.com/"])
+
+        let blMatches = LauncherSuggestionRanker.matchHistory([zhihu, bilibili, github], query: "blbl")
+        #expect(blMatches.map(\.urlString) == ["https://www.bilibili.com/"])
+    }
+
+    @Test @MainActor func emptyQueryShowsAllBookmarksSortedByRecencyAndSearchGroupsCorrectly() async throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let container = TabContainer(name: "Test", emoji: "📚")
+        modelContext.insert(container)
+
+        let now = Date()
+        for idx in 0..<50 {
+            let url = try #require(URL(string: "https://bookmark-\(idx).example.com/"))
+            let tab = Tab(
+                url: url,
+                title: idx == 0 ? "知乎" : "Bookmark \(idx)",
+                container: container,
+                type: idx % 2 == 0 ? .pinned : .fav,
+                order: idx,
+                isPrivate: true
+            )
+            tab.lastAccessedAt = now.addingTimeInterval(Double(-idx * 60))
+            container.tabs.append(tab)
+        }
+        let normalTab = Tab(
+            url: try #require(URL(string: "https://normal.example.com/")),
+            title: "Normal Tab",
+            container: container,
+            type: .normal,
+            order: 100,
+            isPrivate: true
+        )
+        container.tabs.append(normalTab)
+
+        let historyManager = HistoryManager(modelContainer: modelContainer, modelContext: modelContext)
+        let downloadManager = DownloadManager(modelContainer: modelContainer, modelContext: modelContext)
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: MediaController()
+        )
+        tabManager.activeContainer = container
+        let vm = LauncherViewModel()
+        vm.configure(
+            tabManager: tabManager,
+            historyManager: historyManager,
+            downloadManager: downloadManager,
+            appState: AppState(),
+            privacyMode: PrivacyMode(isPrivate: true),
+            onSubmit: { _ in }
+        )
+
+        vm.searchHandler("")
+        #expect(vm.suggestions.count == 50)
+        #expect(vm.suggestions.first?.title == "知乎")
+        #expect(vm.suggestions.last?.title == "Bookmark 49")
+
+        vm.searchHandler("zh")
+        try await Task.sleep(nanoseconds: 150_000_000)
+        #expect(vm.suggestions.first?.title == "知乎")
+        #expect(vm.suggestions.first?.isBookmark == true)
+        #expect(vm.suggestions.last?.type == .suggestedQuery)
+    }
 }

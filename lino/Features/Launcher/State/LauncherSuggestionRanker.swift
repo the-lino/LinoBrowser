@@ -102,6 +102,88 @@ enum LauncherSuggestionRanker {
         "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "spm", "source"
     ]
 
+    private static let pinyinCacheLock = NSLock()
+    private static var pinyinCache: [String: (initials: String, full: String)] = [:]
+    private static let maxPinyinCacheEntries = 4096
+
+    // MARK: - Pinyin Indexing (CJK titles)
+
+    static func containsCJK(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x4E00 ... 0x9FFF).contains(v)
+                || (0x3400 ... 0x4DBF).contains(v)
+                || (0x20000 ... 0x2A6DF).contains(v)
+                || (0xF900 ... 0xFAFF).contains(v)
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func isASCIIAlnumQuery(_ token: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        return token.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (0x30 ... 0x39).contains(v)
+                || (0x41 ... 0x5A).contains(v)
+                || (0x61 ... 0x7A).contains(v)
+        }
+    }
+
+    static func pinyinIndex(for text: String) -> (initials: String, full: String)? {
+        guard !text.isEmpty, containsCJK(text) else { return nil }
+
+        pinyinCacheLock.lock()
+        if let cached = pinyinCache[text] {
+            pinyinCacheLock.unlock()
+            return cached
+        }
+        pinyinCacheLock.unlock()
+
+        let mutable = NSMutableString(string: text)
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripCombiningMarks, false)
+        let latin = (mutable as String).lowercased()
+
+        var initials = ""
+        var full = ""
+        var atWordStart = true
+        for scalar in latin.unicodeScalars {
+            let v = scalar.value
+            let isAlnum = (0x30 ... 0x39).contains(v) || (0x61 ... 0x7A).contains(v)
+            if isAlnum {
+                full.unicodeScalars.append(scalar)
+                if atWordStart {
+                    initials.unicodeScalars.append(scalar)
+                    atWordStart = false
+                }
+            } else {
+                atWordStart = true
+            }
+        }
+
+        let entry = (initials: initials, full: full)
+        pinyinCacheLock.lock()
+        if pinyinCache.count >= maxPinyinCacheEntries {
+            pinyinCache.removeAll(keepingCapacity: true)
+        }
+        pinyinCache[text] = entry
+        pinyinCacheLock.unlock()
+        return entry
+    }
+
+    static func pinyinMatchScore(title: String, token: String) -> Double {
+        guard isASCIIAlnumQuery(token), let index = pinyinIndex(for: title) else { return 0 }
+        if index.initials == token { return 145 }
+        if index.initials.hasPrefix(token) { return 130 }
+        if index.full.hasPrefix(token) { return 120 }
+        if index.initials.contains(token) { return 95 }
+        if index.full.contains(token) { return 70 }
+        return 0
+    }
+
     // MARK: - URL Normalization & Display
 
     static func strippedHost(for url: URL) -> String {

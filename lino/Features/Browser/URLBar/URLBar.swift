@@ -218,6 +218,12 @@ struct URLBar: View {
                     foregroundColor: btnFg
                 )
 
+                URLBarExtensionsButton(
+                    spaceID: tab.container.id,
+                    isPrivate: tab.isPrivate,
+                    foregroundColor: btnFg
+                )
+
                 URLBarMenuButton(
                     tab: tab,
                     foregroundColor: btnFg,

@@ -273,6 +273,29 @@ enum KeyboardShortcuts {
         )
     }
 
+    // MARK: - Clear Data
+
+    enum ClearData {
+        static let clearCache = KeyboardShortcutDefinition(
+            id: "clearData.clearCache",
+            name: "Clear Cache",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .init("e"), modifiers: [.command, .option, .shift])
+        )
+        static let clearCookies = KeyboardShortcutDefinition(
+            id: "clearData.clearCookies",
+            name: "Clear Cookies",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .init("k"), modifiers: [.command, .option, .shift])
+        )
+        static let clearHistory = KeyboardShortcutDefinition(
+            id: "clearData.clearHistory",
+            name: "Clear History",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .delete, modifiers: [.command, .shift])
+        )
+    }
+
     // MARK: - App
 
     enum App {
@@ -336,6 +359,9 @@ enum KeyboardShortcuts {
 
         // Developer
         Developer.toggleDevTools, Developer.reloadIgnoringCache,
+
+        // Clear Data
+        ClearData.clearCache, ClearData.clearCookies, ClearData.clearHistory,
 
         // App
         App.quit, App.hide, App.preferences, App.toggleSidebar, App.toggleToolbar

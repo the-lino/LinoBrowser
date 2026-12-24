@@ -208,6 +208,10 @@ struct TabItem: View, Equatable {
     let onClose: () -> Void
     let onDuplicate: () -> Void
     let onMoveToContainer: (TabContainer) -> Void
+    var pinnedFolders: [PinnedFolder] = []
+    var currentFolderID: UUID? = nil
+    var onMoveToFolder: ((UUID?) -> Void)? = nil
+    var onCreateFolderWithTab: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
@@ -236,7 +240,11 @@ struct TabItem: View, Equatable {
         onClose: @escaping () -> Void,
         onDuplicate: @escaping () -> Void,
         onMoveToContainer: @escaping (TabContainer) -> Void,
-        availableContainers: [TabContainer]
+        availableContainers: [TabContainer],
+        pinnedFolders: [PinnedFolder] = [],
+        currentFolderID: UUID? = nil,
+        onMoveToFolder: ((UUID?) -> Void)? = nil,
+        onCreateFolderWithTab: (() -> Void)? = nil
     ) {
         self.tab = tab
         self.isSelected = isSelected
@@ -251,6 +259,10 @@ struct TabItem: View, Equatable {
         self.onDuplicate = onDuplicate
         self.onMoveToContainer = onMoveToContainer
         self.availableContainers = availableContainers
+        self.pinnedFolders = pinnedFolders
+        self.currentFolderID = currentFolderID
+        self.onMoveToFolder = onMoveToFolder
+        self.onCreateFolderWithTab = onCreateFolderWithTab
         self.tabID = tab.id
         self.tabTitleText = tab.title
         self.tabFavicon = tab.favicon
@@ -274,6 +286,8 @@ struct TabItem: View, Equatable {
             && lhs.isDragging == rhs.isDragging
             && lhs.isAgentActive == rhs.isAgentActive
             && lhs.availableContainers.count == rhs.availableContainers.count
+            && lhs.pinnedFolders == rhs.pinnedFolders
+            && lhs.currentFolderID == rhs.currentFolderID
     }
 
     var body: some View {
@@ -395,6 +409,38 @@ struct TabItem: View, Equatable {
             Label("Duplicate Tab", systemImage: "doc.on.doc")
         }
         .disabled(!tab.isWebViewReady)
+
+        if tab.type == .pinned, let onMoveToFolder {
+            Menu {
+                ForEach(pinnedFolders) { folder in
+                    Button(action: { onMoveToFolder(folder.id) }) {
+                        if currentFolderID == folder.id {
+                            Label(folder.name, systemImage: "checkmark")
+                        } else {
+                            Label(folder.name, systemImage: "folder")
+                        }
+                    }
+                }
+                if currentFolderID != nil {
+                    if !pinnedFolders.isEmpty {
+                        Divider()
+                    }
+                    Button(action: { onMoveToFolder(nil) }) {
+                        Label("Remove from Folder", systemImage: "folder.badge.minus")
+                    }
+                }
+                if let onCreateFolderWithTab {
+                    if !pinnedFolders.isEmpty || currentFolderID != nil {
+                        Divider()
+                    }
+                    Button(action: onCreateFolderWithTab) {
+                        Label("New Folder...", systemImage: "folder.badge.plus")
+                    }
+                }
+            } label: {
+                Label("Move to Folder", systemImage: "folder")
+            }
+        }
 
         Divider()
 

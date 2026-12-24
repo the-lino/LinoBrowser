@@ -16,58 +16,64 @@ struct ContainerView: View {
         let grouped = partitionedTabs
         VStack(alignment: .leading, spacing: 16) {
             SidebarURLDisplaySlot()
-            if !privacyMode.isPrivate {
-                FavTabsGrid(
-                    tabs: grouped.favorites,
-                    draggedItem: $draggedItem,
-                    dragCoordinator: dragCoordinator,
-                    onDrag: dragTab,
-                    selectedContainerId: selectedContainer,
-                    onSelect: selectTab,
-                    onFavoriteToggle: toggleFavorite,
-                    onClose: removeTab,
-                    onDuplicate: duplicateTab,
-                    onMoveToContainer: moveTab
-                )
-            } else {
-                VStack(alignment: .center, spacing: 8) {
-                    Text("Private Browsing")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.primary)
-
-                    Text("Your activity is not being saved")
-                        .font(.subheadline)
+            if privacyMode.isPrivate {
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.secondary)
+                    Text("Private Browsing")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Spacer()
+                    if container.name != "Default" {
+                        HStack(spacing: 4) {
+                            Text(container.emoji)
+                                .font(.system(size: 11))
+                            Text(container.name)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.gray.opacity(0.1))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.gray.opacity(0.12))
                 )
-                .padding(.horizontal)
             }
+
+            FavTabsGrid(
+                tabs: grouped.favorites,
+                draggedItem: $draggedItem,
+                dragCoordinator: dragCoordinator,
+                onDrag: dragTab,
+                selectedContainerId: selectedContainer,
+                onSelect: selectTab,
+                onFavoriteToggle: toggleFavorite,
+                onClose: removeTab,
+                onDuplicate: duplicateTab,
+                onMoveToContainer: moveTab
+            )
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    if !privacyMode.isPrivate {
-                        PinnedTabsList(
-                            tabs: grouped.pinned,
-                            draggedItem: $draggedItem,
-                            scrollGate: scrollGate,
-                            dragCoordinator: dragCoordinator,
-                            onDrag: dragTab,
-                            onSelect: selectTab,
-                            onPinToggle: togglePin,
-                            onFavoriteToggle: toggleFavorite,
-                            onClose: removeTab,
-                            onDuplicate: duplicateTab,
-                            onMoveToContainer: moveTab,
-                            containers: containers
-                        )
-                        Divider()
-                    }
+                    PinnedTabsList(
+                        tabs: grouped.pinned,
+                        draggedItem: $draggedItem,
+                        scrollGate: scrollGate,
+                        dragCoordinator: dragCoordinator,
+                        onDrag: dragTab,
+                        onSelect: selectTab,
+                        onPinToggle: togglePin,
+                        onFavoriteToggle: toggleFavorite,
+                        onClose: removeTab,
+                        onDuplicate: duplicateTab,
+                        onMoveToContainer: moveTab,
+                        containers: containers
+                    )
+                    Divider()
                     NormalTabsList(
                         tabs: grouped.normal,
                         draggedItem: $draggedItem,

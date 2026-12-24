@@ -130,6 +130,23 @@ struct LinoCommands: Commands {
 
             Divider()
 
+            Button("Clear Cache") {
+                NotificationCenter.default.post(name: .clearSpaceCache, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.ClearData.clearCache.keyboardShortcut)
+
+            Button("Clear Cookies") {
+                NotificationCenter.default.post(name: .clearSpaceCookies, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.ClearData.clearCookies.keyboardShortcut)
+
+            Button("Clear History") {
+                NotificationCenter.default.post(name: .clearSpaceHistory, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.ClearData.clearHistory.keyboardShortcut)
+
+            Divider()
+
             Button("Back") {
                 NotificationCenter.default.post(name: .goBack, object: NSApp.keyWindow)
             }
