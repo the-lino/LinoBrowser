@@ -159,14 +159,14 @@ struct GeneralSettingsView: View {
                     .foregroundStyle(theme.foreground.opacity(0.75))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Lino Browser")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(theme.foreground)
 
                         Text(getAppVersion())
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(theme.mutedForeground)
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(theme.mutedForeground.opacity(0.7))
                     }
 
                     Text("Fast, secure, and beautiful browser built for macOS")
@@ -206,6 +206,6 @@ struct GeneralSettingsView: View {
     private func getAppVersion() -> String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? L10n.string("Unknown")
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? L10n.string("Unknown")
-        return "v\(version) (\(build))"
+        return "\(version) (\(build))"
     }
 }

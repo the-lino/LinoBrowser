@@ -2391,7 +2391,7 @@ struct LinoTests {
             url: URL(string: "https://example.com")!,
             title: "Example",
             container: container,
-            type: .normal,
+            type: .pinned,
             order: 2,
             isPrivate: true
         )
@@ -2402,7 +2402,7 @@ struct LinoTests {
         #expect(matched.map { $0.id } == [exact.id, older.id])
 
         let emptyMatched = service.search("   ", activeContainer: container, modelContext: modelContext)
-        #expect(emptyMatched.count == 3)
+        #expect(emptyMatched.map { $0.id } == [unrelated.id])
     }
 
     @Test @MainActor func sidebarWidthUpdatesDoNotEmitObjectWillChange() {
