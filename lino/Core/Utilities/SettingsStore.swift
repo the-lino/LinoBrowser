@@ -249,6 +249,9 @@ class SettingsStore: ObservableObject {
     private let legacyDefaultAgentSpaceIDKey = "settings.agent.defaultSpaceID"
     private let webInspectorEnabledKey = "settings.developer.webInspectorEnabled"
     private let hasCompletedOnboardingKey = "settings.onboarding.completed"
+    private let showSpaceTabCountKey = "settings.sidebar.showSpaceTabCount"
+    private let spaceOrderKey = "settings.sidebar.spaceOrder"
+    private let hapticFeedbackEnabledKey = "settings.general.hapticFeedbackEnabled"
 
     // MARK: - Per-Container
 
@@ -475,6 +478,24 @@ class SettingsStore: ObservableObject {
         }
     }
 
+    @Published var showSpaceTabCount: Bool {
+        didSet {
+            defaults.set(showSpaceTabCount, forKey: showSpaceTabCountKey)
+        }
+    }
+
+    @Published var spaceOrder: [UUID] {
+        didSet {
+            defaults.set(spaceOrder.map(\.uuidString), forKey: spaceOrderKey)
+        }
+    }
+
+    @Published var hapticFeedbackEnabled: Bool {
+        didSet {
+            defaults.set(hapticFeedbackEnabled, forKey: hapticFeedbackEnabledKey)
+        }
+    }
+
     var hasStoredOnboardingFlag: Bool {
         defaults.object(forKey: hasCompletedOnboardingKey) != nil
     }
@@ -482,6 +503,9 @@ class SettingsStore: ObservableObject {
     init() {
         autoUpdateEnabled = defaults.object(forKey: autoUpdateKey) as? Bool ?? true
         hasCompletedOnboarding = defaults.bool(forKey: hasCompletedOnboardingKey)
+        showSpaceTabCount = defaults.object(forKey: showSpaceTabCountKey) as? Bool ?? true
+        spaceOrder = (defaults.stringArray(forKey: spaceOrderKey) ?? []).compactMap(UUID.init(uuidString:))
+        hapticFeedbackEnabled = defaults.object(forKey: hapticFeedbackEnabledKey) as? Bool ?? true
         let defaultWebInspectorEnabled = false
         webInspectorEnabled = defaults.object(forKey: webInspectorEnabledKey) as? Bool ?? defaultWebInspectorEnabled
         blockThirdPartyTrackers = defaults.object(forKey: trackingThirdPartyKey) as? Bool ?? true
@@ -1242,6 +1266,61 @@ class SettingsStore: ObservableObject {
         }
         alwaysActiveDomains.append(host)
         return true
+    }
+
+    // MARK: - Space Ordering
+
+    static func sortedContainers(_ containers: [TabContainer], order: [UUID]) -> [TabContainer] {
+        guard !order.isEmpty else {
+            return containers.sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        }
+
+        var indexByID: [UUID: Int] = [:]
+        indexByID.reserveCapacity(order.count)
+        for (idx, id) in order.enumerated() where indexByID[id] == nil {
+            indexByID[id] = idx
+        }
+
+        return containers.sorted { lhs, rhs in
+            let leftIndex = indexByID[lhs.id]
+            let rightIndex = indexByID[rhs.id]
+            switch (leftIndex, rightIndex) {
+            case (let l?, let r?):
+                return l < r
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        }
+    }
+
+    func sortedContainers(_ containers: [TabContainer]) -> [TabContainer] {
+        Self.sortedContainers(containers, order: spaceOrder)
+    }
+
+    func reorderContainers(_ containers: [TabContainer], moving sourceID: UUID, to destinationID: UUID) {
+        guard sourceID != destinationID else { return }
+        var orderedIDs = sortedContainers(containers).map(\.id)
+        guard let fromIndex = orderedIDs.firstIndex(of: sourceID),
+              let toIndex = orderedIDs.firstIndex(of: destinationID),
+              fromIndex != toIndex
+        else { return }
+
+        let moved = orderedIDs.remove(at: fromIndex)
+        orderedIDs.insert(moved, at: toIndex)
+        spaceOrder = orderedIDs
+    }
+
+    func removeContainerFromOrder(_ containerID: UUID) {
+        guard spaceOrder.contains(containerID) else { return }
+        spaceOrder.removeAll { $0 == containerID }
     }
 
     // MARK: - Page Zoom

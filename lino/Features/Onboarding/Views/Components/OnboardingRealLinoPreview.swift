@@ -642,7 +642,7 @@ struct OnboardingRealLinoPreview: View {
                     .frame(width: 28, height: 28)
                     .opacity(isSpacesStep ? 0.45 : 1.0)
 
-                ContainerSwitcher { selected in
+                ContainerSwitcher(allowsReordering: false) { selected in
                     withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.28)) {
                         sandbox.tabManager.activateContainer(selected, activateLastAccessedTab: false)
                         if let idx = sandbox.containers.firstIndex(where: { $0.id == selected.id }) {

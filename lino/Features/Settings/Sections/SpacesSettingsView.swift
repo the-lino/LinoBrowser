@@ -9,9 +9,13 @@ struct SpacesSettingsView: View {
         case history(UUID)
     }
 
-    @Query var containers: [TabContainer]
+    @Query var rawContainers: [TabContainer]
 
     @ObservedObject private var settings = SettingsStore.shared
+
+    private var containers: [TabContainer] {
+        settings.sortedContainers(rawContainers)
+    }
     @ObservedObject private var adBlockEngine = AdBlockEngine.shared
     @State private var searchService = SearchEngineService()
     @State private var selectedContainerId: UUID?

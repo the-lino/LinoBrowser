@@ -107,6 +107,16 @@ struct GeneralSettingsView: View {
                     title: "Auto Picture-in-Picture on tab switch",
                     isOn: $settings.autoPiPEnabled
                 )
+
+                SettingsToggleRow(
+                    title: "Show open tab count in Space switcher",
+                    isOn: $settings.showSpaceTabCount
+                )
+
+                SettingsToggleRow(
+                    title: "Haptic feedback",
+                    isOn: $settings.hapticFeedbackEnabled
+                )
             }
 
             alwaysActiveSitesSection
