@@ -1,0 +1,109 @@
+---
+import { copy, type Locale } from '../i18n/content';
+import { withBase } from '../lib/paths';
+import { getPagePath } from '../lib/seo';
+import type { ReleaseInfo } from '../lib/release';
+
+interface Props {
+  locale: Locale;
+  release: ReleaseInfo;
+}
+
+const { locale, release } = Astro.props;
+const t = copy[locale];
+const a = t.agentPage;
+---
+
+<div class="page-shell">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{t.nav.pageLabels.agent}</span>
+  </nav>
+
+  <header class="page-header">
+    <p class="page-eyebrow mono">{a.eyebrow}</p>
+    <h1 class="page-title">{a.title}</h1>
+    <p class="page-lead">{a.lead}</p>
+    <div class="page-actions">
+      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
+        {t.hero.primaryCta}
+      </a>
+      <a class="quiet-link mono" href={withBase('/SKILL.md')}>
+        {a.skillLinkLabel}
+      </a>
+      <a class="quiet-link mono" href={withBase('/llms-full.txt')}>
+        {a.llmsLinkLabel}
+      </a>
+    </div>
+  </header>
+
+  <section class="prose-section">
+    <h2>{a.whyHeading}</h2>
+    <div class="quiet-points">
+      {a.whyPoints.map((point) => (
+        <div class="quiet-point">
+          <h3 class="quiet-point__title">{point.title}</h3>
+          <p class="quiet-point__body">{point.body}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="prose-section" id="setup">
+    <h2>{a.setupHeading}</h2>
+    <p>{a.setupLead}</p>
+    <div class="inline-cmd inline-cmd--wide">
+      <pre role="region" aria-label={a.setupHeading} tabindex="0"><code id="agent-setup-cmd">{a.setupCmd}</code></pre>
+      <button
+        type="button"
+        class="copy-btn"
+        data-copy-btn
+        data-copy-target="agent-setup-cmd"
+        data-copy-idle={t.features.copyLabel}
+        data-copy-done={t.features.copiedLabel}
+      >
+        {t.features.copyLabel}
+      </button>
+    </div>
+  </section>
+
+  <section class="prose-section" id="mcp">
+    <h2>{a.mcpHeading}</h2>
+    <p>{a.mcpLead}</p>
+    <div class="inline-cmd inline-cmd--wide">
+      <pre role="region" aria-label={a.mcpHeading} tabindex="0"><code id="agent-mcp-json">{a.mcpConfig}</code></pre>
+      <button
+        type="button"
+        class="copy-btn"
+        data-copy-btn
+        data-copy-target="agent-mcp-json"
+        data-copy-idle={t.features.copyLabel}
+        data-copy-done={t.features.copiedLabel}
+      >
+        {t.features.copyLabel}
+      </button>
+    </div>
+  </section>
+
+  <section class="prose-section" id="commands">
+    <h2>{a.commandsHeading}</h2>
+    <ul class="cmd-list">
+      {a.commands.map((item) => (
+        <li>
+          <code>{item.cmd}</code>
+          <span>{item.desc}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="prose-section" id="security">
+    <h2>{a.securityHeading}</h2>
+    <ul class="prose-list">
+      {a.securityPoints.map((point) => (
+        <li>{point}</li>
+      ))}
+    </ul>
+  </section>
+</div>

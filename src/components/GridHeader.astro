@@ -1,23 +1,34 @@
 ---
-import { copy, type Locale } from '../i18n/content';
+import { copy, type Locale, type PageKey } from '../i18n/content';
 import { withBase } from '../lib/paths';
+import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
 
 interface Props {
   locale: Locale;
+  page: PageKey;
   release: ReleaseInfo;
 }
 
-const { locale, release } = Astro.props;
+const { locale, page, release } = Astro.props;
 const t = copy[locale];
 
-const homeHref = locale === 'zh' ? withBase('/zh/') : withBase('/');
-const langSwitchHref = locale === 'zh' ? withBase('/') : withBase('/zh/');
+const homeHref = getPagePath(locale, 'home');
+const altLocale: Locale = locale === 'zh' ? 'en' : 'zh';
+const langSwitchHref = getPagePath(altLocale, page);
+
+const navItems: { key: Exclude<PageKey, 'home'>; label: string }[] = [
+  { key: 'docs', label: t.nav.docs },
+  { key: 'agent', label: t.nav.agent },
+  { key: 'compare', label: t.nav.compare },
+  { key: 'changelog', label: t.nav.changelog },
+  { key: 'faq', label: t.nav.faq },
+];
 ---
 
 <header class="site-header">
   <nav class="header-shell" aria-label={t.nav.ariaLabel}>
-    <a class="brand-link" href={homeHref}>
+    <a class="brand-link" href={homeHref} aria-current={page === 'home' ? 'page' : undefined}>
       <img
         class="brand-arrow"
         src={withBase('/assets/lino-arrow.svg')}
@@ -26,15 +37,37 @@ const langSwitchHref = locale === 'zh' ? withBase('/') : withBase('/zh/');
         height="22"
         aria-hidden="true"
       />
-      <span>Lino</span>
+      <span>{t.brandName}</span>
     </a>
 
     <div class="header-right">
-      <a class="nav-link" href="#features">{t.nav.features}</a>
+      <div class="header-links">
+        {navItems.map((item) => (
+          <a
+            class="nav-link"
+            href={getPagePath(locale, item.key)}
+            aria-current={page === item.key ? 'page' : undefined}
+          >
+            {item.label}
+          </a>
+        ))}
+      </div>
 
-      <a class="nav-link mono" href={langSwitchHref} hreflang={locale === 'zh' ? 'en' : 'zh-Hans'}>
+      <a class="nav-link mono" href={langSwitchHref} hreflang={altLocale === 'zh' ? 'zh-Hans' : 'en'}>
         {t.nav.langSwitchLabel}
       </a>
+
+      <button
+        type="button"
+        class="mobile-menu-btn"
+        popovertarget="mobile-nav"
+        popovertargetaction="toggle"
+        aria-label={locale === 'zh' ? '打开页面菜单' : 'Open navigation menu'}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      </button>
 
       <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -44,4 +77,18 @@ const langSwitchHref = locale === 'zh' ? withBase('/') : withBase('/zh/');
       </a>
     </div>
   </nav>
+
+  <div id="mobile-nav" class="mobile-nav-popover" popover="auto">
+    <nav aria-label={locale === 'zh' ? '移动菜单' : 'Mobile'}>
+      {navItems.map((item) => (
+        <a
+          class="mobile-nav-link"
+          href={getPagePath(locale, item.key)}
+          aria-current={page === item.key ? 'page' : undefined}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+  </div>
 </header>

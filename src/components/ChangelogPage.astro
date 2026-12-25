@@ -1,0 +1,62 @@
+---
+import { copy, LINKS, type Locale } from '../i18n/content';
+import { withBase } from '../lib/paths';
+import { getPagePath } from '../lib/seo';
+import type { ReleaseInfo } from '../lib/release';
+
+interface Props {
+  locale: Locale;
+  release: ReleaseInfo;
+}
+
+const { locale, release } = Astro.props;
+const t = copy[locale];
+const c = t.changelogPage;
+---
+
+<div class="page-shell">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{t.nav.pageLabels.changelog}</span>
+  </nav>
+
+  <header class="page-header">
+    <p class="page-eyebrow mono">{c.eyebrow} · {release.tag}</p>
+    <h1 class="page-title">{c.title}</h1>
+    <p class="page-lead">{c.lead}</p>
+    <div class="page-actions">
+      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
+        {t.hero.primaryCta}
+      </a>
+      <a class="quiet-link" href={LINKS.releases} target="_blank" rel="noreferrer">
+        {c.githubReleasesLabel}
+      </a>
+      <a class="quiet-link mono" href={withBase('/rss.xml')}>
+        {c.rssLabel}
+      </a>
+    </div>
+  </header>
+
+  <div class="changelog-list">
+    {c.entries.map((entry) => (
+      <article class="changelog-entry" id={entry.tag}>
+        <div class="changelog-entry__head">
+          <h2>Lino Browser {entry.version}</h2>
+          <time class="changelog-entry__meta mono" datetime={entry.date}>
+            {entry.tag} · {entry.date}
+          </time>
+        </div>
+        <p class="changelog-entry__summary">{entry.summary}</p>
+        <ul class="changelog-items">
+          {entry.items.map((item) => (
+            <li>
+              <strong>{item.title}</strong>
+              <span>{item.body}</span>
+            </li>
+          ))}
+        </ul>
+      </article>
+    ))}
+  </div>
+</div>

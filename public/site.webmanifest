@@ -1,0 +1,21 @@
+{
+  "name": "Lino Browser",
+  "short_name": "Lino",
+  "description": "Standalone open-source native macOS WebKit browser with isolated Spaces, per-space sing-box proxies, built-in ad blocking, userscripts, and local AI agent CLI & MCP.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#0f0e0e",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/assets/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    }
+  ]
+}

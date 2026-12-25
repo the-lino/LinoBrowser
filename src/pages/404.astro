@@ -2,19 +2,33 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="robots" content="noindex" />
-    <title>404 — Lino</title>
+    <title>404 — Lino Browser</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <style>body{margin:0;background:#09090b;color:#fafafa;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif}main{max-width:640px;margin:0 auto;padding:96px 24px}a{color:#fafafa}.mono{font-family:ui-monospace,Menlo,monospace;color:#a1a1aa}</style>
+    <style>
+      body{margin:0;background:#0f0e0e;color:#fafafa;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;line-height:1.6}
+      main{max-width:640px;margin:0 auto;padding:96px 24px}
+      a{color:#fafafa;text-underline-offset:3px}
+      .mono{font-family:ui-monospace,Menlo,monospace;color:#a1a1aa}
+      .links{display:flex;flex-wrap:wrap;gap:12px 18px;margin-top:24px}
+    </style>
   </head>
   <body>
     <main>
       <p class="mono">404</p>
       <h1>Page not found</h1>
-      <p>This page doesn't exist. 页面不存在。</p>
-      <p><a href="/">Home</a> · <a href="/zh/">中文首页</a></p>
+      <p>This page doesn't exist on Lino Browser (thelino.org). 页面不存在。</p>
+      <nav class="links" aria-label="Recovery">
+        <a href="/">Home</a>
+        <a href="/docs/">Docs</a>
+        <a href="/agent/">AI Agent</a>
+        <a href="/compare/">Compare</a>
+        <a href="/faq/">FAQ</a>
+        <a href="/zh/">中文首页</a>
+        <a href="/llms.txt">llms.txt</a>
+      </nav>
     </main>
   </body>
 </html>

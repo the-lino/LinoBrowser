@@ -1,4 +1,45 @@
+# Lino Browser (https://thelino.org)
+# Standalone native macOS WebKit browser — open to search engines and AI agents.
+# Machine-readable docs: https://thelino.org/llms.txt
+# Full single-file reference: https://thelino.org/llms-full.txt
+
 User-agent: *
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Baiduspider
 Allow: /
 
 Sitemap: https://thelino.org/sitemap.xml

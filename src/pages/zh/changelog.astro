@@ -1,0 +1,11 @@
+---
+import Base from '../../layouts/Base.astro';
+import ChangelogPage from '../../components/ChangelogPage.astro';
+import { getLatestRelease } from '../../lib/release';
+
+const release = await getLatestRelease();
+---
+
+<Base locale="zh" page="changelog" release={release}>
+  <ChangelogPage locale="zh" release={release} />
+</Base>

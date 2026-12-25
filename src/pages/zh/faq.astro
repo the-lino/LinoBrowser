@@ -1,0 +1,11 @@
+---
+import Base from '../../layouts/Base.astro';
+import FaqPage from '../../components/FaqPage.astro';
+import { getLatestRelease } from '../../lib/release';
+
+const release = await getLatestRelease();
+---
+
+<Base locale="zh" page="faq" release={release}>
+  <FaqPage locale="zh" release={release} />
+</Base>

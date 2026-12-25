@@ -6,6 +6,6 @@ import { getLatestRelease } from '../lib/release';
 const release = await getLatestRelease();
 ---
 
-<Base locale="en" release={release}>
+<Base locale="en" page="home" release={release}>
   <LandingPage locale="en" release={release} />
 </Base>

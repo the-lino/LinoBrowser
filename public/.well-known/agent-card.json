@@ -1,0 +1,38 @@
+{
+  "name": "Lino Browser",
+  "description": "Official site for Lino Browser — a standalone, free, open-source native macOS WebKit desktop web browser with isolated Spaces, per-space sing-box proxies, built-in AdGuard/EasyList ad blocking, per-space userscripts, and built-in lino-agent v2.2 CLI & stdio MCP.",
+  "url": "https://thelino.org/",
+  "documentationUrl": "https://thelino.org/docs/",
+  "provider": {
+    "organization": "Lino Browser",
+    "url": "https://github.com/the-lino/LinoBrowser"
+  },
+  "version": "1.5.0",
+  "capabilities": {
+    "llmsTxt": "https://thelino.org/llms.txt",
+    "llmsFullTxt": "https://thelino.org/llms-full.txt",
+    "markdownMirrors": true,
+    "agentSkill": "https://thelino.org/SKILL.md",
+    "releaseFeedJson": "https://thelino.org/release.json",
+    "rssFeed": "https://thelino.org/rss.xml",
+    "searchEndpoint": "https://thelino.org/.well-known/search?q={query}"
+  },
+  "markdownPages": {
+    "en": {
+      "home": "https://thelino.org/index.md",
+      "docs": "https://thelino.org/docs.md",
+      "agent": "https://thelino.org/agent.md",
+      "compare": "https://thelino.org/compare.md",
+      "changelog": "https://thelino.org/changelog.md",
+      "faq": "https://thelino.org/faq.md"
+    },
+    "zh-Hans": {
+      "home": "https://thelino.org/zh/index.md",
+      "docs": "https://thelino.org/zh/docs.md",
+      "agent": "https://thelino.org/zh/agent.md",
+      "compare": "https://thelino.org/zh/compare.md",
+      "changelog": "https://thelino.org/zh/changelog.md",
+      "faq": "https://thelino.org/zh/faq.md"
+    }
+  }
+}

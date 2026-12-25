@@ -171,11 +171,41 @@
       return;
     }
 
+    let rafId = 0;
+    let isVisible = true;
+
     const tick = () => {
+      if (!isVisible || document.hidden) {
+        rafId = 0;
+        return;
+      }
       renderFrame((performance.now() - start) / 1000);
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+
+    const syncPlayback = () => {
+      if (isVisible && !document.hidden) {
+        if (!rafId) rafId = requestAnimationFrame(tick);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    document.addEventListener('visibilitychange', syncPlayback);
+
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          isVisible = entries.some((entry) => entry.isIntersecting);
+          syncPlayback();
+        },
+        { rootMargin: '120px' },
+      );
+      observer.observe(canvas);
+    }
+
+    syncPlayback();
   }
 
   function initFilmNoise() {

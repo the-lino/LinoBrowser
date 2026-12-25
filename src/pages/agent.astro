@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro';
+import AgentPage from '../components/AgentPage.astro';
+import { getLatestRelease } from '../lib/release';
+
+const release = await getLatestRelease();
+---
+
+<Base locale="en" page="agent" release={release}>
+  <AgentPage locale="en" release={release} />
+</Base>

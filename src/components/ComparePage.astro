@@ -1,0 +1,87 @@
+---
+import { copy, type Locale } from '../i18n/content';
+import { getPagePath } from '../lib/seo';
+import type { ReleaseInfo } from '../lib/release';
+
+interface Props {
+  locale: Locale;
+  release: ReleaseInfo;
+}
+
+const { locale, release } = Astro.props;
+const t = copy[locale];
+const c = t.comparePage;
+---
+
+<div class="page-shell">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{t.nav.pageLabels.compare}</span>
+  </nav>
+
+  <header class="page-header">
+    <p class="page-eyebrow mono">{c.eyebrow}</p>
+    <h1 class="page-title">{c.title}</h1>
+    <p class="page-lead">{c.lead}</p>
+    <div class="page-actions">
+      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
+        {t.hero.primaryCta}
+      </a>
+      <a class="quiet-link" href={getPagePath(locale, 'docs')}>
+        {t.nav.pageLabels.docs}
+      </a>
+      <a class="quiet-link" href={getPagePath(locale, 'agent')}>
+        {t.nav.pageLabels.agent}
+      </a>
+    </div>
+  </header>
+
+  <div class="table-scroll">
+    <table class="data-table">
+      <caption>{c.tableCaption}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{c.columns.feature}</th>
+          <th scope="col" class="is-highlight">{c.columns.lino}</th>
+          <th scope="col">{c.columns.safari}</th>
+          <th scope="col">{c.columns.arc}</th>
+          <th scope="col">{c.columns.orion}</th>
+          <th scope="col">{c.columns.chrome}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {c.rows.map((row) => (
+          <tr>
+            <th scope="row">{row.feature}</th>
+            <td class="is-highlight">{row.lino}</td>
+            <td>{row.safari}</td>
+            <td>{row.arc}</td>
+            <td>{row.orion}</td>
+            <td>{row.chrome}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <section class="split-guidance">
+    <div class="guidance-card">
+      <h2>{c.chooseLinoHeading}</h2>
+      <ul class="prose-list">
+        {c.chooseLino.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    </div>
+
+    <div class="guidance-card">
+      <h2>{c.chooseOtherHeading}</h2>
+      <ul class="prose-list">
+        {c.chooseOther.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    </div>
+  </section>
+</div>

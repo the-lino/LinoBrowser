@@ -1,6 +1,6 @@
 # Lino Browser Website (`website` branch)
 
-Bilingual (`/` English, `/zh/` 简体中文) static official site for [Lino Browser](https://github.com/the-lino/LinoBrowser), built with Astro 5.
+Bilingual (`/` English, `/zh/` 简体中文) static official site for [Lino Browser](https://thelino.org) ([GitHub](https://github.com/the-lino/LinoBrowser)), built with Astro 5 and deployed via Cloudflare Pages.
 
 ## Development
 
@@ -17,10 +17,16 @@ pnpm dev
 
 Optional build environment variables:
 
-- `SITE_URL` — Canonical site origin (default: `https://the-lino.github.io`)
+- `SITE_URL` — Canonical site origin (default: `https://thelino.org`)
 - `BASE_PATH` — URL base path (default: `/`)
 - `GITHUB_TOKEN` — Optional token for higher GitHub API rate limits during build
 - `SKIP_RELEASE_FETCH=1` — Skip build-time GitHub API lookup and use fallback release metadata
+
+## Pages & AI-Agent Endpoints
+
+- Bilingual HTML pages (`/` and `/zh/`): Home, `/docs/`, `/agent/`, `/compare/`, `/changelog/`, `/faq/`
+- Dynamic `/sitemap.xml` (with bidirectional `hreflang`) and `/rss.xml`
+- AI-agent endpoints: `/llms.txt`, `/llms-full.txt`, `/SKILL.md`, `/release.json`, `/.well-known/agent-card.json`, and clean `.md` mirrors for every EN/ZH page (`/<page>.md`, `/zh/<page>.md`)
 
 ## Automatic Release Sync
 

@@ -23,17 +23,31 @@ const t = copy[locale];
             height="24"
             aria-hidden="true"
           />
-          <span>Lino</span>
+          <span>{t.brandName}</span>
         </div>
         <p class="footer-desc">{t.footer.description}</p>
+        <p class="footer-disambiguation">{t.footer.disambiguation}</p>
       </div>
 
-      <div class="footer-links">
-        {t.footer.links.map((link) => (
-          <a href={link.href} target="_blank" rel="noreferrer">
-            {link.label}
-          </a>
-        ))}
+      <div class="footer-link-groups">
+        <div class="footer-links">
+          {t.footer.productLinks.map((link) => (
+            <a href={withBase(link.href)}>
+              {link.label}
+            </a>
+          ))}
+        </div>
+        <div class="footer-links footer-links--secondary">
+          {t.footer.resourceLinks.map((link) => (
+            <a
+              href={link.external ? link.href : withBase(link.href)}
+              target={link.external ? '_blank' : undefined}
+              rel={link.external ? 'noreferrer' : undefined}
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
       </div>
     </div>
 

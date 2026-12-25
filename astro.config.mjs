@@ -1,6 +1,6 @@
 import { defineConfig } from 'astro/config';
 
-const site = process.env.SITE_URL || 'https://the-lino.github.io';
+const site = process.env.SITE_URL || 'https://thelino.org';
 const rawBase = process.env.BASE_PATH || '/';
 const base = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
 

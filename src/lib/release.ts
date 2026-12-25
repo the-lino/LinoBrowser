@@ -20,14 +20,14 @@ export interface ReleaseInfo {
 }
 
 export const FALLBACK_RELEASE: ReleaseInfo = {
-  tag: 'v1.4.0',
-  version: '1.4.0',
-  publishedAt: '2026-12-22',
-  releaseUrl: 'https://github.com/the-lino/LinoBrowser/releases/tag/v1.4.0',
-  armDmgUrl: 'https://github.com/the-lino/LinoBrowser/releases/download/v1.4.0/Lino-Browser-1.4.0.dmg',
-  intelDmgUrl: 'https://github.com/the-lino/LinoBrowser/releases/download/v1.4.0/Lino-Browser-1.4.0-intel.dmg',
-  armFilename: 'Lino-Browser-1.4.0.dmg',
-  intelFilename: 'Lino-Browser-1.4.0-intel.dmg',
+  tag: 'v1.5.0',
+  version: '1.5.0',
+  publishedAt: '2026-12-24',
+  releaseUrl: 'https://github.com/the-lino/LinoBrowser/releases/tag/v1.5.0',
+  armDmgUrl: 'https://github.com/the-lino/LinoBrowser/releases/download/v1.5.0/Lino-Browser-1.5.0.dmg',
+  intelDmgUrl: 'https://github.com/the-lino/LinoBrowser/releases/download/v1.5.0/Lino-Browser-1.5.0-intel.dmg',
+  armFilename: 'Lino-Browser-1.5.0.dmg',
+  intelFilename: 'Lino-Browser-1.5.0-intel.dmg',
   stars: 51,
   source: 'fallback',
 };

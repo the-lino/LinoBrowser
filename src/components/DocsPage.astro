@@ -1,0 +1,89 @@
+---
+import { copy, type Locale } from '../i18n/content';
+import { getPagePath } from '../lib/seo';
+import type { ReleaseInfo } from '../lib/release';
+
+interface Props {
+  locale: Locale;
+  release: ReleaseInfo;
+}
+
+const { locale, release } = Astro.props;
+const t = copy[locale];
+const d = t.docsPage;
+---
+
+<div class="page-shell">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{t.nav.pageLabels.docs}</span>
+  </nav>
+
+  <header class="page-header">
+    <p class="page-eyebrow mono">{d.eyebrow} · {release.tag}</p>
+    <h1 class="page-title">{d.title}</h1>
+    <p class="page-lead">{d.lead}</p>
+    <div class="page-actions">
+      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
+        {t.hero.primaryCta}
+      </a>
+      <a class="quiet-link" href={release.intelDmgUrl} data-release-intel-href>
+        {t.hero.intelLink}
+      </a>
+      <a class="quiet-link" href={getPagePath(locale, 'agent')}>
+        {t.nav.pageLabels.agent}
+      </a>
+    </div>
+  </header>
+
+  <section class="steps-grid" aria-label={d.sections[0].title}>
+    {d.installSteps.map((step, i) => (
+      <div class="step-card">
+        <span class="step-card__num mono">0{i + 1}</span>
+        <h2 class="step-card__title">{step.title}</h2>
+        <p class="step-card__body">{step.body}</p>
+      </div>
+    ))}
+  </section>
+
+  <div class="docs-grid">
+    <aside class="docs-toc" aria-label={d.tocLabel}>
+      <p class="docs-toc__label mono">{d.tocLabel}</p>
+      <ul>
+        {d.sections.map((section) => (
+          <li><a href={`#${section.id}`}>{section.title}</a></li>
+        ))}
+      </ul>
+    </aside>
+
+    <article class="docs-body">
+      {d.sections.map((section) => (
+        <section class="prose-section" id={section.id}>
+          <h2>{section.title}</h2>
+          {section.paragraphs.map((p) => <p>{p}</p>)}
+          {section.bullets && (
+            <ul class="prose-list">
+              {section.bullets.map((b) => <li>{b}</li>)}
+            </ul>
+          )}
+          {section.code && (
+            <div class="inline-cmd inline-cmd--wide">
+              <pre role="region" aria-label={section.code.label} tabindex="0"><code id={section.code.id}>{section.code.content}</code></pre>
+              <button
+                type="button"
+                class="copy-btn"
+                data-copy-btn
+                data-copy-target={section.code.id}
+                data-copy-idle={t.features.copyLabel}
+                data-copy-done={t.features.copiedLabel}
+              >
+                {t.features.copyLabel}
+              </button>
+            </div>
+          )}
+        </section>
+      ))}
+    </article>
+  </div>
+</div>

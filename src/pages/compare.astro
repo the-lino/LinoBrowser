@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro';
+import ComparePage from '../components/ComparePage.astro';
+import { getLatestRelease } from '../lib/release';
+
+const release = await getLatestRelease();
+---
+
+<Base locale="en" page="compare" release={release}>
+  <ComparePage locale="en" release={release} />
+</Base>
