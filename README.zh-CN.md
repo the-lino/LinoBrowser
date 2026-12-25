@@ -3,6 +3,12 @@
   <h1>Lino Browser</h1>
   <p>面向 macOS 的原生 WebKit 浏览器。</p>
   <p>
+    <a href="https://thelino.org/zh/">官方网站</a>
+    ·
+    <a href="https://thelino.org/zh/docs/">文档</a>
+    ·
+    <a href="https://thelino.org/zh/agent/">AI Agent (MCP)</a>
+    ·
     <a href="README.md">English</a>
     ·
     <a href="README.zh-CN.md">简体中文</a>
@@ -21,6 +27,7 @@
 
 Lino Browser 是一款使用 SwiftUI、AppKit 和 WebKit 构建的 macOS 浏览器。项目目标是提供原生、低干扰的浏览体验，不额外堆叠不必要的产品功能。
 
+- 官网：[Lino Browser（thelino.org）](https://thelino.org)
 - 下载：[最新正式版（DMG）](https://github.com/the-lino/LinoBrowser/releases/latest)
 - 仓库：[the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
 - 组织：[the-lino](https://github.com/the-lino)

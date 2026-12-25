@@ -3,6 +3,12 @@
   <h1>Lino Browser</h1>
   <p>Fast, native WebKit browser for macOS.</p>
   <p>
+    <a href="https://thelino.org">Website</a>
+    ·
+    <a href="https://thelino.org/docs/">Docs</a>
+    ·
+    <a href="https://thelino.org/agent/">AI Agent (MCP)</a>
+    ·
     <a href="README.md">English</a>
     ·
     <a href="README.zh-CN.md">简体中文</a>
@@ -21,6 +27,7 @@
 
 Lino Browser is a macOS browser built with SwiftUI, AppKit, and WebKit. The project aims for a native, low-friction browsing experience without layering on unnecessary product surface area.
 
+- Website: [Lino Browser (thelino.org)](https://thelino.org)
 - Download: [Latest Release (DMG)](https://github.com/the-lino/LinoBrowser/releases/latest)
 - Repository: [the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
 - Organization: [the-lino](https://github.com/the-lino)
