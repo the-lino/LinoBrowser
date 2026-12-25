@@ -19,12 +19,17 @@ final class BrowserPageHostView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.isOpaque = true
         // Disable automatic subview resizing so window/sidebar resizes only relayout the active visible WKWebView.
         autoresizesSubviews = false
     }
 
     func updateAppearance(isDark: Bool) {
         currentIsDarkAppearance = isDark
+        let bgColor = isDark
+            ? NSColor(srgbRed: 15.0 / 255.0, green: 14.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        layer?.backgroundColor = bgColor.cgColor
         for weakPage in mountedPagesByViewID.values {
             weakPage.value?.applyUnderPageBackgroundColor(isDark: isDark)
         }
@@ -51,6 +56,7 @@ final class BrowserPageHostView: NSView {
 
     func host(page newPage: BrowserPage?, keepPreviousCompositing: Bool = false) {
         if let newPage {
+            newPage.resumePageIfNeeded()
             mountedPagesByViewID[ObjectIdentifier(newPage.contentView)] = WeakBrowserPage(newPage)
             if let currentIsDarkAppearance {
                 newPage.applyUnderPageBackgroundColor(isDark: currentIsDarkAppearance)
@@ -129,15 +135,18 @@ final class BrowserPageHostView: NSView {
             }
         }
 
+        var frameChanged = false
         if bounds.width > 0, bounds.height > 0, newContentView.frame != bounds {
             newContentView.frame = bounds
+            frameChanged = true
         }
         newContentView.isHidden = false
         hostedContentView = newContentView
 
-        needsLayout = true
-        newContentView.needsLayout = true
-        newContentView.needsDisplay = true
+        if frameChanged {
+            needsLayout = true
+            newContentView.needsLayout = true
+        }
 
         if shouldRestoreFirstResponder {
             window?.makeFirstResponder(newContentView)
@@ -243,6 +252,7 @@ final class BackgroundMediaHostView: NSView {
             }
             contentView.wantsLayer = true
             contentView.autoresizingMask = []
+            contentView.isHidden = false
             if contentView.superview !== self {
                 if contentView.superview != nil {
                     contentView.removeFromSuperview()

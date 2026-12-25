@@ -1,8 +1,11 @@
 import AppKit
 @testable import Lino
+import SwiftData
+import SwiftUI
 import Testing
 import WebKit
 
+@Suite(.serialized)
 @MainActor
 struct BrowserPageHostViewTests {
     @Test func attachingFirstContentViewAddsSubview() {
@@ -175,11 +178,13 @@ struct BrowserPageHostViewTests {
         #expect(preview.hitTest(NSPoint(x: 16, y: 12)) == nil)
         #expect(preview.subviews.isEmpty)
         #expect(preview.isShowingPill == false)
+        #expect(preview.isHidden == true)
 
         preview.update(text: "https://example.com/article")
         #expect(preview.hitTest(NSPoint(x: 16, y: 12)) == nil)
         #expect(preview.subviews.isEmpty)
         #expect(preview.isShowingPill == true)
+        #expect(preview.isHidden == false)
         #expect(preview.pillLayer.opacity == 1.0)
 
         preview.update(text: nil)
@@ -227,15 +232,18 @@ struct BrowserPageHostViewTests {
         let navScript = LinoBrowserScripts.userScripts().first(where: { $0.name == "lino-navigation" })
         #expect(navScript != nil)
         let source = navScript?.source ?? ""
-        #expect(source.contains("hoverProbeTimer"))
+        // Link hover is handled natively by WebKit `_webView:mouseDidMoveOverElement:withFlags:userInfo:`;
+        // keep JS completely free of global mouseover/mouseout/wheel listeners and attach scroll lazily.
         #expect(!source.contains("hoverRafId"))
+        #expect(!source.contains("addEventListener('mouseover'"))
+        #expect(!source.contains("addEventListener('mouseout'"))
+        #expect(!source.contains("addEventListener('wheel'"))
+        #expect(source.contains("ensureScrollListener()"))
         #expect(source.contains("notifyChange(true, 250)"))
         #expect(source.contains("pendingReplaceStateOnly"))
         #expect(source.contains("pruneDisconnectedMedia()"))
         #expect(source.contains("scheduleRemovalCheck(true)"))
-        // Capture-phase `scroll` avoids global `wheel` listeners that trigger WebKit updateEventRegions rounded-rect math.
         #expect(source.contains("addEventListener('scroll'"))
-        #expect(!source.contains("addEventListener('wheel'"))
     }
 
     @Test func browserPageAppliesSafariParityAndRenderingPerformancePreferences() {
@@ -251,11 +259,21 @@ struct BrowserPageHostViewTests {
         let prefs = webView?.configuration.preferences
         #expect(prefs != nil)
         if let prefs {
-            let getter = NSSelectorFromString("_hiddenPageDOMTimerThrottlingAutoIncreases")
-            if let method = class_getInstanceMethod(type(of: prefs), getter) {
+            let checkBoolPref: (String) -> Bool? = { name in
+                let sel = NSSelectorFromString(name)
+                guard let method = class_getInstanceMethod(type(of: prefs), sel) else { return nil }
                 typealias BoolGetter = @convention(c) (AnyObject, Selector) -> Bool
                 let fn = unsafeBitCast(method_getImplementation(method), to: BoolGetter.self)
-                #expect(fn(prefs, getter) == true)
+                return fn(prefs, sel)
+            }
+            if let value = checkBoolPref("_hiddenPageDOMTimerThrottlingAutoIncreases") {
+                #expect(value == true)
+            }
+            if let value = checkBoolPref("_pageVisibilityBasedProcessSuppressionEnabled") {
+                #expect(value == true)
+            }
+            if let value = checkBoolPref("_invisibleMediaAutoplayNotPermitted") {
+                #expect(value == true)
             }
             let featuresSel = NSSelectorFromString("_features")
             let isEnabledSel = NSSelectorFromString("_isEnabledForFeature:")
@@ -278,6 +296,9 @@ struct BrowserPageHostViewTests {
                 #expect(states["LayerBasedSVGEngineEnabled"] == false)
                 #expect(states["AcceleratedCompositingForFixedPositionEnabled"] == true)
                 #expect(states["ThreadedTimeBasedAnimationsEnabled"] == true)
+                #expect(states["RequestIdleCallbackEnabled"] == true)
+                #expect(states["EventHandlerDrivenSmoothKeyboardScrollingEnabled"] == true)
+                #expect(states["IsAccessibilityIsolatedTreeEnabled"] == true)
             }
         }
     }
@@ -293,6 +314,95 @@ struct BrowserPageHostViewTests {
         #expect((cfg.value(forKey: "suspendsWebProcessesAggressivelyOnMemoryPressure") as? Bool) == true)
         #expect((cfg.value(forKey: "processSwapsOnNavigation") as? Bool) == true)
         #expect((cfg.value(forKey: "usesWebProcessCache") as? Bool) == false)
+        #expect((cfg.value(forKey: "prewarmsProcessesAutomatically") as? Bool) == true)
+    }
+
+    @Test func browserPageDeepFreezesResumesWithoutReloadAndTearsDownSafely() async throws {
+        let host = makeHost()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: [],
+            privacySettings: SpacePrivacySettings()
+        )
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+
+        let webView = try #require(page.contentView as? WKWebView)
+        host.host(page: page)
+        webView.loadHTMLString(
+            "<!doctype html><html><body><script>window.__linoFrozenCheck = 123;</script>ok</body></html>",
+            baseURL: URL(string: "https://example.com")
+        )
+        var ready = false
+        for _ in 0..<80 {
+            if let val = try? await webView.evaluateJavaScript("window.__linoFrozenCheck") as? Int, val == 123 {
+                ready = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try #require(ready)
+
+        // While attached to window, freezing is declined.
+        #expect(page.freezePageIfEligible() == false)
+        #expect(page.freezeState == .active)
+
+        // Detach from window and deep-freeze.
+        host.host(page: nil)
+        #expect(webView.window == nil)
+
+        let freezeResult: Bool = await withCheckedContinuation { continuation in
+            let started = page.freezePageIfEligible { success in
+                continuation.resume(returning: success)
+            }
+            if !started {
+                continuation.resume(returning: false)
+            }
+        }
+        #expect(freezeResult == true)
+        #expect(page.freezeState == .frozen)
+
+        // Calling evaluateJavaScript on a frozen page resumes cleanly without CRASH_IF_SUSPENDED
+        // and preserves live JS/DOM state with zero reload.
+        let preserved: Int? = await withCheckedContinuation { continuation in
+            page.evaluateJavaScript("window.__linoFrozenCheck") { value, _ in
+                continuation.resume(returning: value as? Int)
+            }
+        }
+        #expect(preserved == 123)
+        #expect(page.freezeState == .active)
+
+        // Freeze a second time and verify direct teardown from .frozen closes cleanly without crashing.
+        let frozenAgain: Bool = await withCheckedContinuation { continuation in
+            let started = page.freezePageIfEligible { success in
+                continuation.resume(returning: success)
+            }
+            if !started {
+                continuation.resume(returning: false)
+            }
+        }
+        #expect(frozenAgain == true)
+        #expect(page.freezeState == .frozen)
+
+        page.teardown()
+        #expect(page.freezeState == .active)
+        let isClosedSel = NSSelectorFromString("_isClosed")
+        if let method = class_getInstanceMethod(type(of: webView), isClosedSel) {
+            typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
+            let isClosed = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
+            #expect(isClosed(webView, isClosedSel) == true)
+        }
     }
 
     @Test func mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks() async throws {
@@ -391,6 +501,811 @@ struct BrowserPageHostViewTests {
         #expect(clicks == 6)
         #expect(hovered == 1)
         #expect(maxDt < 300)
+    }
+
+    @Test func measureGlobalBrowserSmoothnessBaseline() async throws {
+        // 1. Static script payload weight (every iframe vs main frame)
+        let passkeyBytes = PasskeyScriptBuilder.buildScriptSource(platformAvailable: true).utf8.count
+        let autofillLoaderBytes = DuckDuckGoAutofillScriptBuilder.buildLoaderScript(secret: "bench-secret").utf8.count
+        let navScripts = LinoBrowserScripts.userScripts()
+        let mainFrameScriptsBytes = navScripts.reduce(0) { $0 + $1.source.utf8.count }
+
+        // 2. Live BrowserPage with full default Lino configuration (same as real browsing tab)
+        let spaceID = UUID()
+        let profile = BrowserEngineProfile(identifier: spaceID, isPrivate: false)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: navScripts,
+            privacySettings: SpacePrivacySettings(),
+            environmentSettings: SpaceEnvironmentSettings()
+        )
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+        let webView = try #require(page.contentView as? WKWebView)
+
+        // Check WebKit capabilities on live BrowserPage
+        let prefs = webView.configuration.preferences
+        let featuresSel = NSSelectorFromString("_features")
+        let isEnabledSel = NSSelectorFromString("_isEnabledForFeature:")
+        var featureMap: [String: Bool] = [:]
+        if WKPreferences.responds(to: featuresSel),
+           let features = WKPreferences.perform(featuresSel)?.takeUnretainedValue() as? [AnyObject],
+           let method = class_getInstanceMethod(type(of: prefs), isEnabledSel)
+        {
+            typealias FeatureGetter = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+            let isEnabled = unsafeBitCast(method_getImplementation(method), to: FeatureGetter.self)
+            let keySel = NSSelectorFromString("key")
+            for feature in features {
+                if feature.responds(to: keySel),
+                   let key = feature.perform(keySel)?.takeUnretainedValue() as? String
+                {
+                    featureMap[key] = isEnabled(prefs, isEnabledSel, feature)
+                }
+            }
+        }
+        let incTimeoutSel = NSSelectorFromString("_incrementalRenderingSuppressionTimeout")
+        var incTimeout: Double = -1
+        if let method = class_getInstanceMethod(type(of: webView.configuration), incTimeoutSel) {
+            typealias DoubleGetter = @convention(c) (AnyObject, Selector) -> Double
+            incTimeout = unsafeBitCast(method_getImplementation(method), to: DoubleGetter.self)(webView.configuration, incTimeoutSel)
+        }
+
+        // Load rich page and measure:
+        // (a) native requestIdleCallback availability
+        // (b) Function.prototype.toString native integrity (unpatched check via .name & prototype)
+        // (c) 20-iframe creation + document_start/end time (mirrors Speedometer 3.1)
+        // (d) DOM + querySelectorAll + style-recalc + mouseover/mouseout sweep
+        // (e) SPA title/replaceState favicon DOM scan count
+        let html = """
+        <!doctype html><html><head>
+        <meta name="theme-color" content="#1e293b">
+        <link rel="icon" href="https://example.com/favicon.png" sizes="32x32">
+        <title>Bench Page</title>
+        </head><body>
+        <div id="root"></div>
+        <script>
+        (function() {
+            // Instrument querySelectorAll to count favicon/media/input scans during SPA updates
+            window.__qsaCount = 0;
+            window.__faviconQsaCount = 0;
+            const origQSA = Document.prototype.querySelectorAll;
+            Document.prototype.querySelectorAll = function(sel) {
+                window.__qsaCount++;
+                if (typeof sel === 'string' && sel.indexOf('icon') !== -1) window.__faviconQsaCount++;
+                return origQSA.apply(this, arguments);
+            };
+            const root = document.getElementById('root');
+            const frag = document.createDocumentFragment();
+            for (let i = 0; i < 600; i++) {
+                const row = document.createElement('div');
+                row.className = 'row-' + (i % 10);
+                const a = document.createElement('a');
+                a.href = 'https://example.com/item/' + i;
+                a.textContent = 'Item ' + i;
+                row.appendChild(a);
+                frag.appendChild(row);
+            }
+            root.appendChild(frag);
+            window.__benchReady = true;
+        })();
+        </script></body></html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/bench")!)
+        var ready = false
+        for _ in 0..<100 {
+            if let ok = try? await webView.evaluateJavaScript("window.__benchReady === true") as? Bool, ok {
+                ready = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try #require(ready)
+        // Wait for atDocumentEnd scripts to settle
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        let metrics = try await webView.callAsyncJavaScript("""
+            const hasRIC = typeof window.requestIdleCallback === 'function';
+            // Check whether Function.prototype.toString was monkey-patched (a native builtin has no own prototype & native call speed)
+            const t0ToString = performance.now();
+            let toStringLen = 0;
+            const sampleFn = Array.prototype.map;
+            for (let i = 0; i < 20000; i++) {
+                toStringLen += Function.prototype.toString.call(sampleFn).length;
+            }
+            const toString20kMs = performance.now() - t0ToString;
+
+            // Measure 20-iframe creation & load (same-origin https)
+            const t0Iframes = performance.now();
+            await Promise.all(Array.from({ length: 20 }, (_, i) => new Promise((resolve) => {
+                const f = document.createElement('iframe');
+                f.style.display = 'none';
+                f.srcdoc = '<!doctype html><html><body><div>frame ' + i + '</div></body></html>';
+                f.onload = () => resolve();
+                document.body.appendChild(f);
+            })));
+            const iframes20Ms = performance.now() - t0Iframes;
+
+            // Measure 1000 mouseover + mouseout element transitions (simulating cursor sweep across dense UI)
+            const rows = document.querySelectorAll('#root > div');
+            const t0Mouse = performance.now();
+            for (let i = 0; i < 500; i++) {
+                const a = rows[i % rows.length];
+                const b = rows[(i + 1) % rows.length];
+                a.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: b }));
+                b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: a }));
+            }
+            const mouseSweepMs = performance.now() - t0Mouse;
+
+            // Measure SPA title + replaceState storm (20 updates) favicon QSA count
+            const qsaBefore = window.__faviconQsaCount;
+            for (let i = 0; i < 20; i++) {
+                document.title = 'Bench Page ' + i;
+                history.replaceState(null, '', '/bench/' + i);
+            }
+            await new Promise((r) => setTimeout(r, 350));
+            const faviconQsaAfterStorm = window.__faviconQsaCount - qsaBefore;
+
+            return {
+                hasRIC,
+                toString20kMs,
+                toStringLen,
+                iframes20Ms,
+                mouseSweepMs,
+                faviconQsaAfterStorm
+            };
+        """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+
+        // 3. Measure Space Isolation script overhead (iframe.contentWindow x 5000 + fetch headers)
+        var isoSettings = SpaceEnvironmentSettings.defaultSettings(for: UUID())
+        isoSettings.isIsolationEnabled = true
+        isoSettings.languageMode = .custom(["en-US", "en"])
+        isoSettings.timezoneMode = .custom("America/New_York")
+        let isoSource = BrowserEnvironmentScriptBuilder.buildScriptSource(for: isoSettings, fingerprintSeed: 0x12345678, nativeTimeZoneApplied: true)
+        let isoCfg = WKWebViewConfiguration()
+        isoCfg.userContentController.addUserScript(WKUserScript(source: isoSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        let isoWV = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: isoCfg)
+        isoWV.loadHTMLString("<!doctype html><html><body><iframe id='f'></iframe></body></html>", baseURL: URL(string: "https://example.com/")!)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let isoMetrics = try await isoWV.callAsyncJavaScript("""
+            const f = document.getElementById('f');
+            const t0 = performance.now();
+            let acc = 0;
+            for (let i = 0; i < 3000; i++) {
+                if (f.contentWindow) acc++;
+            }
+            const contentWindow3kMs = performance.now() - t0;
+            return { contentWindow3kMs, acc };
+        """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+
+        // 4. Measure Userscript navigation hot-path (200 navigations with 3 enabled userscripts)
+        let tmpUSDir = FileManager.default.temporaryDirectory.appendingPathComponent("lino-bench-us-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpUSDir) }
+        let usStore = UserscriptStore(baseDirectory: tmpUSDir)
+        let usSpaceID = UUID()
+        for i in 0..<3 {
+            let src = """
+            // ==UserScript==
+            // @name Bench Script \(i)
+            // @match https://example.com/*
+            // @grant GM_getValue
+            // @grant GM_setValue
+            // ==/UserScript==
+            console.log('bench \(i)');
+            """ + String(repeating: "// padding line to simulate realistic userscript size\n", count: 200)
+            let draft = await usStore.prepareInstall(source: src, fetchRequires: false)
+            _ = try usStore.commitInstall(draft)
+        }
+        let usTargetURL = URL(string: "https://example.com/article/1")!
+        let t0US = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<200 {
+            _ = UserscriptRuntimeBuilder.buildUserScripts(
+                for: usTargetURL,
+                spaceID: usSpaceID,
+                isPrivate: false,
+                isChallengeBypassActive: false,
+                world: BrowserPage.userscriptWorld,
+                store: usStore
+            )
+        }
+        let userscript200NavMs = (CFAbsoluteTimeGetCurrent() - t0US) * 1000.0
+
+        // 5. Measure FaviconService.isSavedFaviconStale x 500 calls
+        let tmpFavFile = FileManager.default.temporaryDirectory.appendingPathComponent("lino-bench-fav-\(UUID().uuidString).png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: tmpFavFile)
+        defer { try? FileManager.default.removeItem(at: tmpFavFile) }
+        let t0Fav = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<500 {
+            _ = FaviconService.shared.isSavedFaviconStale(at: tmpFavFile)
+        }
+        let faviconStale500Ms = (CFAbsoluteTimeGetCurrent() - t0Fav) * 1000.0
+
+        // 6. Measure BrowserPage creation (5 tabs)
+        let t0Create = CFAbsoluteTimeGetCurrent()
+        var createdPages: [BrowserPage] = []
+        for _ in 0..<5 {
+            let p = BrowserPage(profile: profile, configuration: config, delegate: nil)
+            createdPages.append(p)
+        }
+        let create5PagesMs = (CFAbsoluteTimeGetCurrent() - t0Create) * 1000.0
+        for p in createdPages { p.teardown() }
+
+        print("""
+        === LINO GLOBAL PERF BENCHMARK ===
+        passkey_bytes=\(passkeyBytes)
+        autofill_loader_bytes=\(autofillLoaderBytes)
+        main_frame_scripts_bytes=\(mainFrameScriptsBytes)
+        feature_RequestIdleCallback=\(featureMap["RequestIdleCallbackEnabled"] ?? false)
+        feature_IsAccessibilityIsolatedTree=\(featureMap["IsAccessibilityIsolatedTreeEnabled"] ?? false)
+        feature_ScrollAnimator=\(featureMap["ScrollAnimatorEnabled"] ?? false)
+        feature_LinkPrefetch=\(featureMap["LinkPrefetchEnabled"] ?? false)
+        feature_SpeculationRulesPrefetch=\(featureMap["SpeculationRulesPrefetchEnabled"] ?? false)
+        feature_LayerBasedSVG=\(featureMap["LayerBasedSVGEngineEnabled"] ?? false)
+        incremental_render_timeout=\(incTimeout)
+        live_has_requestIdleCallback=\(metrics?["hasRIC"] ?? false)
+        live_webView_themeColor_nonNil=\(webView.themeColor != nil)
+        toString_20k_ms=\(String(format: "%.2f", (metrics?["toString20kMs"] as? Double) ?? -1))
+        iframes_20_ms=\(String(format: "%.2f", (metrics?["iframes20Ms"] as? Double) ?? -1))
+        mouse_sweep_500_ms=\(String(format: "%.2f", (metrics?["mouseSweepMs"] as? Double) ?? -1))
+        favicon_qsa_after_spa_storm=\(metrics?["faviconQsaAfterStorm"] ?? -1)
+        iso_contentWindow_3k_ms=\(String(format: "%.2f", (isoMetrics?["contentWindow3kMs"] as? Double) ?? -1))
+        userscript_200_nav_ms=\(String(format: "%.2f", userscript200NavMs))
+        favicon_stale_500_ms=\(String(format: "%.2f", faviconStale500Ms))
+        create_5_pages_ms=\(String(format: "%.2f", create5PagesMs))
+        ==================================
+        """)
+
+        #expect(metrics != nil)
+        #expect(featureMap["RequestIdleCallbackEnabled"] == true)
+        #expect(featureMap["IsAccessibilityIsolatedTreeEnabled"] == true)
+        #expect(featureMap["LinkPrefetchEnabled"] == true)
+        #expect(featureMap["SpeculationRulesPrefetchEnabled"] == true)
+        #expect(featureMap["LayerBasedSVGEngineEnabled"] == false)
+        #expect(incTimeout == 1.0)
+        #expect((metrics?["hasRIC"] as? Bool) == true)
+        #expect(webView.themeColor != nil)
+        #expect((metrics?["faviconQsaAfterStorm"] as? Int) == 0)
+        #expect(passkeyBytes < 10_000)
+        #expect(!PasskeyScriptBuilder.buildScriptSource(platformAvailable: true).contains("Function.prototype"))
+    }
+
+    @Test func measureGlobalAppSmoothnessBenchmarks() async throws {
+        // 1. L10n.string x 5,000 (cold-included + steady-state warm UI render hot path)
+        let l10nKeys = [
+            "Close Tab", "Pin Tab", "Unpin Tab", "Keep Site Active",
+            "Allow Site to Sleep", "Search the web or enter url...",
+            "Duplicate Tab", "Copy URL", "Go Back", "Go Forward"
+        ]
+        let t0L10n = CFAbsoluteTimeGetCurrent()
+        var l10nLen = 0
+        for i in 0..<5_000 {
+            l10nLen &+= L10n.string(l10nKeys[i % l10nKeys.count]).count
+        }
+        let l10n5000Ms = (CFAbsoluteTimeGetCurrent() - t0L10n) * 1000.0
+        let t0L10nWarm = CFAbsoluteTimeGetCurrent()
+        for i in 0..<5_000 {
+            l10nLen &+= L10n.string(l10nKeys[i % l10nKeys.count]).count
+        }
+        let l10nWarm5000Ms = (CFAbsoluteTimeGetCurrent() - t0L10nWarm) * 1000.0
+
+        // 2. Theme color accesses x 10,000
+        let t0Theme = CFAbsoluteTimeGetCurrent()
+        var themeHash = 0
+        for i in 0..<10_000 {
+            let th = Theme(colorScheme: (i & 1) == 0 ? .dark : .light)
+            _ = th.background
+            _ = th.activeTabBackground
+            _ = th.mutedBackground
+            _ = th.invertedSolidWindowBackgroundColor
+            _ = th.popoverBackground
+            _ = th.launcherMainBackground
+            _ = th.accent
+            themeHash &+= 1
+        }
+        let theme10000Ms = (CFAbsoluteTimeGetCurrent() - t0Theme) * 1000.0
+
+        // 3. Color(hex:) parsing x 5,000
+        let hexSamples = ["#0F0E0E", "#141414", "#f3e5d6", "#4A6FA5", "#FF6969", "#1E293B", "#fff", "#80123456"]
+        let t0Hex = CFAbsoluteTimeGetCurrent()
+        var hexColorsCount = 0
+        for i in 0..<5_000 {
+            _ = Color(hex: hexSamples[i % hexSamples.count])
+            hexColorsCount &+= 1
+        }
+        let colorHex5000Ms = (CFAbsoluteTimeGetCurrent() - t0Hex) * 1000.0
+
+        // 4. isValidURL x 5,000 (Launcher / URLBar per-keystroke check)
+        let urlInputs = [
+            "g", "gi", "git", "github.com", "https://linux.do/t/123",
+            "how to optimize swiftui browser", "localhost:3000", "192.168.1.1",
+            "chatgpt.com/c/abc", "swift performance tips"
+        ]
+        let t0ValidURL = CFAbsoluteTimeGetCurrent()
+        var validCount = 0
+        for i in 0..<5_000 {
+            if isValidURL(urlInputs[i % urlInputs.count]) { validCount &+= 1 }
+        }
+        let isValidURL5000Ms = (CFAbsoluteTimeGetCurrent() - t0ValidURL) * 1000.0
+
+        // 5. LauncherSuggestionRanker canonicalURLKey + displayURL x 2,000
+        let sampleURLs = [
+            URL(string: "https://www.github.com/apple/swift/pulls")!,
+            URL(string: "https://linux.do/t/topic/123456?utm_source=feed&page=2")!,
+            URL(string: "https://chatgpt.com/c/67890-abcdef")!,
+            URL(string: "https://docs.swift.org/swift-book/documentation/the-swift-programming-language/")!,
+            URL(string: "https://www.zhihu.com/question/12345678?utm_medium=social&id=99")!
+        ]
+        let t0Canon = CFAbsoluteTimeGetCurrent()
+        var canonLen = 0
+        for i in 0..<2_000 {
+            let u = sampleURLs[i % sampleURLs.count]
+            canonLen &+= LauncherSuggestionRanker.canonicalURLKey(for: u).count
+            canonLen &+= LauncherSuggestionRanker.displayURL(for: u).count
+        }
+        let canonical2000Ms = (CFAbsoluteTimeGetCurrent() - t0Canon) * 1000.0
+
+        // 6. History search & rank across 5,000 mixed English/Chinese items (5 queries)
+        let now = Date()
+        var historyItems: [HistoryMatch] = []
+        historyItems.reserveCapacity(5_000)
+        let cnTitles = ["知乎 - 有问题就会有答案", "哔哩哔哩弹幕视频网", "掘金技术社区", "微信公众平台", "小红书生活方式"]
+        let enTitles = ["GitHub Repositories", "Linux.do Community Topic", "OpenAI ChatGPT Workspace", "Swift Evolution Proposal", "Apple Developer Documentation"]
+        for i in 0..<5_000 {
+            let isCN = (i % 3 == 0)
+            let title = isCN ? "\(cnTitles[i % cnTitles.count]) 第\(i)篇" : "\(enTitles[i % enTitles.count]) #\(i)"
+            let host = isCN ? "site\(i % 40).zhihu.com" : "site\(i % 40).github.com"
+            let url = URL(string: "https://\(host)/path/\(i)")!
+            historyItems.append(HistoryMatch(
+                id: UUID(),
+                url: url,
+                title: title,
+                faviconURL: url,
+                faviconLocalFile: nil,
+                lastAccessedAt: now.addingTimeInterval(Double(-i * 60)),
+                visitCount: (i % 20) + 1
+            ))
+        }
+        // Warm pinyin cache once to compare steady-state keystroke search
+        for item in historyItems { _ = PinyinSearchIndex.keys(for: item.title) }
+        let queries = ["git", "zhihu", "zh", "swift", "bili"]
+        let t0Hist = CFAbsoluteTimeGetCurrent()
+        var totalHits = 0
+        for q in queries {
+            let matched = LauncherSuggestionRanker.matchHistory(historyItems, query: q)
+            let ranked = LauncherSuggestionRanker.rankAndDeduplicateHistory(matched, query: q, limit: 12, now: now)
+            totalHits &+= ranked.count
+        }
+        let historySearch5000Ms = (CFAbsoluteTimeGetCurrent() - t0Hist) * 1000.0
+
+        // 7. Rapid tab switching (100 switches) & background tab close broadcast count
+        let memSchema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let memConfig = ModelConfiguration(schema: memSchema, isStoredInMemoryOnly: true)
+        let memContainer = try ModelContainer(for: memSchema, configurations: [memConfig])
+        let memContext = ModelContext(memContainer)
+        let media = MediaController()
+        let tabManager = TabManager(
+            modelContainer: memContainer,
+            modelContext: memContext,
+            mediaController: media,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let space = try #require(tabManager.activeContainer)
+        var benchTabs: [Lino.Tab] = []
+        for i in 0..<40 {
+            let t = Lino.Tab(
+                url: URL(string: "https://bench\(i).example.com/page/\(i)")!,
+                title: "Benchmark Tab \(i)",
+                container: space,
+                type: .normal,
+                order: i + 1,
+                tabManager: tabManager,
+                isPrivate: false
+            )
+            memContext.insert(t)
+            space.tabs.append(t)
+            benchTabs.append(t)
+        }
+        tabManager.activateTab(benchTabs[0])
+
+        let t0Switch = CFAbsoluteTimeGetCurrent()
+        for i in 1...100 {
+            tabManager.activateTab(benchTabs[i % 20])
+        }
+        let tabSwitch100Ms = (CFAbsoluteTimeGetCurrent() - t0Switch) * 1000.0
+
+        var bgCloseBroadcasts = 0
+        let cancellable = tabManager.objectWillChange.sink { _ in
+            bgCloseBroadcasts += 1
+        }
+        tabManager.closeTab(tab: benchTabs[39], shouldTrackForRestore: false)
+        cancellable.cancel()
+
+        // 8. Rapid Cmd+W burst closing 40 normal tabs on a real on-disk SQLite store
+        let tmpSQLiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("lino-bench-db-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpSQLiteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpSQLiteDir) }
+        let diskConfig = ModelConfiguration(schema: memSchema, url: tmpSQLiteDir.appendingPathComponent("bench.sqlite"))
+        let diskContainer = try ModelContainer(for: memSchema, configurations: [diskConfig])
+        let diskContext = ModelContext(diskContainer)
+        let diskTabManager = TabManager(
+            modelContainer: diskContainer,
+            modelContext: diskContext,
+            mediaController: MediaController(),
+            startBackgroundMaintenance: false
+        )
+        diskTabManager.suppressesWebViewCreation = true
+        let diskSpace = try #require(diskTabManager.activeContainer)
+        var diskTabs: [Lino.Tab] = []
+        for i in 0..<40 {
+            let t = Lino.Tab(
+                url: URL(string: "https://close\(i).example.com")!,
+                title: "Close Tab \(i)",
+                container: diskSpace,
+                type: .normal,
+                order: i + 1,
+                tabManager: diskTabManager,
+                isPrivate: false
+            )
+            diskContext.insert(t)
+            diskSpace.tabs.append(t)
+            diskTabs.append(t)
+        }
+        try diskContext.save()
+        let t0Close = CFAbsoluteTimeGetCurrent()
+        for t in diskTabs {
+            diskTabManager.closeTab(tab: t, shouldTrackForRestore: false)
+        }
+        let close40DiskTabsMs = (CFAbsoluteTimeGetCurrent() - t0Close) * 1000.0
+
+        // 9. AppSupportMigrator x 1,000
+        let t0Migrator = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<1_000 {
+            _ = AppSupportMigrator.migrateIfNeeded()
+        }
+        let migrator1000Ms = (CFAbsoluteTimeGetCurrent() - t0Migrator) * 1000.0
+
+        // 10. SearchEngineService lookup x 500
+        let t0SearchSvc = CFAbsoluteTimeGetCurrent()
+        var engineHits = 0
+        for i in 0..<500 {
+            let svc = SearchEngineService()
+            if svc.getDefaultSearchEngine(for: space.id) != nil { engineHits &+= 1 }
+            if svc.findSearchEngine(for: (i & 1) == 0 ? "yt" : "gpt") != nil { engineHits &+= 1 }
+        }
+        let searchEngine500Ms = (CFAbsoluteTimeGetCurrent() - t0SearchSvc) * 1000.0
+
+        // 11. Favicon decode (50 x 512x512 PNG files)
+        let tmpIconDir = FileManager.default.temporaryDirectory.appendingPathComponent("lino-bench-icons-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpIconDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpIconDir) }
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 512,
+            pixelsHigh: 512,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let pngData = rep.representation(using: .png, properties: [:])!
+        var iconURLs: [URL] = []
+        for i in 0..<50 {
+            let u = tmpIconDir.appendingPathComponent("icon\(i).png")
+            try pngData.write(to: u)
+            iconURLs.append(u)
+        }
+        let t0Icon = CFAbsoluteTimeGetCurrent()
+        var totalDecodedBytes = 0
+        for u in iconURLs {
+            if let decoded = LocalFavIconCache.decodeThumbnail(at: u) {
+                totalDecodedBytes &+= decoded.costBytes
+            }
+        }
+        let faviconDecode50Ms = (CFAbsoluteTimeGetCurrent() - t0Icon) * 1000.0
+        let faviconDecodedKB = totalDecodedBytes / 1024
+
+        // 12. Shift-left prewarmed first-keystroke HistoryManager search (1,500 rows on disk SQLite)
+        let histMgr = HistoryManager(modelContainer: diskContainer, modelContext: diskContext)
+        for i in 0..<1_500 {
+            let h = History(
+                url: URL(string: "https://hist\(i % 60).example.com/article/\(i)")!,
+                title: (i % 2 == 0) ? "SwiftUI Performance Article \(i)" : "浏览器性能优化指南 \(i)",
+                faviconURL: URL(string: "https://hist\(i % 60).example.com/favicon.ico")!,
+                faviconLocalFile: nil,
+                createdAt: now.addingTimeInterval(Double(-i * 30)),
+                lastAccessedAt: now.addingTimeInterval(Double(-i * 30)),
+                visitCount: (i % 10) + 1,
+                containerID: diskSpace.id,
+                container: nil
+            )
+            diskContext.insert(h)
+        }
+        try diskContext.save()
+        await histMgr.prewarmCacheAndWait(for: diskSpace.id)
+        let t0PrewarmedHist = CFAbsoluteTimeGetCurrent()
+        let prewarmedRes = await histMgr.searchMatches("swiftui", activeContainerId: diskSpace.id, limit: 12)
+        let prewarmedFirstHistorySearchMs = (CFAbsoluteTimeGetCurrent() - t0PrewarmedHist) * 1000.0
+
+        print("""
+        === LINO APP-WIDE SMOOTHNESS BENCHMARK ===
+        l10n_5000_ms=\(String(format: "%.2f", l10n5000Ms)) (len=\(l10nLen))
+        l10n_warm_5000_ms=\(String(format: "%.2f", l10nWarm5000Ms))
+        theme_10000_ms=\(String(format: "%.2f", theme10000Ms)) (n=\(themeHash))
+        color_hex_5000_ms=\(String(format: "%.2f", colorHex5000Ms)) (n=\(hexColorsCount))
+        is_valid_url_5000_ms=\(String(format: "%.2f", isValidURL5000Ms)) (valid=\(validCount))
+        canonical_display_url_2000_ms=\(String(format: "%.2f", canonical2000Ms)) (len=\(canonLen))
+        history_search_5000_ms=\(String(format: "%.2f", historySearch5000Ms)) (hits=\(totalHits))
+        tab_switch_100_ms=\(String(format: "%.2f", tabSwitch100Ms))
+        bg_tab_close_broadcasts=\(bgCloseBroadcasts)
+        close_40_disk_tabs_ms=\(String(format: "%.2f", close40DiskTabsMs))
+        migrator_1000_ms=\(String(format: "%.2f", migrator1000Ms))
+        search_engine_500_ms=\(String(format: "%.2f", searchEngine500Ms)) (hits=\(engineHits))
+        favicon_decode_50_ms=\(String(format: "%.2f", faviconDecode50Ms))
+        favicon_50_decoded_kb=\(faviconDecodedKB)
+        prewarmed_first_history_search_ms=\(String(format: "%.2f", prewarmedFirstHistorySearchMs)) (hits=\(prewarmedRes.count))
+        ==========================================
+        """)
+
+        #expect(l10nLen > 0)
+        #expect(totalHits > 0)
+        #expect(!prewarmedRes.isEmpty)
+        #expect(bgCloseBroadcasts == 0)
+        #expect(faviconDecodedKB < 1_024)
+        #expect(validCount == 2500)
+        #expect(isValidURL("github.com") == true)
+        #expect(isValidURL("localhost:3000") == true)
+        #expect(isValidURL("192.168.1.1") == true)
+        #expect(isValidURL("how to optimize") == false)
+        #expect(isValidURL("git") == false)
+        #expect(Color(hex: "#FF0000").toHex() == "#FF0000")
+        #expect(Color(hex: "#0F0").toHex() == "#00FF00")
+        #expect(Color(hex: "#FF123456").toHex(includeAlpha: true) == "#123456FF")
+    }
+
+    @Test func measureLiveScrollSmoothnessAndCompositingBaseline() async throws {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let services = WindowServicesHost(isPrivate: true)
+        let shell = BrowserShellViewController(services: services)
+        let window = WindowFactory.makeMainWindow(
+            contentViewController: shell,
+            size: CGSize(width: 1280, height: 820),
+            minSize: NSSize(width: 500, height: 360)
+        )
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        let tab = try #require(services.tabManager.openTab(
+            url: URL(string: "https://example.com/feed/0")!,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusAfterOpening: true,
+            isPrivate: true
+        ))
+        try await Task.sleep(nanoseconds: 250_000_000)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let page = try #require(tab.browserPage)
+        let webView = try #require(page.contentView as? WKWebView)
+
+        // Load a heavy realistic SPA feed (sticky header, fixed badge, 500 rich cards with links/SVGs/shadows,
+        // nested overflow scroller, and Discourse/X-style history.replaceState on scroll).
+        let html = """
+        <!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+        header { position: sticky; top: 0; height: 52px; background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; padding: 0 20px; z-index: 20; }
+        .fab { position: fixed; right: 24px; bottom: 24px; width: 48px; height: 48px; border-radius: 24px; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(37,99,235,0.35); z-index: 30; }
+        .feed { max-width: 820px; margin: 0 auto; padding: 12px 16px; }
+        .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(15,23,42,0.06); }
+        .card a { color: #1d4ed8; font-weight: 600; text-decoration: none; display: block; font-size: 16px; margin-bottom: 6px; }
+        .card a:hover { text-decoration: underline; }
+        .meta { display: flex; gap: 10px; align-items: center; font-size: 12px; color: #64748b; }
+        .nested { height: 140px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; margin: 12px 0; background: #f1f5f9; }
+        </style></head><body>
+        <header><a id="hdrLink" href="https://example.com/home">Feed Header Link</a></header>
+        <div class="fab">+</div>
+        <div class="feed" id="feed"></div>
+        <script>
+        const feed = document.getElementById('feed');
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 500; i++) {
+            const card = document.createElement('article');
+            card.className = 'card';
+            card.innerHTML = '<div class="meta"><svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#3b82f6"/></svg><span>Author ' + i + '</span><span>• ' + i + 'm ago</span></div>'
+                + '<a href="https://example.com/post/' + i + '">Post Title Number ' + i + ' — Realistic Infinite Scroll Card With Multiple Elements</a>'
+                + '<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Card index ' + i + '.</p>';
+            if (i === 2) {
+                const nested = document.createElement('div');
+                nested.className = 'nested';
+                nested.innerHTML = Array.from({length: 30}, (_, j) => '<div>Nested row ' + j + '</div>').join('');
+                card.appendChild(nested);
+            }
+            frag.appendChild(card);
+        }
+        feed.appendChild(frag);
+
+        // Simulate Discourse / ChatGPT / X scroll-driven replaceState updates
+        let lastPostIdx = -1;
+        window.addEventListener('scroll', () => {
+            const idx = Math.floor(window.scrollY / 140);
+            if (idx !== lastPostIdx) {
+                lastPostIdx = idx;
+                history.replaceState(null, '', '/feed/' + idx);
+            }
+        }, { passive: true });
+
+        // Instrument rAF frame intervals during scroll
+        window.__startScrollMeasure = () => {
+            window.__rafDeltas = [];
+            window.__measuring = true;
+            let last = performance.now();
+            function tick(now) {
+                if (!window.__measuring) return;
+                window.__rafDeltas.push(now - last);
+                last = now;
+                requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+        };
+        window.__stopScrollMeasure = () => {
+            window.__measuring = false;
+            const d = window.__rafDeltas.slice(2); // skip warmup
+            d.sort((a, b) => a - b);
+            const pct = (p) => d.length ? d[Math.min(d.length - 1, Math.floor(d.length * p))] : 0;
+            const jank20 = d.filter(x => x > 20).length;
+            const drop33 = d.filter(x => x > 33.4).length;
+            return {
+                frames: d.length,
+                p50: pct(0.5),
+                p95: pct(0.95),
+                p99: pct(0.99),
+                max: d.length ? d[d.length - 1] : 0,
+                jank20,
+                drop33,
+                scrollY: window.scrollY
+            };
+        };
+        window.__feedReady = true;
+        </script></body></html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/feed/0")!)
+        var ready = false
+        for _ in 0..<120 {
+            if let ok = try? await webView.evaluateJavaScript("window.__feedReady === true") as? Bool, ok {
+                ready = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try #require(ready)
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        // Dump WebKit scrolling tree
+        let scrollingTree = (webView.perform(NSSelectorFromString("_scrollingTreeAsText"))?.takeUnretainedValue() as? String) ?? "<unavailable>"
+        let hasMainThreadReason = scrollingTree.lowercased().contains("main thread scrolling")
+
+        // Count Tab.hoverState updates and Tab.url changes during scroll!
+        var hoverChangeCount = 0
+        var urlChangeCount = 0
+        let hoverSub = tab.hoverState.$hoveredLinkURL.dropFirst().sink { _ in hoverChangeCount += 1 }
+        defer { hoverSub.cancel() }
+
+        // Position mouse over the feed links
+        let midPt = NSPoint(x: 560, y: 420)
+        if let moveEv = NSEvent.mouseEvent(with: .mouseMoved, location: midPt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0) {
+            NSApp.sendEvent(moveEv)
+        }
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        let startURL = tab.url
+        _ = try? await webView.evaluateJavaScript("window.__startScrollMeasure()")
+
+        // Drive 90 continuous precise trackpad scroll events (~1.5s at 60Hz) directly into webView
+        var uiTickDeltasMs: [Double] = []
+        var lastTick = CFAbsoluteTimeGetCurrent()
+        let winFrame = window.frame
+        let screenHeight = NSScreen.screens.first?.frame.height ?? 900
+        let cgPt = CGPoint(x: winFrame.midX + 60, y: screenHeight - winFrame.midY)
+        var lastObservedURL = startURL
+
+        for i in 0..<90 {
+            if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -55, wheel2: 0, wheel3: 0) {
+                cg.location = cgPt
+                cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                if i < 60 {
+                    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: i == 0 ? 1 : (i == 59 ? 4 : 2))
+                } else {
+                    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: 0)
+                    cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: i == 60 ? 1 : (i == 89 ? 3 : 2))
+                }
+                if let nsEv = NSEvent(cgEvent: cg) {
+                    webView.scrollWheel(with: nsEv)
+                }
+            }
+            if tab.url != lastObservedURL {
+                lastObservedURL = tab.url
+                urlChangeCount += 1
+            }
+            try await Task.sleep(nanoseconds: 16_000_000)
+            let now = CFAbsoluteTimeGetCurrent()
+            uiTickDeltasMs.append((now - lastTick) * 1000.0)
+            lastTick = now
+        }
+
+        let scrollStats = try await webView.evaluateJavaScript("window.__stopScrollMeasure()") as? [String: Any]
+        let midScrollHoverUpdates = hoverChangeCount
+        let postScrollTree = (webView.perform(NSSelectorFromString("_scrollingTreeAsText"))?.takeUnretainedValue() as? String) ?? "<unavailable>"
+        let footprintMB = Double(page.webContentFootprintBytes ?? 0) / (1024 * 1024)
+
+        // Verify native WKUIDelegatePrivate `_webView:mouseDidMoveOverElement:withFlags:userInfo:`
+        // fires on a real link (`#hdrLink` at top of viewport) and clears on blank space.
+        let hdrRect = try await webView.evaluateJavaScript("""
+            (function(){
+                const r = document.getElementById('hdrLink').getBoundingClientRect();
+                return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 };
+            })()
+        """) as? [String: Double]
+        let hdrX = hdrRect?["x"] ?? 80
+        let hdrY = hdrRect?["y"] ?? 26
+        let linkPtInWin = webView.convert(NSPoint(x: hdrX, y: hdrY), to: nil)
+        let blankPtInWin = webView.convert(NSPoint(x: webView.bounds.width - 20, y: hdrY), to: nil)
+
+        // Wait for scroll settle flush and verify deferred SPA URL updated cleanly after scrolling stopped.
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let settledURL = tab.url.absoluteString
+
+        // Verify live BrowserPage native hover updates tab.hoveredLinkURL and clears on blank space.
+        #expect(page.responds(to: NSSelectorFromString("_webView:mouseDidMoveOverElement:withFlags:userInfo:")))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: linkPtInWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 198, clickCount: 0, pressure: 0) {
+            NSApp.sendEvent(ev)
+        }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        let hoveredOnLink = tab.hoveredLinkURL
+        if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: blankPtInWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 199, clickCount: 0, pressure: 0) {
+            NSApp.sendEvent(ev)
+        }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        let hoveredOnBlank = tab.hoveredLinkURL
+
+        let sortedUI = uiTickDeltasMs.sorted()
+        let uiP95 = sortedUI.isEmpty ? 0 : sortedUI[min(sortedUI.count - 1, Int(Double(sortedUI.count) * 0.95))]
+        let uiMax = sortedUI.last ?? 0
+
+        print("""
+        === LINO LIVE SCROLL & COMPOSITING DIAGNOSTIC ===
+        scrolling_tree_has_main_thread_reason=\(hasMainThreadReason || postScrollTree.lowercased().contains("main thread scrolling"))
+        post_scroll_tree=\(postScrollTree.replacingOccurrences(of: "\n", with: " | ").prefix(600))
+        raf_frames=\(scrollStats?["frames"] ?? -1)
+        raf_p50_ms=\(String(format: "%.2f", (scrollStats?["p50"] as? Double) ?? -1))
+        raf_p95_ms=\(String(format: "%.2f", (scrollStats?["p95"] as? Double) ?? -1))
+        raf_p99_ms=\(String(format: "%.2f", (scrollStats?["p99"] as? Double) ?? -1))
+        raf_max_ms=\(String(format: "%.2f", (scrollStats?["max"] as? Double) ?? -1))
+        raf_jank_gt20ms=\(scrollStats?["jank20"] ?? -1)
+        raf_drop_gt33ms=\(scrollStats?["drop33"] ?? -1)
+        final_scroll_y=\(String(format: "%.0f", (scrollStats?["scrollY"] as? Double) ?? -1))
+        mid_scroll_url_updates=\(urlChangeCount)
+        mid_scroll_hover_updates=\(midScrollHoverUpdates)
+        settled_url=\(settledURL)
+        native_hover_on_link=\(hoveredOnLink ?? "nil")
+        native_hover_on_blank=\(hoveredOnBlank ?? "nil")
+        ui_tick_p95_ms=\(String(format: "%.2f", uiP95))
+        ui_tick_max_ms=\(String(format: "%.2f", uiMax))
+        webcontent_footprint_mb=\(String(format: "%.1f", footprintMB))
+        =================================================
+        """)
+
+        #expect((scrollStats?["scrollY"] as? Double ?? 0) > 1000)
+        #expect(hasMainThreadReason == false)
+        #expect(urlChangeCount == 0)
+        #expect(settledURL.contains("/feed/") && settledURL != "https://example.com/feed/0")
+        #expect(hoveredOnLink == "https://example.com/home")
+        #expect(hoveredOnBlank == nil)
     }
 
     private func makeHost() -> BrowserPageHostView {

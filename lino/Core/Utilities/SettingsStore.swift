@@ -4,6 +4,7 @@ import SwiftUI
 
 extension Notification.Name {
     static let webInspectorSettingChanged = Notification.Name("WebInspectorSettingChanged")
+    static let privateSpaceVisibilityDidChange = Notification.Name("SettingsStore.privateSpaceVisibilityDidChange")
 }
 
 struct SitePermissionSettings: Codable, Hashable, Identifiable {
@@ -37,6 +38,33 @@ enum AutoClearTabsAfter: String, CaseIterable, Identifiable, Codable {
         case .oneHour: return 3600
         case .oneDay: return 86400
         case .oneWeek: return 604_800
+        }
+    }
+}
+
+enum TabMemoryMode: String, CaseIterable, Identifiable, Codable {
+    case balanced
+    case maxTabs
+    case lowMemory
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .balanced: return L10n.string("Balanced")
+        case .maxTabs: return L10n.string("Keep More Tabs")
+        case .lowMemory: return L10n.string("Low Memory")
+        }
+    }
+
+    var summaryText: String {
+        switch self {
+        case .balanced:
+            return L10n.string("Freezes idle tabs at 0% CPU for instant switching; unloads only under memory pressure.")
+        case .maxTabs:
+            return L10n.string("Keeps as many tabs ready as possible; unloads only when macOS memory is critically tight.")
+        case .lowMemory:
+            return L10n.string("Freezes faster and trims background tabs earlier to minimize total RAM usage.")
         }
     }
 }
@@ -196,6 +224,8 @@ class SettingsStore: ObservableObject {
     private let tabAliveTimeoutKey = "settings.tabAliveTimeout"
     private let tabRemovalTimeoutKey = "settings.tabRemovalTimeout"
     private let maxRecentTabsKey = "settings.maxRecentTabs"
+    private let tabMemoryModeKey = "settings.tabMemoryMode"
+    private let alwaysActiveDomainsKey = "settings.alwaysActiveDomains"
     private let autoPiPEnabledKey = "settings.autoPiPEnabled"
     private let passwordsEnabledKey = "settings.passwords.enabled"
     private let passwordManagerProviderKey = "settings.passwords.provider"
@@ -240,6 +270,10 @@ class SettingsStore: ObservableObject {
 
     private func keyForEnvironmentSettings(for containerId: UUID) -> String {
         "settings.container.\(containerId.uuidString).environment"
+    }
+
+    private func keyForShowInPrivateMode(for containerId: UUID) -> String {
+        "settings.container.\(containerId.uuidString).showInPrivateMode"
     }
 
     private let cacheLock = NSLock()
@@ -308,6 +342,14 @@ class SettingsStore: ObservableObject {
 
     @Published var maxRecentTabs: Int {
         didSet { defaults.set(maxRecentTabs, forKey: maxRecentTabsKey) }
+    }
+
+    @Published var tabMemoryMode: TabMemoryMode {
+        didSet { defaults.set(tabMemoryMode.rawValue, forKey: tabMemoryModeKey) }
+    }
+
+    @Published var alwaysActiveDomains: [String] {
+        didSet { defaults.set(alwaysActiveDomains, forKey: alwaysActiveDomainsKey) }
     }
 
     @Published var autoPiPEnabled: Bool {
@@ -499,6 +541,24 @@ class SettingsStore: ObservableObject {
 
         let maxRecentTabsValue = defaults.integer(forKey: maxRecentTabsKey)
         maxRecentTabs = maxRecentTabsValue == 0 ? 5 : maxRecentTabsValue
+
+        if let rawMode = defaults.string(forKey: tabMemoryModeKey),
+           let parsedMode = TabMemoryMode(rawValue: rawMode)
+        {
+            tabMemoryMode = parsedMode
+        } else {
+            tabMemoryMode = .balanced
+        }
+
+        let storedKeepAlive = defaults.stringArray(forKey: alwaysActiveDomainsKey) ?? []
+        var normalizedDomains: [String] = []
+        var seenDomains: Set<String> = []
+        for raw in storedKeepAlive {
+            if let host = Self.normalizedKeepAliveHost(from: raw), seenDomains.insert(host).inserted {
+                normalizedDomains.append(host)
+            }
+        }
+        alwaysActiveDomains = normalizedDomains
 
         autoPiPEnabled = defaults.object(forKey: autoPiPEnabledKey) as? Bool ?? true
         passwordsEnabled = defaults.object(forKey: passwordsEnabledKey) as? Bool ?? true
@@ -758,6 +818,23 @@ class SettingsStore: ObservableObject {
         objectWillChange.send()
     }
 
+    func showInPrivateMode(for containerId: UUID) -> Bool {
+        defaults.bool(forKey: keyForShowInPrivateMode(for: containerId))
+    }
+
+    func setShowInPrivateMode(_ enabled: Bool, for containerId: UUID) {
+        defaults.set(enabled, forKey: keyForShowInPrivateMode(for: containerId))
+        objectWillChange.send()
+        NotificationCenter.default.post(
+            name: .privateSpaceVisibilityDidChange,
+            object: nil,
+            userInfo: [
+                "containerId": containerId,
+                "enabled": enabled
+            ]
+        )
+    }
+
     enum SpaceEnvironmentApplyAction: Equatable {
         case none
         case applyWithoutReload
@@ -993,6 +1070,7 @@ class SettingsStore: ObservableObject {
         defaults.removeObject(forKey: keyForAutoClear(for: containerId))
         defaults.removeObject(forKey: keyForPrivacySettings(for: containerId))
         defaults.removeObject(forKey: keyForEnvironmentSettings(for: containerId))
+        defaults.removeObject(forKey: keyForShowInPrivateMode(for: containerId))
         objectWillChange.send()
     }
 
@@ -1098,6 +1176,72 @@ class SettingsStore: ObservableObject {
         let normalizedHost = PasswordManagerService.normalizeHost(host)
         guard !normalizedHost.isEmpty else { return true }
         return !suppressedPasswordSavePromptHosts.contains(normalizedHost)
+    }
+
+    // MARK: - Always-Active Tab Domains
+
+    static func normalizedKeepAliveHost(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        let candidateHost: String
+        if let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            candidateHost = host
+        } else if let url = URL(string: "https://\(trimmed)"), let host = url.host, !host.isEmpty {
+            candidateHost = host
+        } else {
+            return nil
+        }
+        var host = candidateHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host.hasPrefix("www.") {
+            host = String(host.dropFirst(4))
+        }
+        guard !host.isEmpty, !host.contains(" "), host.contains(".") || host == "localhost" else {
+            return nil
+        }
+        return host
+    }
+
+    static func normalizedKeepAliveHost(from url: URL?) -> String? {
+        guard let url,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host
+        else {
+            return nil
+        }
+        return normalizedKeepAliveHost(from: host)
+    }
+
+    func isAlwaysActiveDomain(for url: URL?) -> Bool {
+        guard let host = Self.normalizedKeepAliveHost(from: url) else { return false }
+        return alwaysActiveDomains.contains { rule in
+            host == rule || host.hasSuffix(".\(rule)")
+        }
+    }
+
+    @discardableResult
+    func addAlwaysActiveDomain(_ raw: String) -> String? {
+        guard let host = Self.normalizedKeepAliveHost(from: raw) else { return nil }
+        if !alwaysActiveDomains.contains(host) {
+            alwaysActiveDomains.append(host)
+        }
+        return host
+    }
+
+    func removeAlwaysActiveDomain(_ host: String) {
+        let normalized = Self.normalizedKeepAliveHost(from: host) ?? host.lowercased()
+        alwaysActiveDomains.removeAll { $0 == normalized }
+    }
+
+    @discardableResult
+    func toggleAlwaysActiveDomain(for url: URL?) -> Bool {
+        guard let host = Self.normalizedKeepAliveHost(from: url) else { return false }
+        if let existing = alwaysActiveDomains.first(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+            alwaysActiveDomains.removeAll { $0 == existing }
+            return false
+        }
+        alwaysActiveDomains.append(host)
+        return true
     }
 
     // MARK: - Page Zoom

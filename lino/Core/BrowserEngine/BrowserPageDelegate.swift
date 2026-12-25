@@ -52,6 +52,7 @@ protocol BrowserPageDelegate: AnyObject {
     )
     func browserPageWebContentProcessDidTerminate(_ page: BrowserPage)
     func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand])
+    func browserPage(_ page: BrowserPage, didDetectUserscriptURL url: URL, isExplicitUserAction: Bool)
 }
 
 extension BrowserPageDelegate {
@@ -138,4 +139,6 @@ extension BrowserPageDelegate {
     func browserPageWebContentProcessDidTerminate(_ page: BrowserPage) {}
 
     func browserPage(_ page: BrowserPage, didUpdateUserscriptMenuCommands commands: [UserscriptMenuCommand]) {}
+
+    func browserPage(_ page: BrowserPage, didDetectUserscriptURL url: URL, isExplicitUserAction: Bool) {}
 }

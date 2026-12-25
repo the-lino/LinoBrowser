@@ -591,6 +591,12 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertEqual((outRules[4]["trigger"] as? [String: Any])?["url-filter"] as? String, ".*")
         XCTAssertEqual((outRules[4]["action"] as? [String: Any])?["type"] as? String, "ignore-previous-rules")
 
+        // Pathological `.+` and repeated character-class DFA bombs are pruned while normal filters remain intact.
+        XCTAssertTrue(AdBlockFilterUpdater.isPathologicalDFAURLFilter(#"^https:\/\/[a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9]+\.[a-z]+\/.+\.js"#))
+        XCTAssertTrue(AdBlockFilterUpdater.isPathologicalDFAURLFilter(#"\/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\.js$"#))
+        XCTAssertFalse(AdBlockFilterUpdater.isPathologicalDFAURLFilter(#"^[^:]+://+([^:/]+\.)?doubleclick\.net[/:]"#))
+        XCTAssertFalse(AdBlockFilterUpdater.isPathologicalDFAURLFilter(".*"))
+
         // Verify the optimized JSON compiles cleanly in WebKit's WKContentRuleListStore
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lino-ab-opt-\(UUID().uuidString)", isDirectory: true)
@@ -610,5 +616,37 @@ final class AdBlockEngineTests: XCTestCase {
         wait(for: [exp], timeout: 10)
         XCTAssertNil(compileError)
         XCTAssertNotNil(compiledList)
+    }
+
+    func testScriptletScrollHookOnlyAttachedWhenObserverPresentAndNodeTextPatched() throws {
+        let engineDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-ab-scroll-hook-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: engineDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: engineDir) }
+
+        // 1. One-shot scriptlet (set-constant) must NOT attach a capture-phase scroll listener.
+        let oneShotRules = "one-shot.example#%#//scriptlet('set-constant', 'foo', 'true')"
+        let oneShotExt = try WebExtension(
+            containerURL: engineDir.appendingPathComponent("oneshot"),
+            version: SafariVersion.autodetect()
+        )
+        _ = try oneShotExt.buildFilterEngine(rules: oneShotRules)
+        let oneShotURL = try XCTUnwrap(URL(string: "https://one-shot.example/"))
+        let oneShotConfig = try XCTUnwrap(oneShotExt.lookup(pageUrl: oneShotURL, topUrl: nil))
+        let oneShotSource = try XCTUnwrap(AdBlockScriptletRuntime.shared.buildScriptSource(for: oneShotConfig, pageURL: oneShotURL))
+        XCTAssertFalse(oneShotSource.contains("addEventListener('scroll'"))
+
+        // 2. Node-text MutationObserver scriptlet (`remove-node-text`) must be scroll-gated and attach the scroll hook.
+        let observerRules = "obs.example#%#//scriptlet('remove-node-text', 'script', 'ads')"
+        let obsExt = try WebExtension(
+            containerURL: engineDir.appendingPathComponent("obs"),
+            version: SafariVersion.autodetect()
+        )
+        _ = try obsExt.buildFilterEngine(rules: observerRules)
+        let obsURL = try XCTUnwrap(URL(string: "https://obs.example/"))
+        let obsConfig = try XCTUnwrap(obsExt.lookup(pageUrl: obsURL, topUrl: nil))
+        let obsSource = try XCTUnwrap(AdBlockScriptletRuntime.shared.buildScriptSource(for: obsConfig, pageURL: obsURL))
+        XCTAssertTrue(obsSource.contains("window.__linoAbScrollUntil"))
+        XCTAssertTrue(obsSource.contains("addEventListener('scroll'"))
     }
 }

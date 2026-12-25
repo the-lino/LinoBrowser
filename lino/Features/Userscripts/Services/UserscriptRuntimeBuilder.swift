@@ -5,6 +5,46 @@ enum UserscriptRuntimeBuilder {
     static let messageHandlerName = "linoUserscript"
     static let worldName = "com.linobrowser.userscript"
 
+    struct MatchedFingerprint {
+        let fingerprint: String
+        let matchedIDs: Set<UUID>
+    }
+
+    @MainActor
+    private static var compiledCache: [String: [WKUserScript]] = [:]
+
+    /// Pure in-memory O(enabled scripts) fingerprint computation with zero disk I/O or wrapper allocation,
+    /// allowing `BrowserPage.applyUserScripts` to short-circuit unchanged navigations immediately.
+    @MainActor
+    static func matchedFingerprint(
+        for targetURL: URL?,
+        spaceID: UUID,
+        isPrivate: Bool,
+        isChallengeBypassActive: Bool,
+        store: UserscriptStore = .shared
+    ) -> MatchedFingerprint? {
+        guard !isPrivate,
+              !isChallengeBypassActive,
+              let targetURL,
+              UserscriptURLMatcher.isSupportedWebURL(targetURL)
+        else {
+            return nil
+        }
+
+        let enabled = store.enabledScripts(for: spaceID)
+        guard !enabled.isEmpty else { return nil }
+
+        let srev = store.storageRevision(for: spaceID)
+        var fpParts: [String] = ["rev=\(store.revision)", "srev=\(srev)", "space=\(spaceID.uuidString)"]
+        var ids = Set<UUID>()
+        for record in enabled where UserscriptURLMatcher.matches(metadata: record.metadata, url: targetURL) {
+            fpParts.append(record.id.uuidString)
+            ids.insert(record.id)
+        }
+        guard !ids.isEmpty else { return nil }
+        return MatchedFingerprint(fingerprint: fpParts.joined(separator: "|"), matchedIDs: ids)
+    }
+
     @MainActor
     static func buildUserScripts(
         for targetURL: URL?,
@@ -31,10 +71,20 @@ enum UserscriptRuntimeBuilder {
         let matched = enabled.filter { UserscriptURLMatcher.matches(metadata: $0.metadata, url: targetURL) }
         guard !matched.isEmpty else { return nil }
 
-        var built: [WKUserScript] = []
-        built.reserveCapacity(matched.count)
         let srev = store.storageRevision(for: spaceID)
         var fpParts: [String] = ["rev=\(store.revision)", "srev=\(srev)", "space=\(spaceID.uuidString)"]
+        fpParts.reserveCapacity(matched.count + 3)
+        for record in matched {
+            fpParts.append(record.id.uuidString)
+        }
+        let fingerprint = fpParts.joined(separator: "|")
+        let cacheKey = "\(ObjectIdentifier(store).hashValue)|\(ObjectIdentifier(world).hashValue)|\(fingerprint)"
+        if let cached = compiledCache[cacheKey] {
+            return cached.isEmpty ? nil : (cached, fingerprint)
+        }
+
+        var built: [WKUserScript] = []
+        built.reserveCapacity(matched.count)
 
         for record in matched {
             guard let source = store.sourceCode(for: record.id) else { continue }
@@ -69,11 +119,14 @@ enum UserscriptRuntimeBuilder {
                     in: targetWorld
                 )
             )
-            fpParts.append(record.id.uuidString)
         }
 
+        if compiledCache.count >= 64 {
+            compiledCache.removeAll(keepingCapacity: true)
+        }
+        compiledCache[cacheKey] = built
         guard !built.isEmpty else { return nil }
-        return (built, fpParts.joined(separator: "|"))
+        return (built, fingerprint)
     }
 
     // MARK: - Wrapper Builders

@@ -5,8 +5,20 @@ class LauncherViewModel: ObservableObject {
     let searchEngineService = SearchEngineService()
 
     @Published var suggestions: [LauncherSuggestion] = []
-    @Published var focusedElement: UUID = .init()
     @Published var inlineCompletion: InlineCompletion?
+
+    /// Focus updates live on a dedicated observable object so hovering rows or pressing Up/Down
+    /// never invalidates `URLBarInlineEditor` / `LauncherMain` / `LauncherTextField`.
+    let focusState = LauncherFocusState()
+
+    var focusedElement: UUID {
+        get { focusState.focusedID }
+        set {
+            if focusState.focusedID != newValue {
+                focusState.focusedID = newValue
+            }
+        }
+    }
 
     /// Kept in sync with the view's text binding so closures can read current input.
     var currentText: String = ""
@@ -20,10 +32,13 @@ class LauncherViewModel: ObservableObject {
     private var latestRemoteSuggestions: [String] = []
     private var hasUserMovedFocus = false
 
-    private static let maxOpenTabSuggestions = 6
-    private static let maxHistorySuggestions = 12
+    private static let maxTotalCoreSuggestions = 8
+    private static let maxBookmarkSuggestions = 3
+    private static let maxOpenTabSuggestions = 2
+    private static let maxHistorySuggestions = 3
     private static let maxRemoteSuggestions = 4
-    private static let remoteSuggestionDebounceNs: UInt64 = 120_000_000
+    private static let localSearchDebounceNs: UInt64 = 35_000_000
+    private static let remoteSuggestionDebounceNs: UInt64 = 140_000_000
 
     // Dependencies injected from the view layer
     private(set) var tabManager: TabManager?
@@ -112,9 +127,10 @@ class LauncherViewModel: ObservableObject {
         // Only synthesize synchronous fallback rows when transitioning from empty so
         // Return works with 0ms lag without causing collapse-and-expand flicker mid-typing.
         if suggestions.isEmpty {
+            let queryTokens = LauncherSuggestionRanker.tokens(from: trimmed)
             var immediate: [LauncherSuggestion] = []
-            appendOpenURLSuggestionIfNeeded(trimmed, into: &immediate)
-            appendSearchWithDefaultEngineSuggestion(trimmed, into: &immediate)
+            appendOpenURLSuggestionIfNeeded(trimmed, queryTokens: queryTokens, into: &immediate)
+            appendSearchWithDefaultEngineSuggestion(trimmed, queryTokens: queryTokens, into: &immediate)
             appendAISuggestionsIfNeeded(trimmed, into: &immediate)
             suggestions = immediate
             focusedElement = immediate.first?.id ?? UUID()
@@ -123,11 +139,16 @@ class LauncherViewModel: ObservableObject {
         // Start remote search suggestions in parallel (120ms debounce) instead of waiting on local search.
         requestAutoSuggestions(text, requestID: requestID)
 
-        // Local tab + in-memory history search runs immediately (~1-2ms) with no artificial sleep.
-        let tabs = tabManager.search(trimmed)
+        // Coalesce rapid keystrokes (35ms) when rows are already visible so fast typing
+        // doesn't trigger back-to-back history scans and full SwiftUI/blur relayouts per char.
+        let shouldCoalesce = !suggestions.isEmpty
         let activeContainerId = tabManager.activeContainer?.id ?? UUID()
         localSearchTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            if shouldCoalesce {
+                try? await Task.sleep(nanoseconds: Self.localSearchDebounceNs)
+            }
+            guard let self, !Task.isCancelled, self.autoSuggestionRequestID == requestID else { return }
+            let tabs = tabManager.search(trimmed)
             let histories = await historyManager.searchMatches(
                 trimmed,
                 activeContainerId: activeContainerId,
@@ -197,17 +218,31 @@ class LauncherViewModel: ObservableObject {
 
     func executeCommand() {
         if let suggestion = suggestions.first(where: { $0.id == focusedElement }) {
-            suggestion.action()
-            onDismiss?()
+            executeSuggestion(suggestion)
         }
     }
 
+    func executeSuggestion(_ suggestion: LauncherSuggestion) {
+        suggestion.action()
+        onDismiss?()
+    }
+
     func moveFocusedElement(_ dir: MoveDirection) {
-        guard let idx = suggestions.firstIndex(where: { $0.id == focusedElement }) else { return }
+        guard !suggestions.isEmpty,
+              let idx = suggestions.firstIndex(where: { $0.id == focusedElement })
+        else { return }
         let offset = dir == .up ? -1 : 1
         let newIndex = (idx + offset + suggestions.count) % suggestions.count
-        focusedElement = suggestions[newIndex].id
+        focusState.focusedID = suggestions[newIndex].id
+        focusState.keyboardScrollRevision &+= 1
         hasUserMovedFocus = newIndex != 0
+    }
+
+    func focusSuggestionFromHover(_ id: UUID) {
+        if focusState.focusedID != id {
+            focusState.focusedID = id
+            hasUserMovedFocus = (suggestions.first?.id != id)
+        }
     }
 
     // MARK: - Ranking & Assembly
@@ -217,6 +252,9 @@ class LauncherViewModel: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
 
+        let now = Date()
+        let queryTokens = LauncherSuggestionRanker.tokens(from: trimmed)
+        let fullQuery = trimmed.lowercased()
         let activeTabID = tabManager.activeTab?.id
         let matchedBookmarks = latestTabs.filter { $0.type == .fav || $0.type == .pinned }
         let eligibleNormalTabs = latestTabs.filter { $0.type == .normal && $0.id != activeTabID }
@@ -239,71 +277,149 @@ class LauncherViewModel: ObservableObject {
             )
             : nil
         let completion: InlineCompletion? = suppressInlineCompletion ? nil : potentialCompletion
-        inlineCompletion = completion
+        if inlineCompletion != completion {
+            inlineCompletion = completion
+        }
 
+        let isNavigationIntent = explicitURL != nil || completion != nil
         var rebuilt: [LauncherSuggestion] = []
+        rebuilt.reserveCapacity(Self.maxTotalCoreSuggestions + 4)
         var seenCanonicalURLs = Set<String>()
 
-        // 1. Top Hit (explicit URL or inline host/path completion)
-        // If inline completion matches a bookmark, promote the bookmark row directly so
-        // Enter switches to the bookmark tab instead of opening a duplicate tab.
+        // 1. Default Row (Row 1) & Search Fallback — Chrome / Firefox / Edge Omnibox model:
+        //    - Navigation intent (explicit URL or inline host completion):
+        //      Row 1 = navigate/switch to top hit, Row 2 = Search-what-you-typed (always reachable).
+        //    - Search intent (normal query):
+        //      Row 1 = Search-what-you-typed so pressing Enter always searches.
         if let url = explicitURL {
-            rebuilt.append(makeOpenURLSuggestion(title: trimmed, url: url))
+            rebuilt.append(makeOpenURLSuggestion(title: trimmed, url: url, queryTokens: queryTokens))
             seenCanonicalURLs.insert(LauncherSuggestionRanker.canonicalURLKey(for: url))
+            appendSearchWithDefaultEngineSuggestion(trimmed, queryTokens: queryTokens, into: &rebuilt)
         } else if let completion {
             let completionKey = LauncherSuggestionRanker.canonicalURLKey(for: completion.targetURL)
             if let matchingBookmark = matchedBookmarks.first(where: {
                 LauncherSuggestionRanker.canonicalURLKey(for: $0.url) == completionKey
-            }) {
-                appendBookmarks([matchingBookmark], seenCanonicalURLs: &seenCanonicalURLs, into: &rebuilt)
+            }), let row = makeBookmarkSuggestion(matchingBookmark, queryTokens: queryTokens) {
+                rebuilt.append(row)
+                seenCanonicalURLs.insert(completionKey)
             } else {
-                rebuilt.append(makeTopHitSuggestion(from: completion))
+                rebuilt.append(makeTopHitSuggestion(from: completion, queryTokens: queryTokens))
                 seenCanonicalURLs.insert(completionKey)
             }
+            appendSearchWithDefaultEngineSuggestion(trimmed, queryTokens: queryTokens, into: &rebuilt)
+        } else {
+            appendSearchWithDefaultEngineSuggestion(trimmed, queryTokens: queryTokens, into: &rebuilt)
         }
 
-        // 2. Bookmarks / Pinned tabs (never truncated)
-        appendBookmarks(
-            matchedBookmarks,
-            seenCanonicalURLs: &seenCanonicalURLs,
-            into: &rebuilt
+        // 2. Unified Blended Candidates (Bookmarks + Open Tabs + History + Remote Search Suggestions)
+        var pool: [LauncherSuggestionRanker.BlendedItem<LauncherSuggestion>] = []
+        pool.reserveCapacity(
+            matchedBookmarks.count + eligibleNormalTabs.count + latestHistories.count + latestRemoteSuggestions.count
         )
 
-        // 3. Open normal tabs
-        appendOpenTabs(
-            eligibleNormalTabs,
-            maxCount: Self.maxOpenTabSuggestions,
-            seenCanonicalURLs: &seenCanonicalURLs,
-            into: &rebuilt
-        )
+        for tab in matchedBookmarks {
+            let canonical = LauncherSuggestionRanker.canonicalURLKey(for: tab.url)
+            guard !seenCanonicalURLs.contains(canonical) else { continue }
+            guard let row = makeBookmarkSuggestion(tab, queryTokens: queryTokens) else { continue }
+            let rawScore = LauncherSuggestionRanker.scoreTabSearch(
+                title: tab.title,
+                url: tab.url,
+                lastAccessedAt: tab.lastAccessedAt,
+                query: trimmed,
+                now: now
+            ) ?? 200
+            let score = LauncherSuggestionRanker.unifiedTabScore(
+                rawScore: rawScore,
+                tokenCount: queryTokens.count,
+                isBookmark: true,
+                isFavorite: tab.type == .fav,
+                isNavigationIntent: isNavigationIntent
+            )
+            pool.append(.init(kind: .bookmark, score: score, canonicalURLKey: canonical, payload: row))
+        }
 
-        // 4. History
-        appendHistorySuggestions(
-            latestHistories,
-            maxCount: Self.maxHistorySuggestions,
-            seenCanonicalURLs: &seenCanonicalURLs,
-            into: &rebuilt
-        )
+        for tab in eligibleNormalTabs {
+            let canonical = LauncherSuggestionRanker.canonicalURLKey(for: tab.url)
+            guard !seenCanonicalURLs.contains(canonical) else { continue }
+            guard let row = makeOpenTabSuggestion(tab, queryTokens: queryTokens) else { continue }
+            let rawScore = LauncherSuggestionRanker.scoreTabSearch(
+                title: tab.title,
+                url: tab.url,
+                lastAccessedAt: tab.lastAccessedAt,
+                query: trimmed,
+                now: now
+            ) ?? 180
+            let score = LauncherSuggestionRanker.unifiedTabScore(
+                rawScore: rawScore,
+                tokenCount: queryTokens.count,
+                isBookmark: false,
+                isFavorite: false,
+                isNavigationIntent: isNavigationIntent
+            )
+            pool.append(.init(kind: .openTab, score: score, canonicalURLKey: canonical, payload: row))
+        }
 
-        // 5. Search (default engine + remote suggestions)
-        appendSearchWithDefaultEngineSuggestion(trimmed, into: &rebuilt)
-        appendRemoteSuggestions(
+        for history in latestHistories {
+            let canonical = LauncherSuggestionRanker.canonicalURLKey(for: history.url)
+            guard !seenCanonicalURLs.contains(canonical) else { continue }
+            guard let row = makeHistorySuggestion(history, queryTokens: queryTokens) else { continue }
+            let score = LauncherSuggestionRanker.unifiedHistoryScore(
+                history,
+                tokens: queryTokens,
+                fullQuery: fullQuery,
+                isNavigationIntent: isNavigationIntent,
+                now: now
+            )
+            pool.append(.init(kind: .history, score: score, canonicalURLKey: canonical, payload: row))
+        }
+
+        let existingTitles = Set(rebuilt.map(\.title))
+        let filteredRemote = LauncherSuggestionRanker.filterRemoteSuggestions(
             latestRemoteSuggestions,
-            query: trimmed,
-            maxCount: Self.maxRemoteSuggestions,
-            into: &rebuilt
+            excludingQuery: trimmed,
+            existingTitles: existingTitles,
+            limit: Self.maxRemoteSuggestions
         )
+        for (rank, suggestionText) in filteredRemote.enumerated() {
+            let row = LauncherSuggestion(
+                id: LauncherSuggestion.stableID(namespace: "autosuggest", key: suggestionText),
+                type: .suggestedQuery,
+                title: suggestionText,
+                queryTokens: queryTokens,
+                action: { [weak self] in self?.onSubmit?(suggestionText) }
+            )
+            let score = LauncherSuggestionRanker.unifiedRemoteSearchScore(
+                rank: rank,
+                isNavigationIntent: isNavigationIntent
+            )
+            pool.append(.init(kind: .remoteSearch, score: score, canonicalURLKey: nil, payload: row))
+        }
 
-        // 6. AI suggestions (when query is conversational / natural language)
+        let remainingSlots = max(0, Self.maxTotalCoreSuggestions - rebuilt.count)
+        let blended = LauncherSuggestionRanker.blendCandidates(
+            pool,
+            initialSeenURLKeys: seenCanonicalURLs,
+            maxTotal: remainingSlots,
+            maxBookmarks: Self.maxBookmarkSuggestions,
+            maxOpenTabs: Self.maxOpenTabSuggestions,
+            maxHistory: Self.maxHistorySuggestions,
+            maxRemoteSearch: Self.maxRemoteSuggestions
+        )
+        rebuilt.append(contentsOf: blended)
+
+        // 3. AI suggestions (only when query is conversational / natural language)
         appendAISuggestionsIfNeeded(trimmed, into: &rebuilt)
 
         let previousFocused = focusedElement
         suggestions = rebuilt
         if !rebuilt.isEmpty {
-            if hasUserMovedFocus, rebuilt.contains(where: { $0.id == previousFocused }) {
-                focusedElement = previousFocused
+            let nextFocused: UUID = if hasUserMovedFocus, rebuilt.contains(where: { $0.id == previousFocused }) {
+                previousFocused
             } else {
-                focusedElement = rebuilt.first?.id ?? UUID()
+                rebuilt.first?.id ?? UUID()
+            }
+            if focusedElement != nextFocused {
+                focusedElement = nextFocused
             }
         }
     }
@@ -356,84 +472,75 @@ class LauncherViewModel: ObservableObject {
         )
     }
 
+    private func makeBookmarkSuggestion(_ tab: Tab, queryTokens: [String] = []) -> LauncherSuggestion? {
+        guard let tabManager, let historyManager, let downloadManager, let privacyMode else {
+            return nil
+        }
+        let displayTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? LauncherSuggestionRanker.displayURL(for: tab.url)
+            : tab.title
+        return LauncherSuggestion(
+            id: tab.id,
+            type: .bookmark,
+            section: .bookmarks,
+            title: displayTitle,
+            url: tab.url,
+            faviconURL: tab.favicon,
+            faviconLocalFile: tab.faviconLocalFile,
+            isFavoriteBookmark: tab.type == .fav,
+            queryTokens: queryTokens,
+            action: {
+                if !tab.isWebViewReady {
+                    tab.restoreTransientState(
+                        historyManager: historyManager,
+                        downloadManager: downloadManager,
+                        tabManager: tabManager,
+                        isPrivate: privacyMode.isPrivate
+                    )
+                }
+                tabManager.activateTab(tab)
+            }
+        )
+    }
+
     private func appendBookmarks(
         _ tabs: [Tab],
         seenCanonicalURLs: inout Set<String>,
         into target: inout [LauncherSuggestion]
     ) {
-        guard let tabManager, let historyManager, let downloadManager, let privacyMode else {
-            return
-        }
         for tab in tabs {
             let canonical = LauncherSuggestionRanker.canonicalURLKey(for: tab.url)
             guard seenCanonicalURLs.insert(canonical).inserted else { continue }
-            let displayTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? LauncherSuggestionRanker.displayURL(for: tab.url)
-                : tab.title
-            target.append(
-                LauncherSuggestion(
-                    id: tab.id,
-                    type: .bookmark,
-                    section: .bookmarks,
-                    title: displayTitle,
-                    url: tab.url,
-                    faviconURL: tab.favicon,
-                    faviconLocalFile: tab.faviconLocalFile,
-                    isFavoriteBookmark: tab.type == .fav,
-                    action: {
-                        if !tab.isWebViewReady {
-                            tab.restoreTransientState(
-                                historyManager: historyManager,
-                                downloadManager: downloadManager,
-                                tabManager: tabManager,
-                                isPrivate: privacyMode.isPrivate
-                            )
-                        }
-                        tabManager.activateTab(tab)
-                    }
-                )
-            )
+            if let row = makeBookmarkSuggestion(tab) {
+                target.append(row)
+            }
         }
     }
 
-    private func appendOpenTabs(
-        _ tabs: [Tab],
-        maxCount: Int,
-        seenCanonicalURLs: inout Set<String>,
-        into target: inout [LauncherSuggestion]
-    ) {
-        guard maxCount > 0, let tabManager, let historyManager, let downloadManager, let privacyMode else {
-            return
+    private func makeOpenTabSuggestion(_ tab: Tab, queryTokens: [String]) -> LauncherSuggestion? {
+        guard let tabManager, let historyManager, let downloadManager, let privacyMode else {
+            return nil
         }
-        var added = 0
-        for tab in tabs {
-            if tab.id == tabManager.activeTab?.id { continue }
-            if added >= maxCount { break }
-            let canonical = LauncherSuggestionRanker.canonicalURLKey(for: tab.url)
-            guard seenCanonicalURLs.insert(canonical).inserted else { continue }
-            target.append(
-                LauncherSuggestion(
-                    id: tab.id,
-                    type: .openedTab,
-                    title: tab.title,
-                    url: tab.url,
-                    faviconURL: tab.favicon,
-                    faviconLocalFile: tab.faviconLocalFile,
-                    action: {
-                        if !tab.isWebViewReady {
-                            tab.restoreTransientState(
-                                historyManager: historyManager,
-                                downloadManager: downloadManager,
-                                tabManager: tabManager,
-                                isPrivate: privacyMode.isPrivate
-                            )
-                        }
-                        tabManager.activateTab(tab)
-                    }
-                )
-            )
-            added += 1
-        }
+        return LauncherSuggestion(
+            id: tab.id,
+            type: .openedTab,
+            title: tab.title,
+            url: tab.url,
+            faviconURL: tab.favicon,
+            faviconLocalFile: tab.faviconLocalFile,
+            queryTokens: queryTokens,
+            action: {
+                if !tab.isWebViewReady {
+                    tab.restoreTransientState(
+                        historyManager: historyManager,
+                        downloadManager: downloadManager,
+                        tabManager: tabManager,
+                        isPrivate: privacyMode.isPrivate
+                    )
+                }
+                tabManager.activateTab(tab)
+            }
+        )
     }
 
     private func resolvedExplicitURL(from text: String) -> URL? {
@@ -448,7 +555,7 @@ class LauncherViewModel: ObservableObject {
         return nil
     }
 
-    private func makeOpenURLSuggestion(title: String, url: URL) -> LauncherSuggestion {
+    private func makeOpenURLSuggestion(title: String, url: URL, queryTokens: [String] = []) -> LauncherSuggestion {
         let navigateCurrent = self.navigateInCurrentTab
         let tabManager = self.tabManager
         let historyManager = self.historyManager
@@ -459,6 +566,7 @@ class LauncherViewModel: ObservableObject {
             section: .topHit,
             title: title,
             url: url,
+            queryTokens: queryTokens,
             action: {
                 guard let tabManager, let historyManager, let privacyMode else { return }
                 if navigateCurrent {
@@ -474,7 +582,7 @@ class LauncherViewModel: ObservableObject {
         )
     }
 
-    private func makeTopHitSuggestion(from completion: InlineCompletion) -> LauncherSuggestion {
+    private func makeTopHitSuggestion(from completion: InlineCompletion, queryTokens: [String] = []) -> LauncherSuggestion {
         let navigateCurrent = self.navigateInCurrentTab
         let tabManager = self.tabManager
         let historyManager = self.historyManager
@@ -488,6 +596,7 @@ class LauncherViewModel: ObservableObject {
             url: targetURL,
             faviconURL: completion.faviconURL,
             faviconLocalFile: completion.faviconLocalFile,
+            queryTokens: queryTokens,
             action: {
                 guard let tabManager, let historyManager, let privacyMode else { return }
                 if navigateCurrent {
@@ -503,12 +612,20 @@ class LauncherViewModel: ObservableObject {
         )
     }
 
-    private func appendOpenURLSuggestionIfNeeded(_ text: String, into target: inout [LauncherSuggestion]) {
+    private func appendOpenURLSuggestionIfNeeded(
+        _ text: String,
+        queryTokens: [String] = [],
+        into target: inout [LauncherSuggestion]
+    ) {
         guard let url = resolvedExplicitURL(from: text) else { return }
-        target.append(makeOpenURLSuggestion(title: text, url: url))
+        target.append(makeOpenURLSuggestion(title: text, url: url, queryTokens: queryTokens))
     }
 
-    private func appendSearchWithDefaultEngineSuggestion(_ text: String, into target: inout [LauncherSuggestion]) {
+    private func appendSearchWithDefaultEngineSuggestion(
+        _ text: String,
+        queryTokens: [String] = [],
+        into target: inout [LauncherSuggestion]
+    ) {
         guard let tabManager else { return }
         let containerId = tabManager.activeContainer?.id
         let searchEngine = searchEngineService.getDefaultSearchEngine(for: containerId)
@@ -518,35 +635,35 @@ class LauncherViewModel: ObservableObject {
                 id: LauncherSuggestion.stableID(namespace: "default-search", key: engineName),
                 type: .suggestedQuery,
                 title: "\(text) - \(engineName)",
+                queryTokens: queryTokens,
                 action: { [weak self] in self?.onSubmit?(nil) }
             )
         )
     }
 
-    private func appendRemoteSuggestions(
-        _ remoteSuggestions: [String],
-        query: String,
-        maxCount: Int,
-        into target: inout [LauncherSuggestion]
-    ) {
-        guard maxCount > 0, !remoteSuggestions.isEmpty else { return }
-        let existingTitles = Set(target.map(\.title))
-        let filtered = LauncherSuggestionRanker.filterRemoteSuggestions(
-            remoteSuggestions,
-            excludingQuery: query,
-            existingTitles: existingTitles,
-            limit: maxCount
+    private func makeHistorySuggestion(_ history: HistoryMatch, queryTokens: [String]) -> LauncherSuggestion? {
+        guard let tabManager, let historyManager, let privacyMode else { return nil }
+        let navigateCurrent = self.navigateInCurrentTab
+        return LauncherSuggestion(
+            id: history.id,
+            type: .suggestedLink,
+            title: history.title,
+            url: history.url,
+            faviconURL: history.faviconURL,
+            faviconLocalFile: history.faviconLocalFile,
+            queryTokens: queryTokens,
+            action: {
+                if navigateCurrent {
+                    tabManager.activeTab?.loadURL(history.url.absoluteString)
+                } else {
+                    tabManager.openTab(
+                        url: history.url,
+                        historyManager: historyManager,
+                        isPrivate: privacyMode.isPrivate
+                    )
+                }
+            }
         )
-        for searchSuggestion in filtered {
-            target.append(
-                LauncherSuggestion(
-                    id: LauncherSuggestion.stableID(namespace: "autosuggest", key: searchSuggestion),
-                    type: .suggestedQuery,
-                    title: searchSuggestion,
-                    action: { [weak self] in self?.onSubmit?(searchSuggestion) }
-                )
-            )
-        }
     }
 
     private func requestAutoSuggestions(_ text: String, requestID: Int) {
@@ -589,44 +706,6 @@ class LauncherViewModel: ObservableObject {
         autoSuggestionRequestID += 1
         remoteSuggestionTask?.cancel()
         remoteSuggestionTask = nil
-    }
-
-    private func appendHistorySuggestions(
-        _ histories: [HistoryMatch],
-        maxCount: Int,
-        seenCanonicalURLs: inout Set<String>,
-        into target: inout [LauncherSuggestion]
-    ) {
-        guard maxCount > 0, let tabManager, let historyManager, let privacyMode else { return }
-        let navigateCurrent = self.navigateInCurrentTab
-        var added = 0
-        for history in histories {
-            if added >= maxCount { break }
-            let canonical = LauncherSuggestionRanker.canonicalURLKey(for: history.url)
-            guard seenCanonicalURLs.insert(canonical).inserted else { continue }
-            target.append(
-                LauncherSuggestion(
-                    id: history.id,
-                    type: .suggestedLink,
-                    title: history.title,
-                    url: history.url,
-                    faviconURL: history.faviconURL,
-                    faviconLocalFile: history.faviconLocalFile,
-                    action: {
-                        if navigateCurrent {
-                            tabManager.activeTab?.loadURL(history.url.absoluteString)
-                        } else {
-                            tabManager.openTab(
-                                url: history.url,
-                                historyManager: historyManager,
-                                isPrivate: privacyMode.isPrivate
-                            )
-                        }
-                    }
-                )
-            )
-            added += 1
-        }
     }
 
     private func appendAISuggestionsIfNeeded(_ text: String, into target: inout [LauncherSuggestion]) {

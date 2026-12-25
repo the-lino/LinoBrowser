@@ -246,4 +246,214 @@ struct LauncherAutocompleteTests {
         #expect(ranked.count <= 12)
         #expect(elapsedMs < 250.0, "Expected 5k-entry ranking well under 250ms, took \(elapsedMs)ms")
     }
+
+    @Test func demotesSearchEngineResultPagesBelowRealSitesAndRoot() throws {
+        let now = Date()
+        let googleRoot = try makeHistory(
+            url: "https://google.com/",
+            title: "Google",
+            visitCount: 5,
+            secondsAgo: 3600
+        )
+        let googleSERP = try makeHistory(
+            url: "https://www.google.com/search?client=safari&q=test",
+            title: "test - Google 搜索",
+            visitCount: 1,
+            secondsAgo: 10
+        )
+        let gemini = try makeHistory(
+            url: "https://gemini.google.com/app",
+            title: "Google Gemini",
+            visitCount: 5,
+            secondsAgo: 120
+        )
+
+        let ranked = LauncherSuggestionRanker.rankAndDeduplicateHistory(
+            [googleSERP, gemini, googleRoot],
+            query: "google",
+            limit: 5,
+            now: now
+        )
+        #expect(ranked.count == 3)
+        #expect(ranked[0].urlString == "https://google.com/")
+        #expect(ranked[1].urlString == "https://gemini.google.com/app")
+        #expect(ranked[2].urlString == "https://www.google.com/search?client=safari&q=test")
+    }
+
+    @Test func filtersRedirectWrappersAndPrefersCleanPagesOverLongQueryURLs() throws {
+        let now = Date()
+        let redirect = try makeHistory(
+            url: "https://www.google.com/url?sa=t&source=web&rct=j&url=https%3A%2F%2Fexample.com&opi=89978449",
+            title: "google.com",
+            visitCount: 50,
+            secondsAgo: 5
+        )
+        let flightsQuery = try makeHistory(
+            url: "https://www.google.com/travel/flights?client=safari&tfs=CBwQAhopEgoyMDI2LTEyLTI1agcIARIDU0hB&hl=zh-CN&gl=cn&curr=CNY&extra=1FRQWhvRFZWTkVPREJ3K1BzRQ",
+            title: "从上海到佳木斯市 | Google 机票",
+            visitCount: 1,
+            secondsAgo: 10
+        )
+        let gemini = try makeHistory(
+            url: "https://gemini.google.com/app",
+            title: "Google Gemini",
+            visitCount: 12,
+            secondsAgo: 60
+        )
+        let flow = try makeHistory(
+            url: "https://flow.google.com/",
+            title: "Google Flow",
+            visitCount: 8,
+            secondsAgo: 120
+        )
+
+        let matched = LauncherSuggestionRanker.matchHistory([redirect, flightsQuery, gemini, flow], query: "google")
+        #expect(!matched.contains { $0.urlString.contains("/url?") })
+
+        let ranked = LauncherSuggestionRanker.rankAndDeduplicateHistory(matched, query: "google", limit: 5, now: now)
+        #expect(ranked.first?.urlString == "https://gemini.google.com/app" || ranked.first?.urlString == "https://flow.google.com/")
+        #expect(ranked.last?.urlString == flightsQuery.urlString)
+
+        // Tracking params stripped in displayURL
+        let cleanDisplay = LauncherSuggestionRanker.displayURL(for: flightsQuery.url)
+        #expect(!cleanDisplay.contains("client=safari"))
+    }
+
+    @Test func tabSearchRewardsCombinedHostAndTitleMatch() throws {
+        let now = Date()
+        let geminiURL = try #require(URL(string: "https://gemini.google.com/app"))
+        let flowURL = try #require(URL(string: "https://labs.google/fx/tools/flow"))
+        let geminiScore = try #require(LauncherSuggestionRanker.scoreTabSearch(
+            title: "Google Gemini",
+            url: geminiURL,
+            lastAccessedAt: now.addingTimeInterval(-120),
+            query: "google",
+            now: now
+        ))
+        let flowScore = try #require(LauncherSuggestionRanker.scoreTabSearch(
+            title: "Google Flow - Nov 23 - 16:17",
+            url: flowURL,
+            lastAccessedAt: now.addingTimeInterval(-120),
+            query: "google",
+            now: now
+        ))
+        #expect(geminiScore >= flowScore)
+    }
+
+    @Test @MainActor func newTabAfterClosingUsesMaxOrderAndSidebarSortBreaksTies() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let container = TabContainer(name: "Main", emoji: "🌐")
+        modelContext.insert(container)
+
+        let url = try #require(URL(string: "https://example.com"))
+        let tab1 = Tab(url: url, title: "Oldest", container: container, type: .normal, order: 1, isPrivate: true)
+        let tab2 = Tab(url: url, title: "HighOrder", container: container, type: .normal, order: 10, isPrivate: true)
+        container.tabs.append(contentsOf: [tab1, tab2])
+        try modelContext.save()
+
+        let historyManager = HistoryManager(modelContainer: modelContainer, modelContext: modelContext)
+        let downloadManager = DownloadManager(modelContainer: modelContainer, modelContext: modelContext)
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: MediaController(),
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        tabManager.activateContainer(container, activateLastAccessedTab: false)
+
+        let opened = try #require(tabManager.openTab(
+            url: url,
+            historyManager: historyManager,
+            downloadManager: downloadManager,
+            focusAfterOpening: false,
+            isPrivate: true
+        ))
+        #expect(opened.order == 11)
+
+        // Deterministic tie-breaking when two tabs share the same order
+        let older = Tab(url: url, title: "Older", container: container, type: .normal, order: 5, isPrivate: true)
+        older.createdAt = Date(timeIntervalSince1970: 100)
+        let newer = Tab(url: url, title: "Newer", container: container, type: .normal, order: 5, isPrivate: true)
+        newer.createdAt = Date(timeIntervalSince1970: 200)
+        #expect(Tab.sidebarSortOrder(newer, older) == true)
+        #expect(Tab.sidebarSortOrder(older, newer) == false)
+    }
+
+    @Test func unifiedBlendingInterleavesSearchAndLocalMatchesWithCaps() throws {
+        let now = Date()
+        let strongHistory = try makeHistory(
+            url: "https://gemini.google.com/app",
+            title: "Google Gemini",
+            visitCount: 25,
+            secondsAgo: 120
+        )
+        let weakHistory = try makeHistory(
+            url: "https://mail.google.com/mail/u/0?foo=bar",
+            title: "Old Thread",
+            visitCount: 1,
+            secondsAgo: 86400 * 20
+        )
+        let serpHistory = try makeHistory(
+            url: "https://www.google.com/search?q=google",
+            title: "google - Google Search",
+            visitCount: 10,
+            secondsAgo: 30
+        )
+
+        // Search-intent query: remote search suggestions beat weak/SERP history,
+        // while a strong exact-match bookmark interleaves near the top.
+        let bookmarkScore = LauncherSuggestionRanker.unifiedTabScore(
+            rawScore: 760,
+            tokenCount: 1,
+            isBookmark: true,
+            isFavorite: true,
+            isNavigationIntent: false
+        )
+        let remote0 = LauncherSuggestionRanker.unifiedRemoteSearchScore(rank: 0, isNavigationIntent: false)
+        let remote1 = LauncherSuggestionRanker.unifiedRemoteSearchScore(rank: 1, isNavigationIntent: false)
+        let weakHistScore = LauncherSuggestionRanker.unifiedHistoryScore(
+            weakHistory,
+            tokens: ["google"],
+            fullQuery: "google",
+            isNavigationIntent: false,
+            now: now
+        )
+        let serpScore = LauncherSuggestionRanker.unifiedHistoryScore(
+            serpHistory,
+            tokens: ["google"],
+            fullQuery: "google",
+            isNavigationIntent: false,
+            now: now
+        )
+        let strongHistScore = LauncherSuggestionRanker.unifiedHistoryScore(
+            strongHistory,
+            tokens: ["google"],
+            fullQuery: "google",
+            isNavigationIntent: true,
+            now: now
+        )
+
+        #expect(bookmarkScore > remote0)
+        #expect(remote0 > remote1)
+        #expect(remote1 > weakHistScore)
+        #expect(weakHistScore > serpScore)
+        #expect(strongHistScore > serpScore)
+
+        let blended = LauncherSuggestionRanker.blendCandidates(
+            [
+                .init(kind: .history, score: weakHistScore, canonicalURLKey: "mail.google.com/mail/u/0", payload: "weak-history"),
+                .init(kind: .history, score: serpScore, canonicalURLKey: "google.com/search", payload: "serp"),
+                .init(kind: .remoteSearch, score: remote0, canonicalURLKey: nil, payload: "remote-0"),
+                .init(kind: .remoteSearch, score: remote1, canonicalURLKey: nil, payload: "remote-1"),
+                .init(kind: .bookmark, score: bookmarkScore, canonicalURLKey: "gemini.google.com/app", payload: "bookmark-gemini"),
+                // Duplicate canonical URL from history must be deduplicated against the bookmark.
+                .init(kind: .history, score: strongHistScore, canonicalURLKey: "gemini.google.com/app", payload: "dup-history")
+            ],
+            maxTotal: 4
+        )
+
+        #expect(blended == ["bookmark-gemini", "remote-0", "remote-1", "weak-history"])
+    }
 }

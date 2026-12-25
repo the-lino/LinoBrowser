@@ -195,7 +195,7 @@ struct DownloadsHistoryView: View {
     private var noResultsState: some View {
         VStack(spacing: 8) {
             Spacer()
-            Text("No results for \u{201C}\(searchText)\u{201D}")
+            Text(L10n.format("No results for \u{201C}%@\u{201D}", searchText))
                 .font(.system(size: 13))
                 .foregroundColor(theme.mutedForeground)
                 .lineLimit(2)

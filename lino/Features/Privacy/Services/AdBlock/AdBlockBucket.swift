@@ -126,8 +126,8 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
 }
 
 struct AdBlockMetadata: Codable, Equatable {
-    /// v12: convert domain-scoped CSS rules to URL-trie prefixes, strip trailing `.*`, and prune mid-`.*` rules that trigger WebKit DFACheckpoint sub-DFAs.
-    static let currentCompilerVersion = 12
+    /// v13: v12 + prune pathological `.+` and 6+-char-class DFA-exploding `url-filter` rules.
+    static let currentCompilerVersion = 13
 
     var compilerVersion: Int
     var lastUpdated: Date?

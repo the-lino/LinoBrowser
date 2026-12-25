@@ -139,13 +139,13 @@ struct UserscriptEngineTests {
         let draft = await store.prepareInstall(source: src, fetchRequires: false)
         let record = try store.commitInstall(draft)
 
-        // Safety invariant: disabled by default in all Spaces.
-        #expect(record.enabledSpaceIDs.isEmpty)
-        #expect(store.enabledScripts(for: spaceA).isEmpty)
-        #expect(store.enabledScripts(for: spaceB).isEmpty)
+        // Enabled by default in all Spaces unless explicitly disabled per Space.
+        #expect(record.disabledSpaceIDs.isEmpty)
+        #expect(store.enabledScripts(for: spaceA).map(\.id) == [record.id])
+        #expect(store.enabledScripts(for: spaceB).map(\.id) == [record.id])
 
-        // Enabling in Space A never enables in Space B.
-        store.setEnabled(true, scriptID: record.id, spaceID: spaceA)
+        // Disabling in Space B never disables in Space A.
+        store.setEnabled(false, scriptID: record.id, spaceID: spaceB)
         #expect(store.enabledScripts(for: spaceA).map(\.id) == [record.id])
         #expect(store.enabledScripts(for: spaceB).isEmpty)
 
@@ -301,7 +301,7 @@ struct UserscriptEngineTests {
             privacySettings: SpacePrivacySettings()
         )
 
-        // 1. Disabled by default -> 0 userscripts injected (zero content tax).
+        // 1. Enabled by default in all Spaces -> matching URL injects 1 userscript.
         let profileA = BrowserEngineProfile(identifier: spaceA, isPrivate: false)
         let pageA = BrowserPage(
             profile: profileA,
@@ -311,10 +311,9 @@ struct UserscriptEngineTests {
             userscriptStore: store
         )
         defer { pageA.teardown() }
-        #expect(pageA.lastInstalledUserscriptCount == 0)
+        #expect(pageA.lastInstalledUserscriptCount == 1)
 
-        // 2. Enable in Space A -> unmatched URL still has 0 userscripts injected (Speedometer invariant!).
-        store.setEnabled(true, scriptID: record.id, spaceID: spaceA)
+        // 2. Unmatched URL still has 0 userscripts injected (Speedometer invariant!).
         let pageUnmatched = BrowserPage(
             profile: profileA,
             configuration: config,
@@ -337,7 +336,8 @@ struct UserscriptEngineTests {
         defer { privatePage.teardown() }
         #expect(privatePage.lastInstalledUserscriptCount == 0)
 
-        // 4. Space B (script not enabled) -> 0 userscripts.
+        // 4. Space B (explicitly disabled in Space B) -> 0 userscripts, Space A unaffected.
+        store.setEnabled(false, scriptID: record.id, spaceID: spaceB)
         let profileB = BrowserEngineProfile(identifier: spaceB, isPrivate: false)
         let pageB = BrowserPage(
             profile: profileB,
@@ -453,6 +453,189 @@ struct UserscriptEngineTests {
             "document.documentElement.getAttribute('data-lino-runs')"
         ) as? String
         #expect(afterDisable == nil || afterDisable == "")
+    }
+
+    @Test func autoDetectorRecognizesUserscriptURLsAndScriptPages() {
+        #expect(UserscriptAutoDetector.isUserscriptURL(URL(string: "https://update.greasyfork.org/scripts/444969/My%20Novel%20Reader.user.js")!))
+        #expect(UserscriptAutoDetector.isUserscriptURL(URL(string: "https://example.com/dl?id=1")!, suggestedFilename: "helper.user.js"))
+        #expect(!UserscriptAutoDetector.isUserscriptURL(URL(string: "https://example.com/app.js")!))
+        #expect(!UserscriptAutoDetector.isUserscriptURL(URL(string: "file:///tmp/test.user.js")!))
+
+        // GitHub /blob/ -> raw.githubusercontent.com
+        let ghBlob = URL(string: "https://github.com/user/repo/blob/main/scripts/helper.user.js")!
+        #expect(UserscriptAutoDetector.directUserscriptURL(forPageURL: ghBlob)?.absoluteString
+            == "https://raw.githubusercontent.com/user/repo/main/scripts/helper.user.js")
+        #expect(UserscriptAutoDetector.directUserscriptURL(forPageURL: URL(string: "https://github.com/user/repo/blob/main/app.js")!) == nil)
+
+        // OpenUserJS script page -> install URL
+        let oujs = URL(string: "https://openuserjs.org/scripts/author/CoolScript")!
+        #expect(UserscriptAutoDetector.directUserscriptURL(forPageURL: oujs)?.absoluteString
+            == "https://openuserjs.org/install/author/CoolScript.user.js")
+
+        // Greasy Fork & Sleazy Fork detail pages vs non-detail pages
+        let gfDetail = URL(string: "https://greasyfork.org/zh-CN/scripts/444969-my-novel-reader")!
+        #expect(UserscriptAutoDetector.greasyForkScriptInfo(for: gfDetail)?.scriptID == "444969")
+        #expect(UserscriptAutoDetector.greasyForkFallbackInstallURL(for: gfDetail)?.absoluteString
+            == "https://update.greasyfork.org/scripts/444969/script.user.js")
+        #expect(UserscriptAutoDetector.greasyForkScriptInfo(for: URL(string: "https://greasyfork.org/zh-CN")!) == nil)
+        #expect(UserscriptAutoDetector.greasyForkScriptInfo(for: URL(string: "https://greasyfork.org/zh-CN/scripts/444969-my-novel-reader/feedback")!) == nil)
+
+        // ==UserScript== header validation (including BOM)
+        let validSource = "\u{FEFF}// ==UserScript==\n// @name Test\n// ==/UserScript==\nconsole.log(1);"
+        #expect(UserscriptMetadataParser.hasUserScriptHeader(in: validSource))
+        #expect(!UserscriptMetadataParser.hasUserScriptHeader(in: "<html>404 Not Found</html>"))
+        #expect(!UserscriptMetadataParser.hasUserScriptHeader(in: "console.log('plain js');"))
+    }
+
+    @Test @MainActor func storeUpdatesExistingUserscriptInPlacePreservingSpaceStateAndStorage() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-userscript-update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = UserscriptStore(baseDirectory: tempDir)
+        let spaceA = UUID()
+        let spaceB = UUID()
+
+        let v1Source = """
+        // ==UserScript==
+        // @name Reader Helper
+        // @namespace https://example.com/reader
+        // @version 1.0.0
+        // @match https://example.com/*
+        // ==/UserScript==
+        console.log('v1');
+        """
+        let v1Draft = await store.prepareInstall(
+            source: v1Source,
+            sourceURL: "https://update.greasyfork.org/scripts/123/reader.user.js",
+            fetchRequires: false
+        )
+        let v1Record = try store.commitInstall(v1Draft)
+        store.setEnabled(false, scriptID: v1Record.id, spaceID: spaceB)
+        store.setStorageValue(.string("dark"), forKey: "theme", spaceID: spaceA, scriptID: v1Record.id)
+
+        let v2Source = """
+        // ==UserScript==
+        // @name Reader Helper
+        // @namespace https://example.com/reader
+        // @version 2.0.0
+        // @match https://example.com/*
+        // ==/UserScript==
+        console.log('v2');
+        """
+        let v2Draft = await store.prepareInstall(
+            source: v2Source,
+            sourceURL: "https://update.greasyfork.org/scripts/123/reader.user.js",
+            fetchRequires: false
+        )
+        let matched = store.findExistingRecord(matching: v2Draft.metadata, sourceURL: v2Draft.sourceURL)
+        #expect(matched?.id == v1Record.id)
+
+        let updated = try store.commitInstallOrUpdate(v2Draft, replacing: matched?.id)
+        #expect(updated.id == v1Record.id)
+        #expect(updated.metadata.version == "2.0.0")
+        #expect(store.scripts.count == 1)
+        #expect(!updated.isEnabled(in: spaceB))
+        #expect(updated.isEnabled(in: spaceA))
+        #expect(store.storageSnapshot(spaceID: spaceA, scriptID: updated.id)["theme"] == .string("dark"))
+        #expect(store.sourceCode(for: updated.id)?.contains("console.log('v2');") == true)
+    }
+
+    @Test @MainActor func migratesV150LegacyEnabledSpaceIDsWithoutSilentlyEnablingDisabledSpaces() throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let spaceA = UUID()
+        let spaceB = UUID()
+        let spaceC = UUID()
+        let scriptPartialID = UUID()
+        let scriptAllOffID = UUID()
+
+        // Write a real v1.5.0 manifest using opt-in `enabledSpaceIDs` (no `disabledSpaceIDs` key).
+        let legacyManifestJSON = """
+        [
+          {
+            "enabledSpaceIDs": ["\(spaceA.uuidString)"],
+            "id": "\(scriptPartialID.uuidString)",
+            "installedAt": 700000000,
+            "metadata": {
+              "connects": [],
+              "excludes": [],
+              "grants": ["none"],
+              "includes": [],
+              "matches": ["https://example.com/*"],
+              "name": "Partial Script",
+              "noFrames": false,
+              "requires": [],
+              "runAt": "document-end",
+              "version": "1.0"
+            },
+            "sourceFileName": "\(scriptPartialID.uuidString).user.js",
+            "updatedAt": 700000000
+          },
+          {
+            "enabledSpaceIDs": [],
+            "id": "\(scriptAllOffID.uuidString)",
+            "installedAt": 700000000,
+            "metadata": {
+              "connects": [],
+              "excludes": [],
+              "grants": ["none"],
+              "includes": [],
+              "matches": ["*://*/*"],
+              "name": "Disabled Everywhere Script",
+              "noFrames": false,
+              "requires": [],
+              "runAt": "document-end",
+              "version": "1.0"
+            },
+            "sourceFileName": "\(scriptAllOffID.uuidString).user.js",
+            "updatedAt": 700000000
+          }
+        ]
+        """
+        try legacyManifestJSON.write(
+            to: tempDir.appendingPathComponent("manifest.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let store = UserscriptStore(baseDirectory: tempDir)
+        #expect(store.scripts.count == 2)
+
+        // Before Space IDs are supplied, v1.5.0 opt-in semantics must still hold.
+        let partialPre = try #require(store.record(for: scriptPartialID))
+        let allOffPre = try #require(store.record(for: scriptAllOffID))
+        #expect(partialPre.isEnabled(in: spaceA) == true)
+        #expect(partialPre.isEnabled(in: spaceB) == false)
+        #expect(allOffPre.isEnabled(in: spaceA) == false)
+        #expect(allOffPre.isEnabled(in: spaceB) == false)
+
+        // Migrate against existing Spaces [spaceA, spaceB].
+        store.migrateLegacySpaceEnablementIfNeeded(knownSpaceIDs: [spaceA, spaceB])
+
+        let partialPost = try #require(store.record(for: scriptPartialID))
+        let allOffPost = try #require(store.record(for: scriptAllOffID))
+        #expect(partialPost.legacyEnabledSpaceIDs == nil)
+        #expect(partialPost.disabledSpaceIDs == [spaceB])
+        #expect(allOffPost.legacyEnabledSpaceIDs == nil)
+        #expect(allOffPost.disabledSpaceIDs == [spaceA, spaceB])
+
+        // Persisted JSON must now use `disabledSpaceIDs` and no longer contain `enabledSpaceIDs`.
+        let persistedText = try String(contentsOf: tempDir.appendingPathComponent("manifest.json"), encoding: .utf8)
+        #expect(persistedText.contains("disabledSpaceIDs"))
+        #expect(!persistedText.contains("enabledSpaceIDs"))
+
+        // Reload from disk and confirm v1.5.0 per-Space choices are preserved while future Space C defaults enabled.
+        let reloaded = UserscriptStore(baseDirectory: tempDir)
+        let partialReloaded = try #require(reloaded.record(for: scriptPartialID))
+        let allOffReloaded = try #require(reloaded.record(for: scriptAllOffID))
+        #expect(partialReloaded.isEnabled(in: spaceA) == true)
+        #expect(partialReloaded.isEnabled(in: spaceB) == false)
+        #expect(partialReloaded.isEnabled(in: spaceC) == true)
+        #expect(allOffReloaded.isEnabled(in: spaceA) == false)
+        #expect(allOffReloaded.isEnabled(in: spaceB) == false)
     }
 }
 

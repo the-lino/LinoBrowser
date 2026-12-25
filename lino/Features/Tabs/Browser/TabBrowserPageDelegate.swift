@@ -15,6 +15,9 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
     private var lastProcessTerminationAt: Date?
     private var rapidProcessTerminationCount: Int = 0
     static let rapidTerminationWindowSeconds: TimeInterval = 15
+    private var userscriptDetectionTask: Task<Void, Never>?
+    private var activeUserscriptDetectedURL: URL?
+    private var activeUserscriptPageURL: URL?
 
     func browserPage(
         _ page: BrowserPage,
@@ -39,6 +42,125 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
             DispatchQueue.main.async { [weak tab] in
                 guard let tab, tab.userscriptMenuCommands != commands else { return }
                 tab.userscriptMenuCommands = commands
+            }
+        }
+    }
+
+    func browserPage(_ page: BrowserPage, didDetectUserscriptURL url: URL, isExplicitUserAction: Bool) {
+        Task { @MainActor [weak self] in
+            self?.handleDetectedUserscriptURL(url, isExplicitUserAction: isExplicitUserAction)
+        }
+    }
+
+    @MainActor
+    private func clearPendingUserscriptDetection(for tab: Tab) {
+        userscriptDetectionTask?.cancel()
+        userscriptDetectionTask = nil
+        activeUserscriptDetectedURL = nil
+        activeUserscriptPageURL = nil
+        if tab.pendingUserscriptInstall != nil {
+            tab.pendingUserscriptInstall = nil
+        }
+        if tab.isUserscriptInstallPopoverPresented {
+            tab.isUserscriptInstallPopoverPresented = false
+        }
+    }
+
+    @MainActor
+    private func handleDetectedUserscriptURL(_ url: URL, isExplicitUserAction: Bool) {
+        guard let tab else { return }
+
+        if tab.pendingUserscriptInstall?.detectedURL == url {
+            if isExplicitUserAction {
+                tab.isUserscriptInstallPopoverPresented = true
+            }
+            return
+        }
+
+        if activeUserscriptDetectedURL == url, userscriptDetectionTask != nil {
+            return
+        }
+
+        userscriptDetectionTask?.cancel()
+        activeUserscriptDetectedURL = url
+
+        userscriptDetectionTask = Task { @MainActor [weak self, weak tab] in
+            do {
+                let draft = try await UserscriptStore.shared.prepareInstall(fromURL: url, fetchRequires: true)
+                guard !Task.isCancelled,
+                      let self,
+                      let tab,
+                      self.activeUserscriptDetectedURL == url
+                else { return }
+
+                guard UserscriptMetadataParser.hasUserScriptHeader(in: draft.source) else {
+                    self.userscriptDetectionTask = nil
+                    self.activeUserscriptDetectedURL = nil
+                    return
+                }
+
+                let existing = UserscriptStore.shared.findExistingRecord(
+                    matching: draft.metadata,
+                    sourceURL: draft.sourceURL
+                )
+                let state = PendingUserscriptInstallState(
+                    draft: draft,
+                    sourceHost: url.host ?? tab.url.host ?? "",
+                    detectedURL: url,
+                    existingRecordID: existing?.id,
+                    existingVersion: existing?.metadata.version
+                )
+                tab.pendingUserscriptInstall = state
+                tab.isUserscriptInstallPopoverPresented = isExplicitUserAction || !state.isReinstall
+                self.userscriptDetectionTask = nil
+            } catch {
+                guard !Task.isCancelled, let self, self.activeUserscriptDetectedURL == url else { return }
+                self.userscriptDetectionTask = nil
+                self.activeUserscriptDetectedURL = nil
+                if isExplicitUserAction {
+                    ToastManager.shared.show(
+                        L10n.format("Failed to load userscript: %@", error.localizedDescription),
+                        icon: .system("exclamationmark.triangle.fill")
+                    )
+                }
+            }
+        }
+    }
+
+    private func detectUserscriptOnFinishedPage(_ page: BrowserPage, url: URL) {
+        if UserscriptAutoDetector.isUserscriptURL(url) {
+            Task { @MainActor [weak self] in
+                self?.handleDetectedUserscriptURL(url, isExplicitUserAction: true)
+            }
+            return
+        }
+
+        if let directURL = UserscriptAutoDetector.directUserscriptURL(forPageURL: url) {
+            Task { @MainActor [weak self] in
+                self?.activeUserscriptPageURL = url
+                self?.handleDetectedUserscriptURL(directURL, isExplicitUserAction: false)
+            }
+            return
+        }
+
+        if UserscriptAutoDetector.greasyForkScriptInfo(for: url) != nil {
+            let expectedURL = url
+            page.evaluateJavaScript("document.querySelector('a.install-link')?.href || null") { [weak self] result, _ in
+                let resolvedURL: URL? = {
+                    if let href = result as? String,
+                       let parsed = URL(string: href),
+                       UserscriptAutoDetector.isUserscriptURL(parsed)
+                    {
+                        return parsed
+                    }
+                    return UserscriptAutoDetector.greasyForkFallbackInstallURL(for: expectedURL)
+                }()
+                guard let resolvedURL else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.tab?.url == expectedURL else { return }
+                    self.activeUserscriptPageURL = expectedURL
+                    self.handleDetectedUserscriptURL(resolvedURL, isExplicitUserAction: false)
+                }
             }
         }
     }
@@ -117,6 +239,11 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
             tab.clearNavigationError()
             tab.maintainSnapShots()
             passwordCoordinator?.handleNavigationStarted(to: event.url)
+            if event.url != activeUserscriptDetectedURL && event.url != activeUserscriptPageURL {
+                MainActor.assumeIsolated {
+                    clearPendingUserscriptDetection(for: tab)
+                }
+            }
             if tab.isLoading != event.isLoading {
                 tab.isLoading = event.isLoading
             }
@@ -201,6 +328,7 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
                 tab.setFavicon(allowNetworkFetch: true)
                 recordFinishedHistoryIfNeeded(for: tab)
                 tab.updateHeaderColor()
+                detectUserscriptOnFinishedPage(page, url: url)
             }
             // Resync sidebar mouse shield after history/bfcache restores so a
             // leftover `lino-sb-shield` cannot keep eating dragenter.
@@ -560,22 +688,34 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         guard let tab, tab.maybeIsActive, !tab.colorUpdated else { return }
         guard !page.isLoading, page.contentView.bounds.width > 0 else { return }
 
-        // Zero-CDP native IPC path: fire-and-forget CefFrame::ExecuteJavaScript posts theme color
-        // back via window.__linoNativePost without ever attaching DevTools (Runtime.enable/Page.enable)
-        // to normal browsing tabs or triggering mid-session anti-bot checks on OAuth/login pages.
-        let postColorJS = """
-        (function(){
-            try {
-                if (typeof window.__linoPostThemeColor === 'function') {
-                    window.__linoPostThemeColor();
-                } else if (typeof window.__linoExtractThemeColor === 'function' && window.__linoBridge) {
-                    var c = window.__linoExtractThemeColor();
-                    if (c) window.__linoBridge.postMessage('themeColor', c);
-                }
-            } catch (_) {}
-        })();
-        """
-        page.evaluateJavaScript(postColorJS, completion: nil)
+        // Fast path: WebKit already parsed `<meta name="theme-color">` natively in C++ —
+        // zero JS evaluation, zero IPC, and zero forced layout/getComputedStyle.
+        if let nativeColor = page.nativeThemeColor {
+            tab.updateBackgroundColor(Color(nsColor: nativeColor))
+            tab.colorUpdated = true
+            return
+        }
+
+        // Fallback for sites without `<meta name="theme-color">`: fire-and-forget JS header probe,
+        // deferred while scrolling so layout probes never land mid-scroll.
+        page.performWhenNotScrolling { [weak self, weak page] in
+            guard let self, let page, let tab = self.tab,
+                  tab.maybeIsActive, !tab.colorUpdated, !page.isLoading
+            else { return }
+            let postColorJS = """
+            (function(){
+                try {
+                    if (typeof window.__linoPostThemeColor === 'function') {
+                        window.__linoPostThemeColor();
+                    } else if (typeof window.__linoExtractThemeColor === 'function' && window.__linoBridge) {
+                        var c = window.__linoExtractThemeColor();
+                        if (c) window.__linoBridge.postMessage('themeColor', c);
+                    }
+                } catch (_) {}
+            })();
+            """
+            page.evaluateJavaScript(postColorJS, completion: nil)
+        }
     }
 
     private static func parseCSSColor(_ raw: String) -> NSColor? {

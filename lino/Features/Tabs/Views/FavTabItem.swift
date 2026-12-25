@@ -115,6 +115,7 @@ struct FavTabItem: View, Equatable {
                 .padding(2)
             }
         }
+        .opacity((!tab.isWebViewReady && !isSelected && !isHovering && !isDragging) ? 0.72 : 1.0)
         .onAppear {
             if isSelected {
                 onRestoreActive()
@@ -164,6 +165,30 @@ struct FavTabItem: View, Equatable {
 
             Button(action: onDuplicate) {
                 Label("Duplicate Tab", systemImage: "doc.on.doc")
+            }
+
+            if let host = SettingsStore.normalizedKeepAliveHost(from: tab.url) {
+                let isAlwaysActive = SettingsStore.shared.isAlwaysActiveDomain(for: tab.url)
+                Button {
+                    let added = SettingsStore.shared.toggleAlwaysActiveDomain(for: tab.url)
+                    if added {
+                        tab.browserPage?.resumePageIfNeeded()
+                        ToastManager.shared.show(
+                            L10n.format("Keeping %@ active", host),
+                            icon: .system("bolt.fill")
+                        )
+                    } else {
+                        ToastManager.shared.show(
+                            L10n.format("Allowing %@ to sleep", host),
+                            icon: .system("moon.zzz")
+                        )
+                    }
+                } label: {
+                    Label(
+                        isAlwaysActive ? L10n.string("Allow Site to Sleep") : L10n.string("Keep Site Active"),
+                        systemImage: isAlwaysActive ? "moon.zzz" : "bolt.fill"
+                    )
+                }
             }
 
             // Divider()

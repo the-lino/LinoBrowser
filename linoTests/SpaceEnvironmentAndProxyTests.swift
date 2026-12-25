@@ -55,6 +55,21 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             acceptLanguage: ja,
             isPostOrChallengeRedirect: true
         ))
+        // Popups and server redirects must never cancel-and-reissue (webView.load severs window.opener).
+        XCTAssertFalse(BrowserPage.needsAcceptLanguageReissue(
+            request: postChlReq,
+            navigationType: .other,
+            currentURL: current,
+            acceptLanguage: ja,
+            isPopup: true
+        ))
+        XCTAssertFalse(BrowserPage.needsAcceptLanguageReissue(
+            request: postChlReq,
+            navigationType: .other,
+            currentURL: current,
+            acceptLanguage: ja,
+            isRedirect: true
+        ))
         XCTAssertFalse(check("about:blank"))
     }
 
@@ -1547,5 +1562,106 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         XCTAssertTrue(source.contains("isScriptLikeBlob"))
         XCTAssertTrue(source.contains("blobTotalBytes"))
         XCTAssertTrue(source.contains("8388608"))
+    }
+
+    @MainActor
+    func testPopupOAuthFlowUnderSpaceIsolationPreservesOpenerAndCloses() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let queue = DispatchQueue(label: "lino.test.oauth.popup")
+        let portReady = expectation(description: "listener ready")
+        var port: UInt16 = 0
+        listener.stateUpdateHandler = { state in
+            if case .ready = state, let boundPort = listener.port?.rawValue {
+                port = boundPort
+                portReady.fulfill()
+            }
+        }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let raw = String(data: data ?? Data(), encoding: .utf8) ?? ""
+                let firstLine = raw.split(separator: "\r\n").first ?? ""
+                let path = firstLine.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                let response: String
+                if path == "/opener" {
+                    let body = """
+                    <!doctype html><html><body><script>
+                    window.__oauthMessages = [];
+                    window.addEventListener('message', (e) => {
+                        window.__oauthMessages.push(e.data);
+                        if (e.source) e.source.postMessage('ack:' + e.data, '*');
+                    });
+                    </script>opener</body></html>
+                    """
+                    response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                } else if path == "/google-auth" {
+                    response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:\(port)/callback\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    let body = """
+                    <!doctype html><html><body><script>
+                    window.addEventListener('message', (e) => {
+                        if (e.data === 'ack:oauth-ok') window.close();
+                    });
+                    if (window.opener) window.opener.postMessage('oauth-ok', '*');
+                    </script>callback</body></html>
+                    """
+                    response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                }
+                conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        await fulfillment(of: [portReady], timeout: 5)
+
+        var envSettings = SpaceEnvironmentSettings()
+        envSettings.isIsolationEnabled = true
+        envSettings.languageMode = .custom(["fr-FR", "fr"])
+        let privacySettings = SpacePrivacySettings(blockThirdPartyTrackers: false, adBlocking: false)
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: BrowserEnvironmentScriptBuilder.userScripts(
+                for: envSettings,
+                fingerprintSeed: profile.fingerprintSeed
+            ),
+            privacySettings: privacySettings,
+            environmentSettings: envSettings
+        )
+
+        final class OAuthPopupDelegate: BrowserPageDelegate {
+            var popupPage: BrowserPage?
+            var onClose: (() -> Void)?
+            func browserPage(_ page: BrowserPage, didCreatePopupPage popupPage: BrowserPage, for navigationAction: BrowserNavigationAction) -> Bool {
+                self.popupPage = popupPage
+                popupPage.delegate = self
+                return true
+            }
+            func browserPageDidRequestClose(_ page: BrowserPage) {
+                if page === popupPage {
+                    onClose?()
+                }
+            }
+        }
+
+        let delegate = OAuthPopupDelegate()
+        let closed = expectation(description: "popup closed after postMessage ACK")
+        delegate.onClose = { closed.fulfill() }
+
+        let openerPage = BrowserPage(profile: profile, configuration: config, delegate: delegate)
+        defer {
+            delegate.popupPage?.teardown()
+            openerPage.teardown()
+        }
+
+        openerPage.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/opener")!))
+        _ = try await openerPage.waitForNavigationFinish(timeoutMs: 5000)
+
+        _ = try await openerPage.callPageJavaScript(
+            "window.__pop = window.open('http://localhost:\(port)/google-auth', 'oauth', 'width=500,height=600'); return !!window.__pop;"
+        )
+        await fulfillment(of: [closed], timeout: 5)
+
+        let msgs = try await openerPage.callPageJavaScript("return window.__oauthMessages;") as? [String]
+        XCTAssertEqual(msgs, ["oauth-ok"])
     }
 }

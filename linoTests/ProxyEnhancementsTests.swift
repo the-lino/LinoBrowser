@@ -197,6 +197,21 @@ final class ProxyEnhancementsTests: XCTestCase {
             XCTFail("Expected missing type failure")
         }
 
+        XCTAssertTrue(SingBoxManager.latencyProbeURLs.allSatisfy { $0.scheme == "http" && $0.path.contains("generate_204") })
+
+        let batchNode = ProxyNode(name: "TestS5", protocolType: .socks5, server: "127.0.0.1", port: 1080)
+        let batch = try? SingBoxConfigBuilder.buildBatchDelayTestConfigData(clashAPIPort: 19090, nodes: [batchNode])
+        XCTAssertEqual(batch?.nodeTags.count, 1)
+        if let data = batch?.data,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let exp = json["experimental"] as? [String: Any],
+           let clashAPI = exp["clash_api"] as? [String: Any]
+        {
+            XCTAssertEqual(clashAPI["external_controller"] as? String, "127.0.0.1:19090")
+        } else {
+            XCTFail("Expected experimental.clash_api.external_controller in batch delay test config")
+        }
+
         if case .authFailed = SingBoxManager.classifyError(urlError: nil, httpStatus: 407, stderr: "") {
             // expected
         } else {

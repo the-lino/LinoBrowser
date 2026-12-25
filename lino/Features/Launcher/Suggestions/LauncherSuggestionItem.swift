@@ -1,67 +1,28 @@
 import SwiftUI
 
-struct LauncherSuggestionItem: View {
+struct LauncherSuggestionItem: View, Equatable {
     let suggestion: LauncherSuggestion
     let isFocused: Bool
-    var query: String = ""
+    let scrollGate: SuggestionsScrollGate
     let onHoverFocus: () -> Void
+    let onSelect: () -> Void
+
+    static func == (lhs: LauncherSuggestionItem, rhs: LauncherSuggestionItem) -> Bool {
+        lhs.isFocused == rhs.isFocused
+            && lhs.suggestion.id == rhs.suggestion.id
+            && lhs.suggestion.title == rhs.suggestion.title
+            && lhs.suggestion.displayURL == rhs.suggestion.displayURL
+            && lhs.suggestion.highlightKey == rhs.suggestion.highlightKey
+            && lhs.suggestion.faviconURL == rhs.suggestion.faviconURL
+            && lhs.suggestion.resolvedFaviconLocalFile == rhs.suggestion.resolvedFaviconLocalFile
+            && lhs.suggestion.isFavoriteBookmark == rhs.suggestion.isFavoriteBookmark
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.launcherMouseHasMoved) private var mouseHasMoved
-    @EnvironmentObject var appState: AppState
 
     private var isAIChat: Bool {
         suggestion.type == .aiChat
-    }
-
-    private var formattedURL: String? {
-        guard let url = suggestion.url else { return nil }
-        return LauncherSuggestionRanker.displayURL(for: url)
-    }
-
-    private var shouldShowURL: Bool {
-        guard let url = suggestion.url, let formatted = formattedURL else { return false }
-        if isAIChat || suggestion.type == .suggestedQuery || suggestion.type == .openedTab { return false }
-        let urlString = url.absoluteString
-        if suggestion.title == urlString
-            || suggestion.title.caseInsensitiveCompare(formatted) == .orderedSame
-            || urlString.hasSuffix("://\(suggestion.title)")
-            || urlString.hasSuffix("://\(suggestion.title)/")
-        { return false }
-        return true
-    }
-
-    private func highlightedText(
-        _ text: String,
-        fontSize: CGFloat,
-        baseWeight: Font.Weight,
-        highlightWeight: Font.Weight,
-        highlightColor: Color? = nil
-    ) -> AttributedString {
-        var attributed = AttributedString(text)
-        attributed.font = .system(size: fontSize, weight: baseWeight)
-        let tokens = LauncherSuggestionRanker.tokens(from: query)
-        guard !tokens.isEmpty, !isAIChat else { return attributed }
-
-        for token in tokens where !token.isEmpty {
-            var searchStart = text.startIndex
-            while searchStart < text.endIndex,
-                  let range = text.range(
-                      of: token,
-                      options: [.caseInsensitive, .diacriticInsensitive],
-                      range: searchStart ..< text.endIndex
-                  )
-            {
-                if let attrRange = Range(range, in: attributed) {
-                    attributed[attrRange].font = .system(size: fontSize, weight: highlightWeight)
-                    if let highlightColor {
-                        attributed[attrRange].foregroundColor = highlightColor
-                    }
-                }
-                searchStart = range.upperBound
-            }
-        }
-        return attributed
     }
 
     private var foregroundColor: Color {
@@ -75,8 +36,7 @@ struct LauncherSuggestionItem: View {
 
     @ViewBuilder
     var icon: some View {
-        let resolvedLocalFile = suggestion.faviconLocalFile
-            ?? suggestion.url.flatMap { FaviconService.shared.cachedFaviconFileURL(for: $0) }
+        let resolvedLocalFile = suggestion.resolvedFaviconLocalFile
         if isAIChat, let suggestionIcon = suggestion.icon, !suggestionIcon.isEmpty {
             Image(suggestionIcon)
                 .resizable()
@@ -110,8 +70,7 @@ struct LauncherSuggestionItem: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(theme.foreground.opacity(0.07))
-            .clipConditionallyConcentric(cornerRadius: 8, style: .continuous)
+            .background(theme.foreground.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else if suggestion.type == .bookmark {
             Image(systemName: suggestion.isFavoriteBookmark ? "star.fill" : "pin.fill")
                 .font(.system(size: 10.5, weight: .medium))
@@ -130,17 +89,13 @@ struct LauncherSuggestionItem: View {
                     .frame(width: 12, height: 12)
                     .padding(6)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                isFocused
-                                    ? theme.foreground : theme.foreground.opacity(0.07)
-                            )
+                        isFocused ? theme.foreground : theme.foreground.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                     .foregroundStyle(
                         isFocused ? theme.background : .secondary
                     )
             }
-            .clipConditionallyConcentric(cornerRadius: 8, style: .continuous)
         }
     }
 
@@ -148,54 +103,48 @@ struct LauncherSuggestionItem: View {
         HStack(alignment: .center, spacing: 10) {
             icon
             HStack(alignment: .center, spacing: 4) {
-                Text(
-                    highlightedText(
-                        suggestion.title,
-                        fontSize: 13.5,
-                        baseWeight: .medium,
-                        highlightWeight: .semibold,
-                        highlightColor: isFocused ? nil : theme.foreground.opacity(0.9)
-                    )
-                )
-                .foregroundStyle(foregroundColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                if let highlightedTitle = suggestion.highlightedTitle {
+                    Text(highlightedTitle)
+                        .foregroundStyle(foregroundColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else {
+                    Text(suggestion.title)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(foregroundColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
 
-                if shouldShowURL, let formattedURL {
-                    Text(
-                        highlightedText(
-                            " — \(formattedURL)",
-                            fontSize: 12.5,
-                            baseWeight: .regular,
-                            highlightWeight: .semibold,
-                            highlightColor: theme.foreground.opacity(0.75)
-                        )
-                    )
-                    .foregroundStyle(Color(.secondaryLabelColor))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if let displayURL = suggestion.displayURL {
+                    if let highlightedURL = suggestion.highlightedURL {
+                        Text(highlightedURL)
+                            .foregroundStyle(Color(.secondaryLabelColor))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text(" — \(displayURL)")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(Color(.secondaryLabelColor))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
             }
             Spacer(minLength: 8)
             actionLabel
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .frame(height: 38)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(backgroundColor)
-        .clipConditionallyConcentric(cornerRadius: 11, style: .continuous)
-        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture {
-            suggestion.action()
-            DispatchQueue.main.async {
-                appState.showLauncher = false
-                appState.isURLBarEditing = false
-            }
+            onSelect()
         }
         .onHover { hover in
-            if hover, mouseHasMoved {
-                onHoverFocus()
-            }
+            guard hover, mouseHasMoved, !scrollGate.isScrolling else { return }
+            onHoverFocus()
         }
     }
 }

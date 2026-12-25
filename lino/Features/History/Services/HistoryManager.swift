@@ -14,6 +14,10 @@ struct HistoryMatch: Sendable, Hashable {
     let normalizedHost: String
     let normalizedPath: String
     let isRootURL: Bool
+    let hasQuery: Bool
+    let hasHanTitle: Bool
+    let isRedirectOrJunk: Bool
+    let isSearchResultsPage: Bool
     let faviconURL: URL
     let faviconLocalFile: URL?
     let lastAccessedAt: Date
@@ -33,12 +37,27 @@ struct HistoryMatch: Sendable, Hashable {
         let rawURL = url.absoluteString
         self.urlString = rawURL
         self.title = title
-        self.searchableURL = rawURL.lowercased()
+        let lowerURL = rawURL.lowercased()
+        self.searchableURL = lowerURL
         self.searchableTitle = title.lowercased()
-        self.normalizedHost = LauncherSuggestionRanker.strippedHost(for: url)
+        let host = LauncherSuggestionRanker.strippedHost(for: url)
+        self.normalizedHost = host
         let lowerPath = url.path.lowercased()
         self.normalizedPath = lowerPath
-        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && (url.query ?? "").isEmpty
+        let queryPresent = !(url.query ?? "").isEmpty
+        self.hasQuery = queryPresent
+        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && !queryPresent
+        self.hasHanTitle = PinyinSearchIndex.containsHanCharacter(title)
+        self.isRedirectOrJunk = LauncherSuggestionRanker.isRedirectOrJunkURL(
+            host: host,
+            path: lowerPath,
+            searchableURL: lowerURL
+        )
+        self.isSearchResultsPage = !self.isRootURL && LauncherSuggestionRanker.isSearchResultsPage(
+            host: host,
+            path: lowerPath,
+            searchableURL: lowerURL
+        )
         self.faviconURL = faviconURL
         self.faviconLocalFile = faviconLocalFile
         self.lastAccessedAt = lastAccessedAt
@@ -50,12 +69,27 @@ struct HistoryMatch: Sendable, Hashable {
         self.url = history.url
         self.urlString = history.urlString
         self.title = history.title
-        self.searchableURL = history.urlString.lowercased()
+        let lowerURL = history.urlString.lowercased()
+        self.searchableURL = lowerURL
         self.searchableTitle = history.title.lowercased()
-        self.normalizedHost = LauncherSuggestionRanker.strippedHost(for: history.url)
+        let host = LauncherSuggestionRanker.strippedHost(for: history.url)
+        self.normalizedHost = host
         let lowerPath = history.url.path.lowercased()
         self.normalizedPath = lowerPath
-        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && (history.url.query ?? "").isEmpty
+        let queryPresent = !(history.url.query ?? "").isEmpty
+        self.hasQuery = queryPresent
+        self.isRootURL = (lowerPath.isEmpty || lowerPath == "/") && !queryPresent
+        self.hasHanTitle = PinyinSearchIndex.containsHanCharacter(history.title)
+        self.isRedirectOrJunk = LauncherSuggestionRanker.isRedirectOrJunkURL(
+            host: host,
+            path: lowerPath,
+            searchableURL: lowerURL
+        )
+        self.isSearchResultsPage = !self.isRootURL && LauncherSuggestionRanker.isSearchResultsPage(
+            host: host,
+            path: lowerPath,
+            searchableURL: lowerURL
+        )
         self.faviconURL = history.faviconURL
         self.faviconLocalFile = history.faviconLocalFile
         self.lastAccessedAt = history.lastAccessedAt
@@ -184,6 +218,33 @@ actor HistoryStoreActor {
         recentCacheByContainer[containerID] = (items: [], mayHaveMoreInDB: false)
     }
 
+    /// Shift-left prewarm: populates the in-memory recent-history cache and Han pinyin index
+    /// off the main actor before the user ever opens the Launcher or URL bar.
+    func prewarmCache(for containerID: UUID, waitForPinyin: Bool = false) async {
+        guard recentCacheByContainer[containerID] == nil else { return }
+        let loaded = fetchRecent(for: containerID, limit: Self.recentCacheLimit)
+        recentCacheByContainer[containerID] = (
+            items: loaded,
+            mayHaveMoreInDB: loaded.count >= Self.recentCacheLimit
+        )
+        let titlesToWarm = loaded.compactMap { $0.hasHanTitle ? $0.title : nil }
+        guard !titlesToWarm.isEmpty else { return }
+        if waitForPinyin {
+            PinyinSearchIndex.prewarmBatch(titlesToWarm)
+        } else {
+            Task.detached(priority: .utility) {
+                let batchSize = 64
+                var idx = 0
+                while idx < titlesToWarm.count {
+                    let end = min(idx + batchSize, titlesToWarm.count)
+                    PinyinSearchIndex.prewarmBatch(titlesToWarm[idx..<end])
+                    idx = end
+                    await Task.yield()
+                }
+            }
+        }
+    }
+
     func searchMatches(_ trimmedText: String, containerID: UUID, limit: Int) -> [HistoryMatch] {
         let signpost = PerformanceSignposts.signposter.beginInterval("HistorySearch")
         defer { PerformanceSignposts.signposter.endInterval("HistorySearch", signpost) }
@@ -193,6 +254,19 @@ actor HistoryStoreActor {
                 items: loaded,
                 mayHaveMoreInDB: loaded.count >= Self.recentCacheLimit
             )
+            let titlesToWarm = loaded.compactMap { $0.hasHanTitle ? $0.title : nil }
+            if !titlesToWarm.isEmpty {
+                Task.detached(priority: .utility) {
+                    let batchSize = 64
+                    var idx = 0
+                    while idx < titlesToWarm.count {
+                        let end = min(idx + batchSize, titlesToWarm.count)
+                        PinyinSearchIndex.prewarmBatch(titlesToWarm[idx..<end])
+                        idx = end
+                        await Task.yield()
+                    }
+                }
+            }
         }
         guard let cached = recentCacheByContainer[containerID] else {
             return search(trimmedText, containerID: containerID, limit: limit)
@@ -451,6 +525,17 @@ class HistoryManager: ObservableObject {
     @discardableResult
     func purgePersistentHistory(before cutoffDate: Date) async -> Bool {
         await storeActor.purgePersistentHistory(before: cutoffDate)
+    }
+
+    func prewarmCache(for containerID: UUID) {
+        let actor = storeActor
+        Task.detached(priority: .utility) {
+            await actor.prewarmCache(for: containerID, waitForPinyin: false)
+        }
+    }
+
+    func prewarmCacheAndWait(for containerID: UUID) async {
+        await storeActor.prewarmCache(for: containerID, waitForPinyin: true)
     }
 
     func searchMatches(_ text: String, activeContainerId: UUID, limit: Int = 50) async -> [HistoryMatch] {

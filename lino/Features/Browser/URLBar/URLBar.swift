@@ -17,15 +17,6 @@ struct URLBar: View {
     @State private var showCopiedAnimation = false
     @State private var startWheelAnimation = false
 
-    // Inline launcher state
-    @StateObject private var launcherViewModel = LauncherViewModel()
-    @State private var launcherInput = ""
-    @FocusState private var isLauncherFocused: Bool
-    @State private var mouseHasMoved = false
-    @State private var mouseMonitor: Any?
-    @State private var suppressInitialSearch = false
-    @State private var isDeletingLauncherInput = false
-
     let onSidebarToggle: () -> Void
 
     private var isEditing: Bool {
@@ -39,12 +30,10 @@ struct URLBar: View {
     }
 
     private func isDarkBackground(_ tab: Tab) -> Bool {
-        let nsColor = NSColor(effectiveBackgroundColor(for: tab))
-        if let srgb = nsColor.usingColorSpace(.sRGB) {
-            let luminance = 0.299 * srgb.redComponent + 0.587 * srgb.greenComponent + 0.114 * srgb.blueComponent
-            return luminance < 0.5
+        if tab.hasCustomBackgroundColor {
+            return tab.isDarkBackgroundColor
         }
-        return false
+        return theme.colorScheme == .dark
     }
 
     private func getForegroundColor(_ tab: Tab) -> Color {
@@ -78,67 +67,8 @@ struct URLBar: View {
 
     private func startEditing() {
         guard !isEditing else { return }
-        // Pre-fill input before animation so the text field isn't empty on appear
-        if let tab = tabManager.activeTab {
-            launcherInput = tab.url.absoluteString
-        }
         withAnimation(.spring(response: 0.24, dampingFraction: 0.9)) {
             appState.isURLBarEditing = true
-        }
-    }
-
-    private func setupInlineLauncher() {
-        suppressInitialSearch = true
-        if launcherInput.isEmpty, let tab = tabManager.activeTab {
-            launcherInput = tab.url.absoluteString
-        }
-        launcherViewModel.searchEngineService.setTheme(theme)
-        if let windowServices {
-            launcherViewModel.configure(
-                tabManager: tabManager,
-                historyManager: windowServices.historyManager,
-                downloadManager: windowServices.downloadManager,
-                appState: appState,
-                privacyMode: windowServices.privacyMode,
-                onSubmit: onLauncherSubmit,
-                onDismiss: dismissEditing,
-                navigateInCurrentTab: true,
-                showBookmarksOnEmptyQuery: false
-            )
-        }
-
-        DispatchQueue.main.async {
-            isLauncherFocused = true
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            suppressInitialSearch = false
-        }
-
-        mouseHasMoved = false
-        if mouseMonitor == nil {
-            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
-                mouseHasMoved = true
-                if let monitor = mouseMonitor {
-                    NSEvent.removeMonitor(monitor)
-                    mouseMonitor = nil
-                }
-                return event
-            }
-        }
-    }
-
-    private func cleanupInlineLauncher() {
-        if let monitor = mouseMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseMonitor = nil
-        }
-        DispatchQueue.main.async {
-            guard !appState.isURLBarEditing else { return }
-            isLauncherFocused = false
-            mouseHasMoved = false
-            suppressInitialSearch = false
-            launcherInput = ""
-            launcherViewModel.reset()
         }
     }
 
@@ -149,25 +79,6 @@ struct URLBar: View {
                 appState.isURLBarEditing = false
             }
         }
-    }
-
-    private func onLauncherSubmit(_ newInput: String? = nil) {
-        let correctInput = newInput ?? launcherInput
-
-        if let defaultEngine = launcherViewModel.searchEngineService.getDefaultSearchEngine(
-            for: tabManager.activeContainer?.id
-        ) {
-            let customEngine = launcherViewModel.searchEngineService.settings.customSearchEngines
-                .first { $0.searchURL == defaultEngine.searchURL }
-            let match = defaultEngine.toLauncherMatch(
-                originalAlias: correctInput,
-                customEngine: customEngine
-            )
-            if let url = launcherViewModel.searchEngineService.createSearchURL(for: match, query: correctInput) {
-                tabManager.activeTab?.loadURL(url.absoluteString)
-            }
-        }
-        dismissEditing()
     }
 
     // MARK: - Body
@@ -197,23 +108,31 @@ struct URLBar: View {
                 // URL field area - morphs between display and launcher input
                 Group {
                     if isEditing {
-                        inlineLauncherInput(tab: tab, isDark: isDark, baseFg: baseFg, btnFg: btnFg)
-                            .transition(.opacity)
+                        URLBarInlineEditor(
+                            initialURL: tab.url.absoluteString,
+                            isDark: isDark,
+                            baseFg: baseFg,
+                            onDismiss: dismissEditing
+                        )
+                        .transition(.opacity)
                     } else {
                         urlDisplayField(tab: tab, isDark: isDark, btnFg: btnFg)
                             .transition(.opacity)
                     }
                 }
-                .overlay(alignment: .top) {
-                    if isEditing {
-                        suggestionsOverlay()
-                            .offset(y: 38)
-                            .transition(.opacity.combined(with: .offset(y: -6)))
-                    }
-                }
                 .zIndex(1)
 
                 URLBarPasswordButton(
+                    tab: tab,
+                    foregroundColor: btnFg
+                )
+
+                URLBarUserscriptButton(
+                    tab: tab,
+                    foregroundColor: btnFg
+                )
+
+                URLBarExtensionsButton(
                     tab: tab,
                     foregroundColor: btnFg
                 )
@@ -347,15 +266,44 @@ struct URLBar: View {
         .onTapGesture { startEditing() }
     }
 
-    // MARK: - Inline Launcher Input (editing)
+}
 
-    private func inlineLauncherInput(tab: Tab, isDark: Bool, baseFg: Color, btnFg: Color) -> some View {
+/// Isolates inline launcher typing & suggestion updates from the rest of `URLBar`
+/// so keystrokes never re-evaluate sibling toolbar controls.
+private struct URLBarInlineEditor: View {
+    let initialURL: String
+    let isDark: Bool
+    let baseFg: Color
+    let onDismiss: () -> Void
+
+    @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var appState: AppState
+    @Environment(\.theme) private var theme
+    @Environment(\.windowServices) private var windowServices
+
+    @StateObject private var launcherViewModel = LauncherViewModel()
+    @State private var launcherInput: String
+    @FocusState private var isLauncherFocused: Bool
+    @State private var mouseHasMoved = false
+    @State private var mouseMonitor: Any?
+    @State private var suppressInitialSearch = true
+    @State private var isDeletingLauncherInput = false
+
+    init(initialURL: String, isDark: Bool, baseFg: Color, onDismiss: @escaping () -> Void) {
+        self.initialURL = initialURL
+        self.isDark = isDark
+        self.baseFg = baseFg
+        self.onDismiss = onDismiss
+        _launcherInput = State(initialValue: initialURL)
+    }
+
+    var body: some View {
         let iconFg = isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.5)
         let inputFg = isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
         let capsuleFill = isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
         let capsuleStroke = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)
 
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Image(systemName: (isValidURL(launcherInput) || launcherViewModel.inlineCompletion != nil) ? "globe" : "magnifyingglass")
                 .font(.system(size: 12))
                 .foregroundColor(iconFg)
@@ -396,7 +344,7 @@ struct URLBar: View {
                 isDeletingLauncherInput = false
             }
             .onKeyPress(.escape) {
-                dismissEditing()
+                onDismiss()
                 return .handled
             }
         }
@@ -420,31 +368,114 @@ struct URLBar: View {
                         )
                 )
         )
+        .overlay(alignment: .top) {
+            suggestionsOverlay()
+                .offset(y: 38)
+                .transition(.opacity.combined(with: .offset(y: -6)))
+        }
     }
-
-    // MARK: - Suggestions Overlay
 
     @ViewBuilder
     private func suggestionsOverlay() -> some View {
         if !launcherViewModel.suggestions.isEmpty {
             LauncherSuggestionsView(
-                text: $launcherInput,
-                suggestions: $launcherViewModel.suggestions,
-                focusedElement: $launcherViewModel.focusedElement
+                suggestions: launcherViewModel.suggestions,
+                focusState: launcherViewModel.focusState,
+                onHoverFocus: { id in
+                    launcherViewModel.focusSuggestionFromHover(id)
+                },
+                onSelect: { suggestion in
+                    launcherViewModel.executeSuggestion(suggestion)
+                }
             )
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.launcherMainBackground)
-            .background(BlurEffectView(material: .popover, blendingMode: .withinWindow))
-            .clipConditionallyConcentric(cornerRadius: 14, style: .continuous)
+            .background {
+                ZStack {
+                    BlurEffectView(material: .popover, blendingMode: .withinWindow)
+                    theme.launcherMainBackground
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.1), radius: 20, x: 0, y: 10)
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(theme.foreground.opacity(0.05), lineWidth: 1)
                     .padding(0.25)
+                    .allowsHitTesting(false)
             )
-            .shadow(color: .black.opacity(0.1), radius: 20, x: 0, y: 10)
             .environment(\.launcherMouseHasMoved, mouseHasMoved)
         }
+    }
+
+    private func setupInlineLauncher() {
+        suppressInitialSearch = true
+        if launcherInput.isEmpty {
+            launcherInput = initialURL
+        }
+        launcherViewModel.searchEngineService.setTheme(theme)
+        if let windowServices {
+            launcherViewModel.configure(
+                tabManager: tabManager,
+                historyManager: windowServices.historyManager,
+                downloadManager: windowServices.downloadManager,
+                appState: appState,
+                privacyMode: windowServices.privacyMode,
+                onSubmit: onLauncherSubmit,
+                onDismiss: onDismiss,
+                navigateInCurrentTab: true,
+                showBookmarksOnEmptyQuery: false
+            )
+        }
+
+        DispatchQueue.main.async {
+            isLauncherFocused = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            suppressInitialSearch = false
+        }
+
+        mouseHasMoved = false
+        if mouseMonitor == nil {
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+                mouseHasMoved = true
+                if let monitor = mouseMonitor {
+                    NSEvent.removeMonitor(monitor)
+                    mouseMonitor = nil
+                }
+                return event
+            }
+        }
+    }
+
+    private func cleanupInlineLauncher() {
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
+        isLauncherFocused = false
+        mouseHasMoved = false
+        suppressInitialSearch = false
+        launcherViewModel.reset()
+    }
+
+    private func onLauncherSubmit(_ newInput: String? = nil) {
+        let correctInput = newInput ?? launcherInput
+
+        if let defaultEngine = launcherViewModel.searchEngineService.getDefaultSearchEngine(
+            for: tabManager.activeContainer?.id
+        ) {
+            let customEngine = launcherViewModel.searchEngineService.settings.customSearchEngines
+                .first { $0.searchURL == defaultEngine.searchURL }
+            let match = defaultEngine.toLauncherMatch(
+                originalAlias: correctInput,
+                customEngine: customEngine
+            )
+            if let url = launcherViewModel.searchEngineService.createSearchURL(for: match, query: correctInput) {
+                tabManager.activeTab?.loadURL(url.absoluteString)
+            }
+        }
+        onDismiss()
     }
 }
 

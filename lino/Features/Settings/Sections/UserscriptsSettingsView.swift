@@ -1,5 +1,4 @@
 import AppKit
-import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -7,7 +6,6 @@ struct UserscriptsSettingsView: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var toastManager: ToastManager
     @ObservedObject private var store = UserscriptStore.shared
-    @Query(sort: \TabContainer.createdAt) private var containers: [TabContainer]
 
     @State private var urlInput = ""
     @State private var isImporting = false
@@ -15,10 +13,6 @@ struct UserscriptsSettingsView: View {
     @State private var pendingDraft: UserscriptInstallDraft?
     @State private var inspectingScript: UserscriptRecord?
     @State private var scriptPendingDeletion: UserscriptRecord?
-
-    private var persistentSpaces: [TabContainer] {
-        containers.filter { !$0.isEphemeral }
-    }
 
     var body: some View {
         SettingsSection {
@@ -34,7 +28,7 @@ struct UserscriptsSettingsView: View {
                         let installed = try store.commitInstall(draft)
                         pendingDraft = nil
                         toastManager.show(
-                            L10n.format("Installed %@ (disabled by default)", installed.metadata.name),
+                            L10n.format("Installed %@", installed.metadata.name),
                             icon: .system("checkmark.circle.fill")
                         )
                     } catch {
@@ -77,76 +71,55 @@ struct UserscriptsSettingsView: View {
     private var importCard: some View {
         SettingsCard(
             header: "Install Userscript",
-            description: "Import a local .user.js file or fetch one from an http/https URL. Newly installed scripts start disabled in all Spaces."
+            description: "Import a local .user.js file or fetch one from an http/https URL."
         ) {
             HStack(spacing: 8) {
-                TextField(LocalizedStringKey("https://example.com/script.user.js"), text: $urlInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.foreground)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(theme.mutedBackground.opacity(0.65))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(theme.foreground.opacity(0.09), lineWidth: 1)
-                    )
-                    .onSubmit {
-                        importFromURL()
-                    }
+                LinoButton(
+                    label: "Import File...",
+                    variant: .secondary,
+                    size: .sm,
+                    isDisabled: isImporting,
+                    leadingIcon: "folder",
+                    height: 30,
+                    action: pickLocalUserscriptFile
+                )
 
-                Button {
-                    importFromURL()
-                } label: {
-                    HStack(spacing: 6) {
-                        if isImporting {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.75)
-                        }
-                        Text(L10n.string("Import URL"))
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(theme.accent)
-                    )
-                    .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .disabled(isImporting || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                LinoInput(
+                    text: $urlInput,
+                    placeholder: "https://example.com/script.user.js",
+                    size: .sm,
+                    isDisabled: isImporting,
+                    leadingIcon: "link",
+                    height: 30,
+                    onSubmit: importFromURL
+                )
 
-                Button {
-                    pickLocalUserscriptFile()
-                } label: {
-                    Text(L10n.string("Import File..."))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(theme.mutedBackground.opacity(0.85))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(theme.foreground.opacity(0.1), lineWidth: 1)
-                        )
-                        .foregroundStyle(theme.foreground)
+                LinoButton(
+                    label: "Import URL",
+                    variant: .default,
+                    size: .sm,
+                    isDisabled: isImporting || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    leadingIcon: isImporting ? nil : "arrow.down.circle",
+                    height: 30,
+                    action: importFromURL
+                )
+
+                if isImporting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
                 }
-                .buttonStyle(.plain)
-                .disabled(isImporting)
             }
 
             if let importError {
-                Text(importError)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.destructive)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                    Text(importError)
+                        .font(.system(size: 11.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(theme.destructive)
             }
         }
     }
@@ -156,146 +129,58 @@ struct UserscriptsSettingsView: View {
     private var installedScriptsCard: some View {
         SettingsCard(
             header: "Installed Userscripts",
-            description: "Enable or disable each script independently per Space. Script storage never leaks across Spaces, and userscripts never run in Private windows.",
             showDivider: false
         ) {
             if store.scripts.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.string("No userscripts installed yet."))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.foreground.opacity(0.8))
-                    Text(L10n.string("Import a .user.js file or URL above to get started."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.mutedForeground)
-                }
-                .padding(.vertical, 8)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(store.scripts) { record in
-                        scriptRow(record)
-                    }
-                }
-            }
-        }
-    }
+                VStack(spacing: 12) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 26, weight: .regular))
+                        .foregroundStyle(theme.foreground.opacity(0.32))
 
-    private func scriptRow(_ record: UserscriptRecord) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(record.metadata.name)
-                            .font(.system(size: 13.5, weight: .semibold))
+                    VStack(spacing: 4) {
+                        Text(L10n.string("No userscripts installed yet."))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(theme.foreground)
-
-                        Text("v\(record.metadata.version)")
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.mutedForeground)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(theme.foreground.opacity(0.07)))
-
-                        Text(record.metadata.runAt.rawValue)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(theme.mutedForeground)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(theme.foreground.opacity(0.06)))
-                    }
-
-                    if let description = record.metadata.description, !description.isEmpty {
-                        Text(description)
+                        Text(L10n.string("Import a .user.js file or URL above to get started."))
                             .font(.system(size: 12))
                             .foregroundStyle(theme.mutedForeground)
-                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
                     }
 
-                    HStack(spacing: 8) {
-                        Label(record.metadata.matchDomainsSummary, systemImage: "globe")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(theme.mutedForeground)
-                            .lineLimit(1)
-
-                        if !record.metadata.requires.isEmpty {
-                            Text("· \(record.metadata.requires.count) @require")
-                                .font(.system(size: 11))
-                                .foregroundStyle(theme.mutedForeground)
+                    LinoButton(
+                        label: "Import File...",
+                        variant: .secondary,
+                        size: .sm,
+                        leadingIcon: "folder",
+                        height: 30,
+                        action: pickLocalUserscriptFile
+                    )
+                    .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 168, alignment: .center)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(store.scripts.enumerated()), id: \.element.id) { index, record in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(theme.border.opacity(0.4))
+                                .frame(height: 0.5)
+                                .padding(.leading, 14)
                         }
+                        UserscriptRowView(
+                            record: record,
+                            onInspect: { inspectingScript = record },
+                            onDelete: { scriptPendingDeletion = record }
+                        )
                     }
                 }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 4) {
-                    SettingsInlineIconButton(
-                        systemName: "doc.text.magnifyingglass",
-                        helpText: "View Source"
-                    ) {
-                        inspectingScript = record
-                    }
-
-                    SettingsInlineIconButton(
-                        systemName: "trash",
-                        helpText: "Delete Userscript",
-                        tint: theme.destructive
-                    ) {
-                        scriptPendingDeletion = record
-                    }
-                }
-            }
-
-            if !persistentSpaces.isEmpty {
-                Rectangle()
-                    .fill(theme.foreground.opacity(0.06))
-                    .frame(height: 1)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.string("Enabled Spaces"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.mutedForeground)
-
-                    FlowLayoutSpaces(spaces: persistentSpaces) { space in
-                        let isOn = record.isEnabled(in: space.id)
-                        Button {
-                            store.setEnabled(!isOn, scriptID: record.id, spaceID: space.id)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(space.emoji)
-                                    .font(.system(size: 11.5))
-                                Text(space.name)
-                                    .font(.system(size: 12, weight: isOn ? .semibold : .regular))
-                                    .lineLimit(1)
-                                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(isOn ? theme.accent : theme.mutedForeground.opacity(0.6))
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(isOn ? theme.accent.opacity(0.14) : theme.foreground.opacity(0.05))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(isOn ? theme.accent.opacity(0.35) : theme.foreground.opacity(0.08), lineWidth: 1)
-                            )
-                            .foregroundStyle(isOn ? theme.foreground : theme.mutedForeground)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.mutedBackground.opacity(0.35))
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(theme.mutedBackground.opacity(0.42))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(theme.foreground.opacity(0.08), lineWidth: 1)
-        )
     }
 
     // MARK: - Actions
@@ -343,19 +228,92 @@ struct UserscriptsSettingsView: View {
     }
 }
 
-// MARK: - Wrap Helper for Space Chips
+// MARK: - Script Row
 
-private struct FlowLayoutSpaces<ItemContent: View>: View {
-    let spaces: [TabContainer]
-    @ViewBuilder let content: (TabContainer) -> ItemContent
+private struct UserscriptRowView: View {
+    let record: UserscriptRecord
+    let onInspect: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    private var secondaryLine: String {
+        if let description = record.metadata.description, !description.isEmpty {
+            return description
+        }
+        return record.metadata.matchDomainsSummary
+    }
 
     var body: some View {
-        let columns = [GridItem(.adaptive(minimum: 110, maximum: 220), spacing: 8, alignment: .leading)]
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-            ForEach(spaces) { space in
-                content(space)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(record.metadata.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+
+                    Text("v\(record.metadata.version)")
+                        .font(.system(size: 11, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.mutedForeground.opacity(0.75))
+                }
+
+                Text(secondaryLine)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.mutedForeground)
+                    .lineLimit(1)
             }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
+                SettingsInlineIconButton(
+                    systemName: "doc.text",
+                    helpText: "View Source",
+                    action: onInspect
+                )
+
+                UserscriptDeleteIconButton(
+                    helpText: "Delete Userscript",
+                    action: onDelete
+                )
+            }
+            .opacity(isHovered ? 1 : 0.5)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(isHovered ? theme.foreground.opacity(0.03) : Color.clear)
+        .contentShape(Rectangle())
+        .help(record.metadata.matchDomainsSummary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct UserscriptDeleteIconButton: View {
+    let helpText: String
+    let action: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "trash")
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(isHovered ? theme.destructive : theme.mutedForeground)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? theme.destructive.opacity(0.1) : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(LocalizedStringKey(helpText))
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.12), value: isHovered)
     }
 }
 
@@ -370,14 +328,24 @@ private struct UserscriptInstallConfirmSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(theme.accent.opacity(0.12))
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.accent)
+                }
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.string("Confirm Userscript Installation"))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(theme.foreground)
 
                     Text("\(draft.metadata.name) · v\(draft.metadata.version)")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .monospacedDigit()
                         .foregroundStyle(theme.mutedForeground)
                 }
                 Spacer()
@@ -397,9 +365,16 @@ private struct UserscriptInstallConfirmSheet: View {
                     metaRow(label: L10n.string("Source URL"), value: sourceURL)
                 }
             }
-            .padding(10)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.mutedBackground.opacity(0.6)))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground.opacity(0.45))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(theme.border.opacity(0.5), lineWidth: 0.5)
+            )
 
             if !draft.failedRequires.isEmpty {
                 Text(L10n.format("Warning: %lld @require resource(s) failed to download and were skipped.", draft.failedRequires.count))
@@ -411,7 +386,7 @@ private struct UserscriptInstallConfirmSheet: View {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 12))
                     .foregroundStyle(theme.accent)
-                Text(L10n.string("Review the source code below before installing. Scripts are installed disabled by default and have no access to saved passwords or passkeys."))
+                Text(L10n.string("Review the source code below before installing. Userscripts have no access to saved passwords or passkeys, and never run in Private windows."))
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.mutedForeground)
             }
@@ -425,18 +400,20 @@ private struct UserscriptInstallConfirmSheet: View {
                     .padding(10)
             }
             .frame(minHeight: 220, maxHeight: 320)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.mutedBackground.opacity(0.5)))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground.opacity(0.42))
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(theme.foreground.opacity(0.09), lineWidth: 1)
+                    .stroke(theme.border.opacity(0.55), lineWidth: 0.5)
             )
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                Button(L10n.string("Cancel"), action: onCancel)
+                LinoButton(label: "Cancel", variant: .secondary, size: .sm, height: 30, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button(L10n.string("Install (Disabled)"), action: onConfirm)
-                    .buttonStyle(.borderedProminent)
+                LinoButton(label: "Install", variant: .default, size: .sm, height: 30, action: onConfirm)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -471,12 +448,22 @@ private struct UserscriptSourceViewerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(theme.accent.opacity(0.12))
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.accent)
+                }
+                .frame(width: 28, height: 28)
+
                 Text("\(record.metadata.name) · v\(record.metadata.version)")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundStyle(theme.foreground)
                 Spacer()
-                Button(L10n.string("Done")) {
+                LinoButton(label: "Done", variant: .secondary, size: .sm, height: 28) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -491,10 +478,13 @@ private struct UserscriptSourceViewerSheet: View {
                     .padding(10)
             }
             .frame(minHeight: 300, maxHeight: 460)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.mutedBackground.opacity(0.5)))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground.opacity(0.42))
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(theme.foreground.opacity(0.09), lineWidth: 1)
+                    .stroke(theme.border.opacity(0.55), lineWidth: 0.5)
             )
         }
         .padding(20)

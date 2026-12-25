@@ -138,7 +138,14 @@ struct LauncherTextField: NSViewRepresentable {
                 context.coordinator.lastCommittedBaseText = text
             }
         }
-        nsView.cursorColor = NSColor(cursorColor)
+        if context.coordinator.lastCursorColor != cursorColor {
+            let nsCursor = NSColor(cursorColor)
+            nsView.cursorColor = nsCursor
+            context.coordinator.lastCursorColor = cursorColor
+            if let textView = editor, textView.insertionPointColor != nsCursor {
+                textView.insertionPointColor = nsCursor
+            }
+        }
         if shouldFocus, !context.coordinator.lastShouldFocus {
             context.coordinator.pendingFocus = true
         } else if !shouldFocus {
@@ -151,13 +158,9 @@ struct LauncherTextField: NSViewRepresentable {
         if nsView.placeholderString != placeholder {
             nsView.placeholderString = placeholder
         }
-        if let textColor {
+        if let textColor, context.coordinator.lastTextColor != textColor {
             nsView.textColor = NSColor(textColor)
-        }
-        if let textView = editor {
-            if textView.insertionPointColor != nsView.cursorColor {
-                textView.insertionPointColor = nsView.cursorColor
-            }
+            context.coordinator.lastTextColor = textColor
         }
     }
 
@@ -186,6 +189,8 @@ struct LauncherTextField: NSViewRepresentable {
         var pendingFocus = false
         var appliedSuffix: String?
         var lastCommittedBaseText = ""
+        var lastCursorColor: Color?
+        var lastTextColor: Color?
 
         init(_ parent: LauncherTextField) {
             self.parent = parent
@@ -202,7 +207,10 @@ struct LauncherTextField: NSViewRepresentable {
                 return
             }
             let newValue = textField.stringValue
+            // Replacing a selected URL with a shorter new query (paste / IME / typing over selection)
+            // is not backspacing; only treat prefix truncation or clearing as deletion.
             let isDeleting = newValue.count < lastCommittedBaseText.count
+                && (newValue.isEmpty || lastCommittedBaseText.lowercased().hasPrefix(newValue.lowercased()))
             let previousFullCompletion = appliedSuffix.map { lastCommittedBaseText + $0 }
 
             // Carry forward the inline completion suffix synchronously in the same AppKit

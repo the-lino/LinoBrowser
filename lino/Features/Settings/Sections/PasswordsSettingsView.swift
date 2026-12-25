@@ -16,7 +16,6 @@ struct PasswordsSettingsView: View {
     @State private var spaceFilter: PasswordSpaceFilter = .all
     @State private var hasInitializedSpaceFilter = false
     @State private var revealedPasswordIDs: [String: String] = [:]
-    @State private var hoveredEntryID: String?
     @State private var pendingDelete: SavedPasswordSummary?
     @State private var pendingDeletePasskey: StoredPasskeySummary?
     @State private var editorMode: PasswordEditorMode?
@@ -131,7 +130,11 @@ struct PasswordsSettingsView: View {
             }
         } message: {
             if let pendingDelete {
-                Text("Remove the saved credential for \(pendingDelete.displayUsername) on \(pendingDelete.host)?")
+                Text(L10n.format(
+                    "Remove the saved credential for %@ on %@?",
+                    pendingDelete.displayUsername,
+                    pendingDelete.host
+                ))
             }
         }
         .alert(L10n.string("Delete saved passkey?"), isPresented: Binding(
@@ -207,7 +210,7 @@ struct PasswordsSettingsView: View {
             }
 
             if !selectedProvider.isAvailable {
-                Text("\(L10n.string(selectedProvider.title)) is not yet integrated.")
+                Text(L10n.format("%@ is not yet integrated.", L10n.string(selectedProvider.title)))
                     .font(.caption)
                     .foregroundStyle(theme.mutedForeground)
             }
@@ -215,146 +218,127 @@ struct PasswordsSettingsView: View {
     }
 
     private var passkeysSection: some View {
-        SettingsCard(showDivider: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.string("Passkeys (This Mac)"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(theme.foreground)
-                        Text(L10n.string("Local Touch ID passkeys stored in Apple Silicon Secure Enclave. Phone QR passkeys stay on your iPhone or Android device."))
-                            .font(.caption)
-                            .foregroundStyle(theme.mutedForeground)
-                    }
-                    Spacer()
-                }
+        SettingsCard(header: "Passkeys") {
+            if visiblePasskeys.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.badge.key")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.foreground.opacity(0.35))
 
-                if visiblePasskeys.isEmpty {
                     Text(L10n.string("No local passkeys saved in this Space yet."))
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                         .foregroundStyle(theme.mutedForeground)
-                        .padding(.vertical, 6)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(visiblePasskeys) { item in
-                            HStack(spacing: 10) {
-                                SiteFaviconView(host: item.rpID, size: 18, cornerRadius: 4)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(item.rpID)
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(theme.foreground)
-                                        if item.effectiveStorageKind == .secureEnclave {
-                                            Text(L10n.string("Secure Enclave"))
-                                                .font(.system(size: 10, weight: .medium))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1.5)
-                                                .background(Color.accentColor.opacity(0.12))
-                                                .foregroundStyle(Color.accentColor)
-                                                .clipShape(Capsule())
-                                        }
-                                    }
-                                    Text(item.displayAccount)
-                                        .font(.caption)
-                                        .foregroundStyle(theme.mutedForeground)
-                                }
-                                Spacer()
-                                Button {
-                                    pendingDeletePasskey = item
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help(L10n.string("Delete passkey"))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                }
+                .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(visiblePasskeys.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(theme.border.opacity(0.4))
+                                .frame(height: 0.5)
+                                .padding(.leading, 44)
+                        }
 
-                            if item.id != visiblePasskeys.last?.id {
-                                Divider()
+                        HStack(spacing: 10) {
+                            SiteFaviconView(host: item.rpID, size: 20, cornerRadius: 5)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.rpID)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.foreground)
+                                    .lineLimit(1)
+
+                                Text(item.displayAccount)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.mutedForeground)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            SettingsInlineIconButton(
+                                systemName: "trash",
+                                helpText: "Delete passkey"
+                            ) {
+                                pendingDeletePasskey = item
                             }
                         }
-                    }
-                    .background(Color(.controlBackgroundColor).opacity(0.45))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color(.separatorColor).opacity(0.45), lineWidth: 1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
                     }
                 }
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.mutedBackground.opacity(0.35))
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
 
     private var suppressedHostsSection: some View {
-        SettingsCard(showDivider: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.string("Never Save Sites"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.foreground)
-                    Text(L10n.string("Lino will not prompt to save passwords on these sites."))
-                        .font(.caption)
-                        .foregroundStyle(theme.mutedForeground)
-                }
+        SettingsCard(header: "Never Save Sites") {
+            VStack(spacing: 0) {
+                ForEach(Array(suppressedHosts.enumerated()), id: \.element) { index, host in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(theme.border.opacity(0.4))
+                            .frame(height: 0.5)
+                            .padding(.leading, 40)
+                    }
 
-                VStack(spacing: 0) {
-                    ForEach(suppressedHosts, id: \.self) { host in
-                        HStack {
-                            SiteFaviconView(host: host, size: 16, cornerRadius: 4)
-                            Text(host)
-                                .font(.subheadline)
-                            Spacer()
-                            Button {
-                                settings.allowPasswordSavePrompts(for: host)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help(L10n.string("Allow save prompts on this site"))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-
-                        if host != suppressedHosts.last {
-                            Divider()
+                    HStack(spacing: 10) {
+                        SiteFaviconView(host: host, size: 18, cornerRadius: 5)
+                        Text(host)
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.foreground)
+                            .lineLimit(1)
+                        Spacer()
+                        SettingsInlineIconButton(
+                            systemName: "xmark",
+                            helpText: "Allow save prompts on this site"
+                        ) {
+                            settings.allowPasswordSavePrompts(for: host)
                         }
                     }
-                }
-                .background(Color(.controlBackgroundColor).opacity(0.45))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color(.separatorColor).opacity(0.45), lineWidth: 1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(theme.mutedBackground.opacity(0.35))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
     private var vaultSection: some View {
         SettingsCard(showDivider: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(selectedProvider.usesBuiltInVault ? L10n.string("Saved Credentials") : L10n.string(selectedProvider.title))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.foreground)
                         if selectedProvider.usesBuiltInVault, isUnlocked {
-                            Text(visibleEntries.count == 1 ? L10n.string("1 item") : L10n.format("%lld items", visibleEntries.count))
-                                .font(.caption)
+                            Text("\(visibleEntries.count)")
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
                                 .foregroundStyle(theme.mutedForeground)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule()
+                                        .fill(theme.foreground.opacity(0.06))
+                                )
                         }
                     }
 
                     Spacer()
 
                     if selectedProvider.usesBuiltInVault, isUnlocked {
-                        LinoButton(label: "Add", variant: .secondary, size: .sm) {
-                            editorMode = .add(defaultContainerID: activeContainerIDForWrite)
-                        }
-
                         Menu {
                             Button(L10n.string("Import from CSV...")) {
                                 importCSV()
@@ -367,18 +351,36 @@ struct PasswordsSettingsView: View {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(theme.foreground)
-                                .frame(width: 28, height: 26)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(theme.mutedBackground.opacity(0.8))
-                                )
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(theme.mutedBackground.opacity(0.8))
+                        )
                         .help(L10n.string("Import / Export"))
 
-                        LinoButton(label: "Lock", variant: .secondary, size: .sm) {
+                        LinoButton(
+                            label: "Add",
+                            variant: .secondary,
+                            size: .sm,
+                            leadingIcon: "plus",
+                            height: 28
+                        ) {
+                            editorMode = .add(defaultContainerID: activeContainerIDForWrite)
+                        }
+
+                        LinoButton(
+                            label: "Lock",
+                            variant: .secondary,
+                            size: .sm,
+                            leadingIcon: "lock",
+                            height: 28
+                        ) {
                             lockVault()
                         }
                     }
@@ -389,24 +391,16 @@ struct PasswordsSettingsView: View {
                 } else if containers.isEmpty {
                     emptyState(message: L10n.string("Create a space to start storing passwords."))
                 } else if isUnlocked {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         LinoInput(
                             text: $searchText,
                             placeholder: "Search saved passwords",
                             size: .sm,
-                            leadingIcon: "magnifyingglass"
+                            leadingIcon: "magnifyingglass",
+                            height: 30
                         )
 
-                        Picker("", selection: $spaceFilter) {
-                            Text(L10n.string("All Spaces")).tag(PasswordSpaceFilter.all)
-                            Divider()
-                            ForEach(containers) { item in
-                                Text(containerLabel(for: item)).tag(PasswordSpaceFilter.space(item.id))
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .fixedSize()
+                        spaceFilterMenu
                     }
 
                     if filteredEntries.isEmpty {
@@ -452,38 +446,106 @@ struct PasswordsSettingsView: View {
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
     }
 
+    private var spaceFilterMenu: some View {
+        Menu {
+            Button {
+                spaceFilter = .all
+            } label: {
+                if spaceFilter == .all {
+                    Label(L10n.string("All Spaces"), systemImage: "checkmark")
+                } else {
+                    Text(L10n.string("All Spaces"))
+                }
+            }
+
+            Divider()
+
+            ForEach(containers) { item in
+                let filter = PasswordSpaceFilter.space(item.id)
+                Button {
+                    spaceFilter = filter
+                } label: {
+                    if spaceFilter == filter {
+                        Label(containerLabel(for: item), systemImage: "checkmark")
+                    } else {
+                        Text(containerLabel(for: item))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(currentSpaceFilterLabel)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(theme.mutedForeground)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground.opacity(0.8))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private var currentSpaceFilterLabel: String {
+        switch spaceFilter {
+        case .all:
+            return L10n.string("All Spaces")
+        case let .space(id):
+            if let container = containers.first(where: { $0.id == id }) {
+                return containerLabel(for: container)
+            }
+            return L10n.string("All Spaces")
+        }
+    }
+
     private var passwordsTable: some View {
         VStack(spacing: 0) {
             passwordTableHeader
 
-            Divider()
-                .overlay(Color(.separatorColor).opacity(0.45))
+            Rectangle()
+                .fill(theme.border.opacity(0.45))
+                .frame(height: 0.5)
 
-            if filteredEntries.count > 8 {
-                ScrollView(.vertical) {
-                    passwordTableRows
-                }
-                .frame(maxHeight: 420)
-            } else {
-                passwordTableRows
-            }
+            passwordTableRows
         }
-        .background(Color(.controlBackgroundColor).opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
+        .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color(.separatorColor).opacity(0.45), lineWidth: 1)
-        }
+                .fill(theme.mutedBackground.opacity(0.35))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var passwordTableRows: some View {
-        LazyVStack(spacing: 0) {
-            ForEach(filteredEntries, id: \.id) { entry in
-                passwordTableRow(entry)
+        let entries = filteredEntries
+        return LazyVStack(spacing: 0) {
+            ForEach(entries, id: \.id) { entry in
+                PasswordTableRowView(
+                    entry: entry,
+                    subtitle: siteSubtitle(for: entry),
+                    revealedPassword: revealedPasswordIDs[entry.id],
+                    horizontalInset: tableHorizontalInset,
+                    onCopyUsername: { passwordManager.copyToPasteboard(entry.username) },
+                    onToggleReveal: { toggleReveal(entry) },
+                    onCopyPassword: { copyPassword(entry) },
+                    onEdit: { editEntry(entry) },
+                    onDelete: { pendingDelete = entry }
+                )
 
-                if entry.id != filteredEntries.last?.id {
-                    Divider()
-                        .overlay(Color(.separatorColor).opacity(0.35))
+                if entry.id != entries.last?.id {
+                    Rectangle()
+                        .fill(theme.border.opacity(0.35))
+                        .frame(height: 0.5)
                         .padding(.leading, 44)
                 }
             }
@@ -501,115 +563,13 @@ struct PasswordsSettingsView: View {
             tableHeaderCell(L10n.string("Username"), alignment: .leading)
                 .frame(width: 190, alignment: .leading)
             tableHeaderCell(L10n.string("Password"), alignment: .leading)
-                .frame(width: 170, alignment: .leading)
+                .frame(width: 164, alignment: .leading)
             tableHeaderCell("", alignment: .trailing)
-                .frame(width: 56, alignment: .trailing)
+                .frame(width: 52, alignment: .trailing)
         }
         .padding(.horizontal, tableHorizontalInset)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.025))
-    }
-
-    private func passwordTableRow(_ entry: SavedPasswordSummary) -> some View {
-        let isHovered = hoveredEntryID == entry.id
-
-        return HStack(spacing: 12) {
-            HStack(spacing: 10) {
-                SiteFaviconView(host: entry.host, size: 22, cornerRadius: 6)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.host)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                    if let subtitle = siteSubtitle(for: entry) {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 4) {
-                Text(entry.displayUsername)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(entry.username.isEmpty ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                copyActionButton(help: L10n.string("Copy username")) {
-                    passwordManager.copyToPasteboard(entry.username)
-                }
-                .opacity(isHovered ? 1 : 0.65)
-            }
-            .frame(width: 190, alignment: .leading)
-
-            HStack(spacing: 4) {
-                Text(revealedPasswordIDs[entry.id] ?? "••••••••")
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(theme.foreground)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 2)
-
-                Button {
-                    toggleReveal(entry)
-                } label: {
-                    Image(systemName: revealedPasswordIDs[entry.id] == nil ? "eye" : "eye.slash")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(revealedPasswordIDs[entry.id] == nil ? L10n.string("Reveal password") : L10n.string("Hide password"))
-                .opacity(isHovered || revealedPasswordIDs[entry.id] != nil ? 1 : 0.65)
-
-                copyActionButton(help: L10n.string("Copy password")) {
-                    copyPassword(entry)
-                }
-                .opacity(isHovered ? 1 : 0.65)
-            }
-            .frame(width: 170, alignment: .leading)
-
-            HStack(spacing: 4) {
-                Button {
-                    editEntry(entry)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("Edit Password"))
-
-                Button(role: .destructive) {
-                    pendingDelete = entry
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("Delete saved password"))
-            }
-            .frame(width: 56, alignment: .trailing)
-            .opacity(isHovered ? 1 : 0.55)
-        }
-        .padding(.horizontal, tableHorizontalInset)
-        .padding(.vertical, 10)
-        .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            hoveredEntryID = hovering ? entry.id : (hoveredEntryID == entry.id ? nil : hoveredEntryID)
-        }
+        .padding(.vertical, 7)
+        .background(theme.mutedBackground.opacity(0.42))
     }
 
     private func siteSubtitle(for entry: SavedPasswordSummary) -> String? {
@@ -619,7 +579,12 @@ struct PasswordsSettingsView: View {
         {
             return "\(container.emoji) \(container.name)"
         }
-        return entry.origin
+        if let origin = entry.origin,
+           !origin.hasPrefix("https://") || origin.dropFirst(8).contains(":")
+        {
+            return origin
+        }
+        return nil
     }
 
     private func tableHeaderCell(_ title: String, alignment: Alignment) -> some View {
@@ -627,20 +592,6 @@ struct PasswordsSettingsView: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: alignment)
-    }
-
-    private func copyActionButton(help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            LinoIcons(
-                icon: .copy,
-                size: .custom(13),
-                color: .secondary
-            )
-            .frame(width: 22, height: 22)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     private func emptyState(message: String) -> some View {
@@ -733,5 +684,127 @@ struct PasswordsSettingsView: View {
 
     private func containerLabel(for container: TabContainer) -> String {
         "\(container.emoji) \(container.name)"
+    }
+}
+
+private struct PasswordTableRowView: View {
+    let entry: SavedPasswordSummary
+    let subtitle: String?
+    let revealedPassword: String?
+    let horizontalInset: CGFloat
+    let onCopyUsername: () -> Void
+    let onToggleReveal: () -> Void
+    let onCopyPassword: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    private var isRevealed: Bool {
+        revealedPassword != nil
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                SiteFaviconView(host: entry.host, size: 20, cornerRadius: 5)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.host)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.mutedForeground)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 4) {
+                Text(entry.displayUsername)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(entry.username.isEmpty ? theme.mutedForeground : theme.foreground.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 2)
+
+                rowIconButton(help: L10n.string("Copy username"), action: onCopyUsername) {
+                    LinoIcons(icon: .copy, size: .custom(13), color: .secondary)
+                }
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(isHovered)
+            }
+            .frame(width: 190, alignment: .leading)
+
+            HStack(spacing: 2) {
+                Text(revealedPassword ?? "••••••••")
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(isRevealed ? theme.foreground : theme.mutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 2)
+
+                rowIconButton(
+                    help: isRevealed ? L10n.string("Hide password") : L10n.string("Reveal password"),
+                    action: onToggleReveal
+                ) {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+                .opacity(isHovered || isRevealed ? 1 : 0)
+                .allowsHitTesting(isHovered || isRevealed)
+
+                rowIconButton(help: L10n.string("Copy password"), action: onCopyPassword) {
+                    LinoIcons(icon: .copy, size: .custom(13), color: .secondary)
+                }
+                .opacity(isHovered || isRevealed ? 1 : 0)
+                .allowsHitTesting(isHovered || isRevealed)
+            }
+            .frame(width: 164, alignment: .leading)
+
+            HStack(spacing: 2) {
+                rowIconButton(help: L10n.string("Edit Password"), action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+
+                rowIconButton(help: L10n.string("Delete saved password"), action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(theme.mutedForeground)
+                }
+            }
+            .frame(width: 52, alignment: .trailing)
+            .opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+        }
+        .padding(.horizontal, horizontalInset)
+        .frame(height: subtitle == nil ? 40 : 46)
+        .background(isHovered ? theme.foreground.opacity(0.035) : Color.clear)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+
+    private func rowIconButton<Label: View>(
+        help: String,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

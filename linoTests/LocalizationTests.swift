@@ -19,5 +19,9 @@ struct LocalizationTests {
         #expect(L10n.string("Welcome to Lino", locale: zhHans) == "欢迎使用 Lino")
         #expect(L10n.string("Start Browsing", locale: zhHans) == "开始浏览")
         #expect(L10n.string("New Space per browser", locale: zhHans) == "各自新建 Space")
+        #expect(L10n.string("Memory mode", locale: zhHans) == "内存模式")
+        #expect(L10n.string("Keep More Tabs", locale: zhHans) == "多标签优先")
+        #expect(L10n.string("Keep Site Active", locale: zhHans) == "保持此网站始终活跃")
+        #expect(L10n.string("Always active sites", locale: zhHans) == "始终保持活跃的网站")
     }
 }

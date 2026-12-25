@@ -409,20 +409,27 @@ enum BrowserEnvironmentScriptBuilder {
                     patchAccessor(NavProto, 'language', (get) => function() { get.call(this); return targetLocale; });
                     patchAccessor(NavProto, 'languages', (get) => function() { get.call(this); return langs; });
 
-                    const withLocale = () => (orig) => function() {
-                        const args = slice(arguments);
-                        if (isDefaultLocale(args[0])) args[0] = targetLocale;
-                        return orig.apply(this, args);
+                    const withLocale = () => (orig) => function(locales, options) {
+                        if (isDefaultLocale(locales)) {
+                            return arguments.length <= 1 ? orig.call(this, targetLocale) : orig.call(this, targetLocale, options);
+                        }
+                        return orig.apply(this, arguments);
                     };
                     const patchIntl = (name, requiresNew) => wrapCtor(win.Intl, name, (Orig, target) => ({
                         construct(t, args, nt) {
-                            args = slice(args);
-                            if (isDefaultLocale(args[0])) args[0] = targetLocale;
+                            if (isDefaultLocale(args[0])) {
+                                const next = slice(args);
+                                next[0] = targetLocale;
+                                return Reflect.construct(t, next, target(nt));
+                            }
                             return Reflect.construct(t, args, target(nt));
                         },
                         apply(t, thisArg, args) {
-                            args = slice(args);
-                            if (!requiresNew && isDefaultLocale(args[0])) args[0] = targetLocale;
+                            if (!requiresNew && isDefaultLocale(args[0])) {
+                                const next = slice(args);
+                                next[0] = targetLocale;
+                                return Reflect.apply(t, thisArg, next);
+                            }
                             return Reflect.apply(t, thisArg, args);
                         }
                     }));
@@ -440,10 +447,13 @@ enum BrowserEnvironmentScriptBuilder {
                     patchMethod(win.Number.prototype, 'toLocaleString', withLocale());
                     if (win.BigInt) patchMethod(win.BigInt.prototype, 'toLocaleString', withLocale());
             \(dateToLocalePatch)
-                    patchMethod(win.String.prototype, 'localeCompare', (orig) => function() {
-                        const args = slice(arguments);
-                        if (isDefaultLocale(args[1])) args[1] = targetLocale;
-                        return orig.apply(this, args);
+                    patchMethod(win.String.prototype, 'localeCompare', (orig) => function(compareString, locales, options) {
+                        if (isDefaultLocale(locales)) {
+                            return arguments.length <= 2
+                                ? orig.call(this, compareString, targetLocale)
+                                : orig.call(this, compareString, targetLocale, options);
+                        }
+                        return orig.apply(this, arguments);
                     });
                     if (win.SpeechSynthesis && win.SpeechSynthesis.prototype) {
                         const primaryLang = targetLocale.toLowerCase();
@@ -467,14 +477,18 @@ enum BrowserEnvironmentScriptBuilder {
                 // WebKit sends the macOS language on fetch/XHR; Accept-Language is CORS-safelisted so this adds no preflight.
                 if (typeof cfg.acceptLanguage === 'string' && cfg.acceptLanguage) {
                     const acceptLang = cfg.acceptLanguage;
+                    const defaultFetchInit = { headers: { 'Accept-Language': acceptLang } };
                     patchMethod(win, 'fetch', (orig) => function(input, init) {
                         if (isActiveChallengePage()) {
                             return orig.apply(this, arguments);
                         }
+                        const isRequest = typeof win.Request === 'function' && input instanceof win.Request;
+                        if (init === undefined && !isRequest) {
+                            return orig.call(this, input, defaultFetchInit);
+                        }
                         let nextInit = init;
                         let modified = false;
                         try {
-                            const isRequest = typeof win.Request === 'function' && input instanceof win.Request;
                             if (isRequest && init === undefined) {
                                 if (!input.headers.has('Accept-Language') && input.body == null) {
                                     const headers = new win.Headers(input.headers);
@@ -493,9 +507,7 @@ enum BrowserEnvironmentScriptBuilder {
                             }
                         } catch (_) {}
                         if (!modified) return orig.apply(this, arguments);
-                        const args = slice(arguments);
-                        args[1] = nextInit;
-                        return orig.apply(this, args);
+                        return orig.call(this, input, nextInit);
                     });
                     if (win.XMLHttpRequest) {
                         const xhrProto = win.XMLHttpRequest.prototype;
@@ -1146,18 +1158,26 @@ enum BrowserEnvironmentScriptBuilder {
                             return new win.URL(raw, win.document.baseURI).origin === win.location.origin;
                         } catch (_) { return false; }
                     };
-                    const adopt = (w) => { if (w) { try { install(w); } catch (_) {} } };
+                    const adoptedWindows = new WeakSet();
+                    const adopt = (w) => {
+                        if (!w || adoptedWindows.has(w)) return;
+                        adoptedWindows.add(w);
+                        try { install(w); } catch (_) {}
+                    };
                     ['HTMLIFrameElement', 'HTMLFrameElement'].forEach((n) => {
                         const C = win[n];
                         if (!C) return;
                         patchAccessor(C.prototype, 'contentWindow', (get) => function() {
                             const w = get.call(this);
-                            if (isLikelySameOriginFrame(this)) adopt(w);
+                            if (w && !adoptedWindows.has(w) && isLikelySameOriginFrame(this)) adopt(w);
                             return w;
                         });
                         patchAccessor(C.prototype, 'contentDocument', (get) => function() {
                             const d = get.call(this);
-                            if (d && isLikelySameOriginFrame(this)) adopt(d.defaultView);
+                            if (d) {
+                                const w = d.defaultView;
+                                if (w && !adoptedWindows.has(w) && isLikelySameOriginFrame(this)) adopt(w);
+                            }
                             return d;
                         });
                     });

@@ -30,6 +30,12 @@ enum LauncherSuggestionSection: String, Hashable {
     }
 }
 
+@MainActor
+final class LauncherFocusState: ObservableObject {
+    @Published var focusedID: UUID = UUID()
+    @Published var keyboardScrollRevision: Int = 0
+}
+
 struct LauncherSuggestion: Identifiable {
     let id: UUID
     let type: LauncherSuggestionType
@@ -43,6 +49,11 @@ struct LauncherSuggestion: Identifiable {
     let faviconURL: URL?
     let faviconLocalFile: URL?
     let isFavoriteBookmark: Bool
+    let displayURL: String?
+    let resolvedFaviconLocalFile: URL?
+    let highlightKey: String
+    let highlightedTitle: AttributedString?
+    let highlightedURL: AttributedString?
     let action: () -> Void
 
     init(
@@ -58,6 +69,7 @@ struct LauncherSuggestion: Identifiable {
         faviconURL: URL? = nil,
         faviconLocalFile: URL? = nil,
         isFavoriteBookmark: Bool = false,
+        queryTokens: [String] = [],
         action: @escaping () -> Void
     ) {
         self.id = id
@@ -72,7 +84,56 @@ struct LauncherSuggestion: Identifiable {
         self.faviconURL = faviconURL
         self.faviconLocalFile = faviconLocalFile
         self.isFavoriteBookmark = isFavoriteBookmark
+        let visibleURL = Self.visibleDisplayURL(for: type, title: title, url: url)
+        self.displayURL = visibleURL
+        self.resolvedFaviconLocalFile = faviconLocalFile
+            ?? url.flatMap { FaviconService.shared.cachedFaviconFileURL(for: $0) }
+        if queryTokens.isEmpty || type == .aiChat {
+            self.highlightKey = ""
+            self.highlightedTitle = nil
+            self.highlightedURL = nil
+        } else {
+            self.highlightKey = queryTokens.joined(separator: "\u{1F}")
+            self.highlightedTitle = LauncherSuggestionRanker.highlightedAttributedString(
+                title,
+                tokens: queryTokens,
+                fontSize: 13.5,
+                baseWeight: .medium,
+                highlightWeight: .semibold,
+                highlightColor: .primary
+            )
+            self.highlightedURL = visibleURL.map {
+                LauncherSuggestionRanker.highlightedAttributedString(
+                    " — \($0)",
+                    tokens: queryTokens,
+                    fontSize: 12.5,
+                    baseWeight: .regular,
+                    highlightWeight: .semibold,
+                    highlightColor: Color.primary.opacity(0.75)
+                )
+            }
+        }
         self.action = action
+    }
+
+    private static func visibleDisplayURL(
+        for type: LauncherSuggestionType,
+        title: String,
+        url: URL?
+    ) -> String? {
+        guard let url, type != .aiChat, type != .suggestedQuery, type != .openedTab else {
+            return nil
+        }
+        let formatted = LauncherSuggestionRanker.displayURL(for: url)
+        let urlString = url.absoluteString
+        if title == urlString
+            || title.caseInsensitiveCompare(formatted) == .orderedSame
+            || urlString.hasSuffix("://\(title)")
+            || urlString.hasSuffix("://\(title)/")
+        {
+            return nil
+        }
+        return formatted
     }
 
     private static func defaultSection(for type: LauncherSuggestionType) -> LauncherSuggestionSection {

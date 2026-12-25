@@ -31,7 +31,7 @@ struct BrowserPageConfiguration {
             allowsInspectableDebugging: SettingsStore.shared.webInspectorEnabled,
             allowsBackForwardNavigationGestures: true,
             mediaPlaybackRequiresUserAction: false,
-            scriptMessageNames: ["listener", "linkHover", "mediaEvent", "themeColor"],
+            scriptMessageNames: ["listener", "mediaEvent", "themeColor"],
             userScripts: userScripts,
             privacySettings: privacySettings,
             environmentSettings: environmentSettings
@@ -138,6 +138,7 @@ final class BrowserEngine {
         setBool("setSuspendsWebProcessesAggressivelyOnMemoryPressure:", true)
         setBool("setProcessSwapsOnNavigation:", true)
         setBool("setUsesWebProcessCache:", false)
+        setBool("setPrewarmsProcessesAutomatically:", true)
         if let timeZone {
             let setTZSel = NSSelectorFromString("setTimeZoneOverride:")
             guard poolConfig.responds(to: setTZSel) else { return WKProcessPool() }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 #if DEBUG && canImport(Inject)
 import Inject
 #endif
@@ -6,9 +7,20 @@ import SwiftData
 import SwiftUI
 
 struct SidebarView: View {
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.theme) private var theme
-    @Environment(\.window) var window: NSWindow?
+    @Environment(\.windowServices) private var windowServices
+
+    var body: some View {
+        if let services = windowServices {
+            IsolatedSidebarContentView(services: services)
+        } else {
+            StandaloneSidebarContentView()
+        }
+    }
+}
+
+/// Standalone fallback used by unit tests/previews that inject individual `@EnvironmentObject`s
+/// without a `WindowServicesHost`.
+private struct StandaloneSidebarContentView: View {
     @EnvironmentObject var tabManager: TabManager
     @EnvironmentObject var historyManager: HistoryManager
     @EnvironmentObject var downloadManager: DownloadManager
@@ -18,41 +30,99 @@ struct SidebarView: View {
     @EnvironmentObject var sidebarManager: SidebarManager
     @EnvironmentObject var toolbarManager: ToolbarManager
 
-    @Query var containers: [TabContainer]
+    var body: some View {
+        SidebarBodyView(
+            tabManager: tabManager,
+            historyManager: historyManager,
+            downloadManager: downloadManager,
+            appState: appState,
+            privacyMode: privacyMode,
+            media: media,
+            sidebarManager: sidebarManager,
+            toolbarManager: toolbarManager,
+            windowServices: nil,
+            activeContainerID: tabManager.activeContainer?.id,
+            isShowingDownloads: downloadManager.isShowingDownloadsHistory
+        )
+    }
+}
 
-    private let columns = Array(repeating: GridItem(spacing: 10), count: 3)
+/// Production shell sidebar: takes `WindowServicesHost` as a plain reference and subscribes ONLY
+/// to `activeContainer?.id` and `isShowingDownloadsHistory` so unrelated `AppState` (Launcher/URLBar/Find),
+/// `TabManager` (`activeTab`), `MediaController` (1Hz playback ticks), or `DownloadManager` progress
+/// never invalidate `SidebarView` or `NSPageView`.
+private struct IsolatedSidebarContentView: View {
+    let services: WindowServicesHost
+
+    @State private var activeContainerID: UUID?
+    @State private var isShowingDownloads: Bool
+
+    init(services: WindowServicesHost) {
+        self.services = services
+        _activeContainerID = State(initialValue: services.tabManager.activeContainer?.id)
+        _isShowingDownloads = State(initialValue: services.downloadManager.isShowingDownloadsHistory)
+    }
+
+    var body: some View {
+        SidebarBodyView(
+            tabManager: services.tabManager,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            appState: services.appState,
+            privacyMode: services.privacyMode,
+            media: services.mediaController,
+            sidebarManager: services.sidebarManager,
+            toolbarManager: services.toolbarManager,
+            windowServices: services,
+            activeContainerID: activeContainerID,
+            isShowingDownloads: isShowingDownloads
+        )
+        .onReceive(services.tabManager.$activeContainer.map(\.?.id).removeDuplicates()) { nextID in
+            if activeContainerID != nextID {
+                activeContainerID = nextID
+            }
+        }
+        .onReceive(services.downloadManager.$isShowingDownloadsHistory.removeDuplicates()) { showing in
+            if isShowingDownloads != showing {
+                isShowingDownloads = showing
+            }
+        }
+    }
+}
+
+private struct SidebarBodyView: View {
+    let tabManager: TabManager
+    let historyManager: HistoryManager
+    let downloadManager: DownloadManager
+    let appState: AppState
+    let privacyMode: PrivacyMode
+    let media: MediaController
+    let sidebarManager: SidebarManager
+    let toolbarManager: ToolbarManager
+    let windowServices: WindowServicesHost?
+    let activeContainerID: UUID?
+    let isShowingDownloads: Bool
+
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.theme) private var theme
+    @Environment(\.window) var window: NSWindow?
+
+    @Query(sort: \TabContainer.createdAt, order: .forward) var containers: [TabContainer]
 
     #if DEBUG && canImport(Inject)
     @ObserveInjection var inject
     #endif
-
-    @State private var isHoveringSidebarToggle = false
 
     /// Downloads transition state
     @State private var dragOffset: CGFloat = 0
     @State private var keepDownloadsMounted = false
     @State private var unmountDownloadsWorkItem: DispatchWorkItem?
 
-    private var isShowingDownloads: Bool {
-        downloadManager.isShowingDownloadsHistory
-    }
-
-    private var shouldShowMediaWidget: Bool {
-        let activeId = tabManager.activeTab?.id
-        let others = media.visibleSessions.filter { session in
-            guard let activeId else { return true }
-            return session.tabID != activeId
-        }
-        return media.isVisible && !others.isEmpty
-    }
-
     private var selectedContainerIndex: Binding<Int> {
         Binding(
             get: {
-                guard let activeContainer = tabManager.activeContainer else {
-                    return 0
-                }
-                return containers.firstIndex { $0.id == activeContainer.id } ?? 0
+                guard let activeContainerID else { return 0 }
+                return containers.firstIndex { $0.id == activeContainerID } ?? 0
             },
             set: { newIndex in
                 guard newIndex >= 0, newIndex < containers.count else { return }
@@ -191,16 +261,6 @@ struct SidebarView: View {
 
     // MARK: - Spaces Content
 
-    private var showsSidebarHeader: Bool {
-        if sidebarManager.sidebarPosition == .secondary, !toolbarManager.isToolbarHidden {
-            return false
-        }
-        if appState.isFullscreen, !toolbarManager.isToolbarHidden {
-            return false
-        }
-        return true
-    }
-
     private var spacesContent: some View {
         // Header + bottom chrome live INSIDE the page hosting view with the tab list.
         // External SwiftUI siblings/overlays lose hit-testing to NSPageView's AppKit view;
@@ -214,7 +274,7 @@ struct SidebarView: View {
             isHitTestingEnabled: !isShowingDownloads
         ) { container in
             VStack(spacing: 0) {
-                sidebarTopChrome
+                SidebarTopChromeSlot(appState: appState)
 
                 ContainerView(
                     container: container,
@@ -227,6 +287,7 @@ struct SidebarView: View {
                 sidebarBottomChrome
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.windowServices, windowServices)
             .environmentObject(tabManager)
             .environmentObject(historyManager)
             .environmentObject(downloadManager)
@@ -246,24 +307,9 @@ struct SidebarView: View {
         )
     }
 
-    @ViewBuilder
-    private var sidebarTopChrome: some View {
-        Group {
-            if showsSidebarHeader {
-                SidebarHeader()
-            } else {
-                Spacer().frame(height: 8)
-            }
-        }
-        .padding(.top, showsSidebarHeader ? 4 : 0)
-        .frame(maxWidth: .infinity)
-    }
-
     private var sidebarBottomChrome: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if shouldShowMediaWidget {
-                dockedMediaSlot
-            }
+            SidebarDockedMediaContainer(window: window)
 
             if !privacyMode.isPrivate {
                 HStack(spacing: 4) {
@@ -272,17 +318,22 @@ struct SidebarView: View {
                     NewContainerButton()
                 }
                 .padding(.horizontal, 10)
+            } else if containers.count > 1 {
+                VStack(spacing: 6) {
+                    Rectangle()
+                        .fill(theme.foreground.opacity(0.06))
+                        .frame(height: 1)
+                        .padding(.horizontal, 10)
+                    HStack(spacing: 4) {
+                        ContainerSwitcher(onContainerSelected: onContainerSelected)
+                    }
+                    .padding(.horizontal, 10)
+                }
+                .padding(.top, 4)
             }
         }
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-    }
-
-    /// Docked PiP lives in the sidebar itself (not the window overlay), so Space
-    /// switches cannot desync a mirrored overlay to the top of the sidebar.
-    private var dockedMediaSlot: some View {
-        DockedMediaSlotView(layoutState: media.layoutState, window: window)
-            .padding(.horizontal, 10)
     }
 
     private func onContainerSelected(container: TabContainer) {
@@ -293,6 +344,72 @@ struct SidebarView: View {
 
     private func toggleMaximizeWindow() {
         window?.toggleMaximized()
+    }
+}
+
+/// Isolates top-chrome visibility (`isFullscreen`, `sidebarPosition`, `isToolbarHidden`)
+/// so unrelated `AppState` flags (`showLauncher`, `isURLBarEditing`, `showFinderIn`) never
+/// re-evaluate `SidebarView` or `NSPageView`.
+private struct SidebarTopChromeSlot: View {
+    let appState: AppState
+    @EnvironmentObject private var sidebarManager: SidebarManager
+    @EnvironmentObject private var toolbarManager: ToolbarManager
+    @State private var isFullscreen: Bool
+
+    init(appState: AppState) {
+        self.appState = appState
+        _isFullscreen = State(initialValue: appState.isFullscreen)
+    }
+
+    private var showsSidebarHeader: Bool {
+        if sidebarManager.sidebarPosition == .secondary, !toolbarManager.isToolbarHidden {
+            return false
+        }
+        if isFullscreen, !toolbarManager.isToolbarHidden {
+            return false
+        }
+        return true
+    }
+
+    var body: some View {
+        Group {
+            if showsSidebarHeader {
+                SidebarHeader()
+            } else {
+                Spacer().frame(height: 8)
+            }
+        }
+        .padding(.top, showsSidebarHeader ? 4 : 0)
+        .frame(maxWidth: .infinity)
+        .onReceive(appState.$isFullscreen.removeDuplicates()) { next in
+            if isFullscreen != next {
+                isFullscreen = next
+            }
+        }
+    }
+}
+
+/// Isolates media session observation inside the bottom sidebar slot so 1Hz video/audio
+/// ticks and tab switches never re-evaluate `SidebarView` or `NSPageView`.
+private struct SidebarDockedMediaContainer: View {
+    @EnvironmentObject private var media: MediaController
+    @EnvironmentObject private var tabManager: TabManager
+    let window: NSWindow?
+
+    private var shouldShowMediaWidget: Bool {
+        let activeId = tabManager.activeTab?.id
+        let others = media.visibleSessions.filter { session in
+            guard let activeId else { return true }
+            return session.tabID != activeId
+        }
+        return media.isVisible && !others.isEmpty
+    }
+
+    var body: some View {
+        if shouldShowMediaWidget {
+            DockedMediaSlotView(layoutState: media.layoutState, window: window)
+                .padding(.horizontal, 10)
+        }
     }
 }
 

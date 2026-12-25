@@ -37,7 +37,7 @@ class TabContainer: ObservableObject, Identifiable {
 
         var sectionTabs = tabs
             .filter { $0.type == to.type }
-            .sorted { $0.order > $1.order }
+            .sorted(by: Tab.sidebarSortOrder)
 
         guard let toIndex = sectionTabs.firstIndex(where: { $0.id == to.id }) else { return }
 
@@ -66,7 +66,7 @@ class TabContainer: ObservableObject, Identifiable {
         let newType = tabType(for: section)
         let sectionTabs = tabs
             .filter { $0.type == newType && $0.id != tab.id }
-            .sorted { $0.order > $1.order }
+            .sorted(by: Tab.sidebarSortOrder)
 
         if tab.type != newType {
             tab.type = newType

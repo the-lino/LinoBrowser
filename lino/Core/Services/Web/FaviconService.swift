@@ -47,6 +47,7 @@ final class FaviconService: ObservableObject {
     private var inFlightTasks: [String: Task<FetchedPayload?, Never>] = [:]
     private var scopedSessions: [String: URLSession] = [:]
     private var savedFaviconFilenames: Set<String>?
+    private var savedFaviconModifiedAt: [String: Date] = [:]
     private var isLoadingSavedFilenames = false
 
     func getFavicon(for searchURL: String) -> NSImage? {
@@ -183,11 +184,30 @@ final class FaviconService: ObservableObject {
     }
 
     func isSavedFaviconStale(at fileURL: URL, now: Date = Date()) -> Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+        let key = fileURL.path
+        stateLock.lock()
+        let cachedModified = savedFaviconModifiedAt[key]
+        stateLock.unlock()
+
+        if let cachedModified {
+            // Re-check disk only once the cached timestamp crosses the 24h TTL so hot-path
+            // navigation / SPA title updates never run synchronous `stat()` syscalls on main thread.
+            if now.timeIntervalSince(cachedModified) <= Self.diskCacheMaxAge {
+                return false
+            }
+        }
+
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: key),
               let modified = attrs[.modificationDate] as? Date
         else {
             return false
         }
+        stateLock.lock()
+        if savedFaviconModifiedAt.count >= 1024 {
+            savedFaviconModifiedAt.removeAll(keepingCapacity: true)
+        }
+        savedFaviconModifiedAt[key] = modified
+        stateLock.unlock()
         return now.timeIntervalSince(modified) > Self.diskCacheMaxAge
     }
 
@@ -339,6 +359,32 @@ final class FaviconService: ObservableObject {
         return task
     }
 
+    /// Shift-left prewarm: populates the disk favicon filename set off the main thread at startup.
+    func prewarmDiskFilenameCache() {
+        let dir = FileManager.default.faviconDirectory
+        stateLock.lock()
+        guard savedFaviconFilenames == nil, !isLoadingSavedFilenames else {
+            stateLock.unlock()
+            return
+        }
+        isLoadingSavedFilenames = true
+        stateLock.unlock()
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let set = Set(names)
+            guard let self else { return }
+            self.stateLock.lock()
+            if self.savedFaviconFilenames == nil {
+                self.savedFaviconFilenames = set
+            } else {
+                self.savedFaviconFilenames?.formUnion(set)
+            }
+            self.isLoadingSavedFilenames = false
+            self.stateLock.unlock()
+        }
+    }
+
     /// Disk-cache check backed by an asynchronously populated filename set, with a single-file fallback before warm-up completes.
     func isSavedFaviconKnownOnDisk(filename: String, in directory: URL) -> Bool {
         stateLock.lock()
@@ -371,12 +417,15 @@ final class FaviconService: ObservableObject {
         return FileManager.default.fileExists(atPath: directory.appendingPathComponent(filename).path)
     }
 
-    func markSavedFaviconOnDisk(filename: String) {
+    func markSavedFaviconOnDisk(filename: String, fileURL: URL? = nil, modifiedAt: Date = Date()) {
         stateLock.lock()
         if savedFaviconFilenames == nil {
             savedFaviconFilenames = [filename]
         } else {
             savedFaviconFilenames?.insert(filename)
+        }
+        if let path = fileURL?.path {
+            savedFaviconModifiedAt[path] = modifiedAt
         }
         stateLock.unlock()
     }
@@ -398,6 +447,7 @@ final class FaviconService: ObservableObject {
         stateLock.lock()
         colorCache.removeAll(keepingCapacity: false)
         sourceURLCache.removeAll(keepingCapacity: false)
+        savedFaviconModifiedAt.removeAll(keepingCapacity: false)
         stateLock.unlock()
     }
 
@@ -658,7 +708,7 @@ final class FaviconService: ObservableObject {
                 }
                 do {
                     try pngData.write(to: saveURL, options: .atomic)
-                    self.markSavedFaviconOnDisk(filename: saveURL.lastPathComponent)
+                    self.markSavedFaviconOnDisk(filename: saveURL.lastPathComponent, fileURL: saveURL)
                     DispatchQueue.main.async { completion(sourceURL, true) }
                 } catch {
                     DispatchQueue.main.async { completion(nil, false) }
@@ -690,7 +740,7 @@ final class FaviconService: ObservableObject {
             let writeSucceeded: Bool = {
                 do {
                     try payload.data.write(to: saveURL, options: .atomic)
-                    self.markSavedFaviconOnDisk(filename: saveURL.lastPathComponent)
+                    self.markSavedFaviconOnDisk(filename: saveURL.lastPathComponent, fileURL: saveURL)
                     return true
                 } catch {
                     return false

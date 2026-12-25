@@ -91,18 +91,30 @@ struct LauncherMain: View {
 
             if match == nil, isFocused.wrappedValue, !viewModel.suggestions.isEmpty {
                 LauncherSuggestionsView(
-                    text: $text,
-                    suggestions: $viewModel.suggestions,
-                    focusedElement: $viewModel.focusedElement
+                    suggestions: viewModel.suggestions,
+                    focusState: viewModel.focusState,
+                    onHoverFocus: { id in
+                        viewModel.focusSuggestionFromHover(id)
+                    },
+                    onSelect: { suggestion in
+                        viewModel.executeSuggestion(suggestion)
+                    }
                 )
-                // .animation(nil, value: viewModel.suggestions.count)
             }
         }
         .padding(8)
         .frame(minWidth: 320, maxWidth: 814, alignment: .leading)
-        .background(theme.launcherMainBackground)
-        .background(BlurEffectView(material: .popover, blendingMode: .withinWindow))
-        .clipConditionallyConcentric(cornerRadius: 18, style: .continuous)
+        .background {
+            ZStack {
+                BlurEffectView(material: .popover, blendingMode: .withinWindow)
+                theme.launcherMainBackground
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(
+                color: (match?.color ?? Color.black).opacity(match == nil ? 0.12 : 0.18),
+                radius: 24, x: 0, y: 12
+            )
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(
@@ -111,14 +123,7 @@ struct LauncherMain: View {
                     lineWidth: 1
                 )
                 .padding(0.25)
-        )
-        .shadow(
-            color: (match?.color ?? .black).opacity(match == nil ? 0 : 0.12),
-            radius: 18, x: 0, y: 8
-        )
-        .shadow(
-            color: Color.black.opacity(0.1),
-            radius: 36, x: 0, y: 20
+                .allowsHitTesting(false)
         )
     }
 

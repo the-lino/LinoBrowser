@@ -8,6 +8,7 @@ struct GeneralSettingsView: View {
     @EnvironmentObject var localizationManager: LocalizationManager
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var defaultBrowserManager = DefaultBrowserManager.shared
+    @State private var newAlwaysActiveDomain: String = ""
 
     private func cleanLabel(_ key: String) -> String {
         L10n.string(key).trimmingCharacters(in: CharacterSet(charactersIn: ":："))
@@ -47,6 +48,13 @@ struct GeneralSettingsView: View {
             }
 
             SettingsCard(header: "Tab Management") {
+                SettingsRow(
+                    title: L10n.string("Memory mode"),
+                    isLocalized: false
+                ) {
+                    memoryModeSelector
+                }
+
                 SettingsRow(
                     title: cleanLabel("Suspend inactive tabs after:"),
                     isLocalized: false
@@ -100,6 +108,8 @@ struct GeneralSettingsView: View {
                     isOn: $settings.autoPiPEnabled
                 )
             }
+
+            alwaysActiveSitesSection
 
             SettingsCard(header: "Developer") {
                 SettingsToggleRow(
@@ -200,6 +210,119 @@ struct GeneralSettingsView: View {
         }
         .onAppear {
             defaultBrowserManager.refreshAsync()
+        }
+    }
+
+    private var memoryModeSelector: some View {
+        HStack(spacing: 2) {
+            ForEach(TabMemoryMode.allCases) { mode in
+                let isSelected = settings.tabMemoryMode == mode
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        settings.tabMemoryMode = mode
+                    }
+                } label: {
+                    Text(mode.displayName)
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? theme.background : .clear)
+                                .shadow(
+                                    color: isSelected ? Color.black.opacity(0.08) : .clear,
+                                    radius: 1.5,
+                                    y: 0.5
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(
+                                    isSelected ? theme.foreground.opacity(0.08) : .clear,
+                                    lineWidth: 0.5
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(theme.mutedBackground.opacity(0.75))
+        )
+        .fixedSize()
+    }
+
+    private var alwaysActiveSitesSection: some View {
+        let canAdd = SettingsStore.normalizedKeepAliveHost(from: newAlwaysActiveDomain) != nil
+
+        return SettingsCard(
+            header: "Always active sites",
+            description: "Sites in this list will never be frozen or unloaded in the background."
+        ) {
+            HStack(spacing: 8) {
+                LinoInput(
+                    text: $newAlwaysActiveDomain,
+                    placeholder: L10n.string("e.g. chatgpt.com or mail.google.com"),
+                    size: .sm,
+                    leadingIcon: "globe",
+                    height: 30,
+                    onSubmit: addAlwaysActiveDomain
+                )
+
+                LinoButton(
+                    label: "Add",
+                    variant: canAdd ? .default : .secondary,
+                    size: .sm,
+                    isDisabled: !canAdd,
+                    height: 30,
+                    action: addAlwaysActiveDomain
+                )
+            }
+
+            if !settings.alwaysActiveDomains.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(settings.alwaysActiveDomains.enumerated()), id: \.element) { index, host in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(theme.border.opacity(0.4))
+                                .frame(height: 0.5)
+                                .padding(.leading, 40)
+                        }
+
+                        HStack(spacing: 10) {
+                            SiteFaviconView(host: host, size: 18, cornerRadius: 5)
+                            Text(host)
+                                .font(.system(size: 13))
+                                .foregroundStyle(theme.foreground)
+                                .lineLimit(1)
+                            Spacer()
+                            SettingsInlineIconButton(
+                                systemName: "xmark",
+                                helpText: "Remove"
+                            ) {
+                                settings.removeAlwaysActiveDomain(host)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.mutedBackground.opacity(0.35))
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    private func addAlwaysActiveDomain() {
+        if settings.addAlwaysActiveDomain(newAlwaysActiveDomain) != nil {
+            newAlwaysActiveDomain = ""
         }
     }
 

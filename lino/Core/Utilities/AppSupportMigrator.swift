@@ -6,8 +6,21 @@ enum AppSupportMigrator {
     /// Historical folders: Vellum (codename) and Llino (misspelled brand window).
     static let legacyDirectoryNames = ["Llino", "Vellum"]
 
+    private static let cacheLock = NSLock()
+    private static var cachedDefaultDirectory: URL?
+
     @discardableResult
     static func migrateIfNeeded(fileManager: FileManager = .default) -> URL {
+        let isDefaultFM = (fileManager === FileManager.default)
+        if isDefaultFM {
+            cacheLock.lock()
+            if let cached = cachedDefaultDirectory {
+                cacheLock.unlock()
+                return cached
+            }
+            cacheLock.unlock()
+        }
+
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         let current = base.appendingPathComponent(currentDirectoryName, isDirectory: true)
@@ -26,6 +39,11 @@ enum AppSupportMigrator {
         }
 
         try? fileManager.createDirectory(at: current, withIntermediateDirectories: true)
+        if isDefaultFM {
+            cacheLock.lock()
+            cachedDefaultDirectory = current
+            cacheLock.unlock()
+        }
         return current
     }
 }

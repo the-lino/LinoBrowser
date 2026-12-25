@@ -120,8 +120,13 @@ struct SpacesSettingsView: View {
                         privacySettingsCard(for: container)
                         adBlockingSettingsCard(for: container)
 
-                        SettingsCard(header: "Clear Data", showDivider: false) {
+                        SettingsCard(
+                            header: "Clear Data",
+                            description: "Clear browsing data for this Space, or use shortcuts from Navigation → Clear Data.",
+                            showDivider: false
+                        ) {
                             HStack(spacing: 10) {
+                                let cacheDone = completedClearActions.contains(.cache(container.id))
                                 LinoButton(
                                     label: clearDataButtonTitle(
                                         for: .cache(container.id),
@@ -130,7 +135,8 @@ struct SpacesSettingsView: View {
                                     ),
                                     variant: .secondary,
                                     size: .sm,
-                                    isDisabled: completedClearActions.contains(.cache(container.id))
+                                    isDisabled: cacheDone,
+                                    leadingIcon: cacheDone ? "checkmark" : "archivebox"
                                 ) {
                                     PrivacyService.clearCache(container) {
                                         DispatchQueue.main.async {
@@ -139,7 +145,9 @@ struct SpacesSettingsView: View {
                                         }
                                     }
                                 }
+                                .help("\(L10n.string("Clear Cache")) (\(KeyboardShortcuts.ClearData.clearCache.display))")
 
+                                let cookiesDone = completedClearActions.contains(.cookies(container.id))
                                 LinoButton(
                                     label: clearDataButtonTitle(
                                         for: .cookies(container.id),
@@ -148,7 +156,8 @@ struct SpacesSettingsView: View {
                                     ),
                                     variant: .secondary,
                                     size: .sm,
-                                    isDisabled: completedClearActions.contains(.cookies(container.id))
+                                    isDisabled: cookiesDone,
+                                    leadingIcon: cookiesDone ? "checkmark" : "globe"
                                 ) {
                                     PrivacyService.clearCookies(container) {
                                         DispatchQueue.main.async {
@@ -157,7 +166,9 @@ struct SpacesSettingsView: View {
                                         }
                                     }
                                 }
+                                .help("\(L10n.string("Clear Cookies")) (\(KeyboardShortcuts.ClearData.clearCookies.display))")
 
+                                let historyDone = completedClearActions.contains(.history(container.id))
                                 LinoButton(
                                     label: clearDataButtonTitle(
                                         for: .history(container.id),
@@ -166,7 +177,8 @@ struct SpacesSettingsView: View {
                                     ),
                                     variant: .secondary,
                                     size: .sm,
-                                    isDisabled: completedClearActions.contains(.history(container.id))
+                                    isDisabled: historyDone,
+                                    leadingIcon: historyDone ? "checkmark" : "clock.arrow.circlepath"
                                 ) {
                                     let containerId = container.id
                                     let modelContainer = modelContext.container
@@ -180,6 +192,7 @@ struct SpacesSettingsView: View {
                                         }
                                     }
                                 }
+                                .help("\(L10n.string("Clear History")) (\(KeyboardShortcuts.ClearData.clearHistory.display))")
                             }
                             .padding(.top, 4)
                         }
@@ -274,6 +287,15 @@ struct SpacesSettingsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
+
+            SettingsToggleRow(
+                title: "Use bookmarks in Private windows",
+                subtitle: "Shows this space's favorites and pinned tabs in Private windows. Browsing history, cookies, and cache remain temporary and are not saved.",
+                isOn: Binding(
+                    get: { settings.showInPrivateMode(for: container.id) },
+                    set: { settings.setShowInPrivateMode($0, for: container.id) }
+                )
+            )
         }
     }
 
@@ -318,13 +340,13 @@ struct SpacesSettingsView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .trailing, spacing: 1) {
                             if activeRules > 0 {
-                                Text("\(activeRules.formatted()) rules")
+                                Text(L10n.format("%@ rules", activeRules.formatted()))
                                     .font(.system(size: 12))
                                     .foregroundStyle(theme.mutedForeground)
                                     .monospacedDigit()
                             }
                             if let lastUpdated = adBlockEngine.lastUpdated {
-                                Text("Updated \(lastUpdated, style: .relative) ago")
+                                Text(L10n.format("Updated %@", lastUpdated.formatted(.relative(presentation: .named))))
                                     .font(.system(size: 11))
                                     .foregroundStyle(theme.mutedForeground.opacity(0.8))
                             }

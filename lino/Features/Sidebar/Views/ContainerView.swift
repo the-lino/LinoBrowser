@@ -16,20 +16,7 @@ struct ContainerView: View {
         let grouped = partitionedTabs
         VStack(alignment: .leading, spacing: 16) {
             SidebarURLDisplaySlot()
-            if !privacyMode.isPrivate {
-                FavTabsGrid(
-                    tabs: grouped.favorites,
-                    draggedItem: $draggedItem,
-                    dragCoordinator: dragCoordinator,
-                    onDrag: dragTab,
-                    selectedContainerId: selectedContainer,
-                    onSelect: selectTab,
-                    onFavoriteToggle: toggleFavorite,
-                    onClose: removeTab,
-                    onDuplicate: duplicateTab,
-                    onMoveToContainer: moveTab
-                )
-            } else {
+            if privacyMode.isPrivate {
                 VStack(alignment: .center, spacing: 8) {
                     Text("Private Browsing")
                         .font(.title2)
@@ -49,9 +36,24 @@ struct ContainerView: View {
                 .padding(.horizontal)
             }
 
+            if !privacyMode.isPrivate || !grouped.favorites.isEmpty {
+                FavTabsGrid(
+                    tabs: grouped.favorites,
+                    draggedItem: $draggedItem,
+                    dragCoordinator: dragCoordinator,
+                    onDrag: dragTab,
+                    selectedContainerId: selectedContainer,
+                    onSelect: selectTab,
+                    onFavoriteToggle: toggleFavorite,
+                    onClose: removeTab,
+                    onDuplicate: duplicateTab,
+                    onMoveToContainer: moveTab
+                )
+            }
+
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    if !privacyMode.isPrivate {
+                    if !privacyMode.isPrivate || !grouped.pinned.isEmpty {
                         PinnedTabsList(
                             tabs: grouped.pinned,
                             draggedItem: $draggedItem,
@@ -107,9 +109,9 @@ struct ContainerView: View {
                 normal.append(tab)
             }
         }
-        if favorites.count > 1 { favorites.sort { $0.order > $1.order } }
-        if pinned.count > 1 { pinned.sort { $0.order > $1.order } }
-        if normal.count > 1 { normal.sort { $0.order > $1.order } }
+        if favorites.count > 1 { favorites.sort(by: Tab.sidebarSortOrder) }
+        if pinned.count > 1 { pinned.sort(by: Tab.sidebarSortOrder) }
+        if normal.count > 1 { normal.sort(by: Tab.sidebarSortOrder) }
         return (favorites, pinned, normal)
     }
 

@@ -49,12 +49,20 @@ class Tab: ObservableObject, Identifiable {
     var faviconLocalFile: URL?
     var backgroundColorHex: String = ""
 
+    /// Deterministic sidebar order: higher `order` first, then newer `createdAt`, then stable `id`.
+    static func sidebarSortOrder(_ lhs: Tab, _ rhs: Tab) -> Bool {
+        if lhs.order != rhs.order { return lhs.order > rhs.order }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
     //    @Transient @Published var backgroundColor: Color = Color(.black)
     @Transient var isPlayingMedia: Bool = false
     @Transient var isPopupTab: Bool = false
     @Transient weak var openerTab: Tab?
     @Transient var isLoading: Bool = false
     @Transient @Published var backgroundColor: Color = Color(nsColor: .windowBackgroundColor)
+    @Transient private(set) var isDarkBackgroundColor: Bool = false
     @Transient var historyManager: HistoryManager?
     @Transient var downloadManager: DownloadManager?
     @Transient var tabManager: TabManager?
@@ -67,6 +75,9 @@ class Tab: ObservableObject, Identifiable {
                 _isWebViewReady = newValue
             }
         }
+    }
+    var isFrozen: Bool {
+        browserPage?.isFrozenOrSuspending ?? false
     }
     @Transient @Published private var _isWebViewReady: Bool = false
     var webViewReadyPublisher: AnyPublisher<Bool, Never> {
@@ -101,6 +112,8 @@ class Tab: ObservableObject, Identifiable {
     @Transient @Published var passwordTriggerOverlayState: PasswordAutofillOverlayState?
     @Transient @Published var pendingPasswordSave: PendingPasswordSaveState?
     @Transient @Published var isPasswordSavePopoverPresented: Bool = false
+    @Transient @Published var pendingUserscriptInstall: PendingUserscriptInstallState?
+    @Transient @Published var isUserscriptInstallPopoverPresented: Bool = false
     @Transient @Published var pageZoom: CGFloat = 1.0
     @Transient @Published var userscriptMenuCommands: [UserscriptMenuCommand] = []
     @Transient private var lastAppliedZoomHost: String?
@@ -153,27 +166,50 @@ class Tab: ObservableObject, Identifiable {
         colorUpdated || !backgroundColorHex.isEmpty
     }
 
+    private static func computeIsDarkColor(_ color: Color) -> Bool {
+        let nsColor = NSColor(color)
+        if let srgb = nsColor.usingColorSpace(.sRGB) {
+            let luminance = 0.299 * srgb.redComponent + 0.587 * srgb.greenComponent + 0.114 * srgb.blueComponent
+            return luminance < 0.5
+        }
+        return false
+    }
+
     func syncBackgroundColorFromHex() {
         if backgroundColorHex.isEmpty {
-            backgroundColor = Color(nsColor: .windowBackgroundColor)
+            let defaultColor = Color(nsColor: .windowBackgroundColor)
+            backgroundColor = defaultColor
+            isDarkBackgroundColor = Self.computeIsDarkColor(defaultColor)
         } else {
-            backgroundColor = Color(hex: backgroundColorHex)
+            let parsed = Color(hex: backgroundColorHex)
+            backgroundColor = parsed
+            isDarkBackgroundColor = Self.computeIsDarkColor(parsed)
         }
     }
 
     /// Call this whenever the color is set
     func updateBackgroundColor(_ color: Color) {
+        let nextHex = color.toHex() ?? ""
+        if colorUpdated && nextHex == backgroundColorHex {
+            return
+        }
         backgroundColor = color
-        backgroundColorHex = color.toHex() ?? ""
+        isDarkBackgroundColor = Self.computeIsDarkColor(color)
+        if backgroundColorHex != nextHex {
+            backgroundColorHex = nextHex
+        }
     }
 
     func updateURL(_ newURL: URL) {
+        let nextString = newURL.absoluteString
+        if url == newURL && urlString == nextString {
+            return
+        }
         let oldKey = FaviconService.cacheKey(for: url)
         let newKey = FaviconService.cacheKey(for: newURL)
         if url != newURL {
             url = newURL
         }
-        let nextString = newURL.absoluteString
         if urlString != nextString {
             urlString = nextString
         }
@@ -202,6 +238,13 @@ class Tab: ObservableObject, Identifiable {
         // otherwise every title/URL update re-downloads a redirecting icon.
         let hasNewPreferredIcon = preferredURL != nil && preferredURL != self.favicon
             && preferredURL != lastRequestedFaviconURL
+
+        // Fast path: same host with a known fresh local icon — skip SettingsStore & FileManager entirely.
+        if !domainChanged, !hasNewPreferredIcon, let localFile = faviconLocalFile,
+           !FaviconService.shared.isSavedFaviconStale(at: localFile)
+        {
+            return
+        }
 
         let effectivePrivate = isPrivate || container.isEphemeral
             || SettingsStore.shared.environmentSettings(for: container.id).isEphemeral
@@ -417,6 +460,7 @@ class Tab: ObservableObject, Identifiable {
             initialURL: targetURL,
             initialLiteMode: initialLiteMode
         )
+        page.registerWithWebExtensionManager(tabID: id)
         isAgentLiteMode = initialLiteMode
         if isAgentControlled {
             page.ensureAgentRuntimeInstalled()
@@ -567,7 +611,7 @@ class Tab: ObservableObject, Identifiable {
         }
 
         // 2) Otherwise, treat as a search query using the selected search engine
-        let searchEngineService = SearchEngineService()
+        let searchEngineService = SearchEngineService.shared
         if let engine = searchEngineService.getDefaultSearchEngine(for: self.container.id),
            let searchURL = searchEngineService.createSearchURL(for: engine, query: input)
         {

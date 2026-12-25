@@ -72,9 +72,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppearanceManager.shared.updateAppearance()
         BrowserEngine.shared.initializeIfNeeded()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
-            AdBlockEngine.shared.prewarm()
-            AgentBridgeServer.shared.startIfEnabled()
+            // Shift-left launch path: present the initial window before kicking disk/filter prewarms
+            // so cold AdBlock metadata/rule loads never delay first-window paint.
             presentInitialWindowIfNeeded()
+            FaviconService.shared.prewarmDiskFilenameCache()
+            AgentBridgeServer.shared.startIfEnabled()
+            DispatchQueue.main.async {
+                AdBlockEngine.shared.prewarm()
+            }
         }
         #if DEBUG
             Bundle(path: "/Applications/InjectionIII.app/Contents/Resources/macOSInjection.bundle")?.load()
@@ -295,7 +300,7 @@ class AppState: ObservableObject {
     @Published var isURLBarEditing: Bool = false
 }
 
-private enum SharedSettingsModelContainer {
+enum SharedSettingsModelContainer {
     static let shared: ModelContainer? = try? ModelConfiguration.createLinoContainer(isPrivate: false)
 }
 

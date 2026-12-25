@@ -97,11 +97,38 @@ struct FingerprintingProtectionProfile: Equatable {
                 if (__linoFpProto !== 'http:' && __linoFpProto !== 'https:') return;
             }
             try {
-                const __h = (location.hostname || '').toLowerCase();
-                const __p = (location.pathname || '').toLowerCase();
-                if (/(?:^|\\.)(?:challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|captcha-delivery\\.com|awswaf\\.com)$/.test(__h)
-                    || (__h === 'www.google.com' && __p.indexOf('/recaptcha/') === 0)) {
+                const __isChl = (h, p) => /(?:^|\\.)(?:challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|captcha-delivery\\.com|awswaf\\.com)$/.test(h)
+                    || (h === 'www.google.com' && p.indexOf('/recaptcha/') === 0);
+                let __h = (location.hostname || '').toLowerCase();
+                let __p = (location.pathname || '').toLowerCase();
+                if (__isChl(__h, __p)) {
                     return;
+                }
+                if (!__h && window !== window.top) {
+                    let __cur = window;
+                    try {
+                        while (!__h && __cur.parent && __cur.parent !== __cur) {
+                            __cur = __cur.parent;
+                            __h = (__cur.location.hostname || '').toLowerCase();
+                            __p = (__cur.location.pathname || '').toLowerCase();
+                        }
+                    } catch (_) {}
+                    if (__h && __isChl(__h, __p)) return;
+                    if (!__h && document.referrer) {
+                        try {
+                            const __u = new URL(document.referrer);
+                            if (__isChl(__u.hostname.toLowerCase(), __u.pathname.toLowerCase())) return;
+                        } catch (_) {}
+                    }
+                    const __ao = location.ancestorOrigins;
+                    if (__ao && __ao.length) {
+                        for (let i = 0; i < __ao.length; i++) {
+                            try {
+                                const __u = new URL(__ao[i]);
+                                if (__isChl(__u.hostname.toLowerCase(), '')) return;
+                            } catch (_) {}
+                        }
+                    }
                 }
             } catch (_) {}
 
@@ -421,7 +448,6 @@ struct FingerprintingProtectionProfile: Equatable {
 
 final class BrowserPrivacyService {
     private enum StaticRuleListIdentifier: String, CaseIterable {
-        case thirdPartyCookies = "com.linobrowser.privacy.cookies.third-party.v1"
         case allCookies = "com.linobrowser.privacy.cookies.all.v1"
         case agentLite = "com.linobrowser.agent.lite.v2"
     }
@@ -434,6 +460,7 @@ final class BrowserPrivacyService {
         "com.linobrowser.privacy.adblock.easylist.v2",
         "com.linobrowser.privacy.adblock.regional.v2",
         "com.linobrowser.privacy.adblock.cosmetic.v2",
+        "com.linobrowser.privacy.cookies.third-party.v1",
         "com.linobrowser.agent.lite.v1"
     ]
 
@@ -582,10 +609,10 @@ final class BrowserPrivacyService {
         var identifiers: [String] = []
 
         switch privacySettings.cookiesPolicy {
-        case .allowAll:
+        case .allowAll, .blockThirdParty:
+            // `.blockThirdParty` is enforced natively via WebKit ITP + `_setStorageBlockingPolicy(1)`
+            // so Safari's OAuth popup heuristics and Storage Access API keep working for Google/SSO login.
             break
-        case .blockThirdParty:
-            identifiers.append(StaticRuleListIdentifier.thirdPartyCookies.rawValue)
         case .blockAll:
             identifiers.append(StaticRuleListIdentifier.allCookies.rawValue)
         }
@@ -658,16 +685,6 @@ final class BrowserPrivacyService {
 
     private static func encodedRuleList(for identifier: String) -> String? {
         switch identifier {
-        case StaticRuleListIdentifier.thirdPartyCookies.rawValue:
-            return encodeRules([
-                [
-                    "trigger": [
-                        "url-filter": ".*",
-                        "load-type": ["third-party"]
-                    ],
-                    "action": ["type": "block-cookies"]
-                ]
-            ])
         case StaticRuleListIdentifier.allCookies.rawValue:
             return encodeRules([
                 [

@@ -127,7 +127,7 @@ struct PasswordAutofillOverlayView: View {
         case let .email(suggestion):
             suggestionText(
                 title: Text(suggestion.email),
-                subtitle: Text("Use email from \(suggestion.host)")
+                subtitle: Text(L10n.format("Use email from %@", suggestion.host))
             )
         }
     }

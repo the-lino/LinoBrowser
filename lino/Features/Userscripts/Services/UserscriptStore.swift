@@ -44,9 +44,11 @@ final class UserscriptStore: ObservableObject {
     private let storageDirectory: URL
     private let manifestURL: URL
 
-    /// In-memory KV cache keyed by `(spaceID, scriptID)` for synchronous injection snapshots.
+    /// In-memory KV & source caches for zero-disk-I/O synchronous navigation injection.
     private var storageCache: [String: [String: UserscriptJSONValue]] = [:]
     private var storageRevisionBySpace: [UUID: UInt64] = [:]
+    private var sourceCodeCache: [UUID: String] = [:]
+    private var requireSourceCache: [String: String] = [:]
 
     func storageRevision(for spaceID: UUID) -> UInt64 {
         storageRevisionBySpace[spaceID] ?? 0
@@ -57,11 +59,8 @@ final class UserscriptStore: ObservableObject {
         if let baseDirectory {
             self.baseDirectory = baseDirectory
         } else {
-            let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fileManager.temporaryDirectory
-            self.baseDirectory = appSupport
-                .appendingPathComponent("Lino", isDirectory: true)
-                .appendingPathComponent("Userscripts", isDirectory: true)
+            let appSupport = AppSupportMigrator.migrateIfNeeded(fileManager: fileManager)
+            self.baseDirectory = appSupport.appendingPathComponent("Userscripts", isDirectory: true)
         }
         self.scriptsDirectory = self.baseDirectory.appendingPathComponent("scripts", isDirectory: true)
         self.requiresDirectory = self.baseDirectory.appendingPathComponent("requires", isDirectory: true)
@@ -172,7 +171,6 @@ final class UserscriptStore: ObservableObject {
         }
 
         let now = Date()
-        // Safety invariant: newly installed scripts always start disabled in every Space.
         let record = UserscriptRecord(
             id: id,
             sourceFileName: fileName,
@@ -180,22 +178,100 @@ final class UserscriptStore: ObservableObject {
             installedAt: now,
             updatedAt: now,
             metadata: draft.metadata,
-            enabledSpaceIDs: []
+            disabledSpaceIDs: []
         )
         scripts.append(record)
+        sourceCodeCache[id] = draft.source
         saveManifest()
         bumpRevision(spaceID: nil)
         return record
     }
 
+    /// Finds an already-installed script matching `sourceURL` or the standard `(name, namespace)` identity.
+    func findExistingRecord(matching metadata: UserscriptMetadata, sourceURL: String?) -> UserscriptRecord? {
+        if let sourceURL, !sourceURL.isEmpty {
+            let normalized = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let byURL = scripts.first(where: {
+                $0.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+            }) {
+                return byURL
+            }
+        }
+        let targetName = metadata.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let targetNamespace = metadata.namespace?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return scripts.first { record in
+            let nameMatches = record.metadata.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetName
+            guard nameMatches else { return false }
+            let existingNamespace = record.metadata.namespace?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return existingNamespace == targetNamespace
+        }
+    }
+
+    /// Installs a new userscript or updates an existing record in place while preserving Space enablement and KV storage.
+    @discardableResult
+    func commitInstallOrUpdate(_ draft: UserscriptInstallDraft, replacing existingID: UUID? = nil) throws -> UserscriptRecord {
+        guard let existingID,
+              let index = scripts.firstIndex(where: { $0.id == existingID })
+        else {
+            return try commitInstall(draft)
+        }
+
+        ensureDirectoriesExist()
+        let existing = scripts[index]
+        let scriptFileURL = scriptsDirectory.appendingPathComponent(existing.sourceFileName, isDirectory: false)
+        do {
+            try draft.source.write(to: scriptFileURL, atomically: true, encoding: .utf8)
+        } catch {
+            throw UserscriptStoreError.persistenceFailed(error.localizedDescription)
+        }
+
+        for (reqURLString, content) in draft.prefetchedRequires {
+            cacheRequireSource(content, for: reqURLString)
+        }
+
+        var updated = existing
+        updated.sourceURL = draft.sourceURL ?? existing.sourceURL
+        updated.metadata = draft.metadata
+        updated.updatedAt = Date()
+        scripts[index] = updated
+        sourceCodeCache[existing.id] = draft.source
+        pruneUnreferencedRequires()
+        saveManifest()
+        bumpRevision(spaceID: nil)
+        return updated
+    }
+
     // MARK: - Enable / Disable / Delete / Space Purge
+
+    /// One-time migration for v1.5.0 manifests that persisted opt-in `enabledSpaceIDs` instead of opt-out `disabledSpaceIDs`.
+    func migrateLegacySpaceEnablementIfNeeded(knownSpaceIDs: Set<UUID>) {
+        guard !knownSpaceIDs.isEmpty else { return }
+        var changed = false
+        for idx in scripts.indices {
+            guard let legacyEnabled = scripts[idx].legacyEnabledSpaceIDs else { continue }
+            scripts[idx].disabledSpaceIDs = knownSpaceIDs.subtracting(legacyEnabled)
+            scripts[idx].legacyEnabledSpaceIDs = nil
+            changed = true
+        }
+        if changed {
+            saveManifest()
+            bumpRevision(spaceID: nil)
+        }
+    }
 
     func setEnabled(_ enabled: Bool, scriptID: UUID, spaceID: UUID) {
         guard let index = scripts.firstIndex(where: { $0.id == scriptID }) else { return }
-        if enabled {
-            guard scripts[index].enabledSpaceIDs.insert(spaceID).inserted else { return }
+        if var legacyEnabled = scripts[index].legacyEnabledSpaceIDs {
+            if enabled {
+                guard legacyEnabled.insert(spaceID).inserted else { return }
+            } else {
+                guard legacyEnabled.remove(spaceID) != nil else { return }
+            }
+            scripts[index].legacyEnabledSpaceIDs = legacyEnabled
+        } else if enabled {
+            guard scripts[index].disabledSpaceIDs.remove(spaceID) != nil else { return }
         } else {
-            guard scripts[index].enabledSpaceIDs.remove(spaceID) != nil else { return }
+            guard scripts[index].disabledSpaceIDs.insert(spaceID).inserted else { return }
         }
         scripts[index].updatedAt = Date()
         saveManifest()
@@ -205,6 +281,7 @@ final class UserscriptStore: ObservableObject {
     func deleteScript(id: UUID) {
         guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
         let removed = scripts.remove(at: index)
+        sourceCodeCache.removeValue(forKey: id)
         let scriptFileURL = scriptsDirectory.appendingPathComponent(removed.sourceFileName, isDirectory: false)
         try? fileManager.removeItem(at: scriptFileURL)
 
@@ -236,7 +313,10 @@ final class UserscriptStore: ObservableObject {
 
         var manifestChanged = false
         for idx in scripts.indices {
-            if scripts[idx].enabledSpaceIDs.remove(spaceID) != nil {
+            if scripts[idx].disabledSpaceIDs.remove(spaceID) != nil {
+                manifestChanged = true
+            }
+            if scripts[idx].legacyEnabledSpaceIDs?.remove(spaceID) != nil {
                 manifestChanged = true
             }
         }
@@ -249,7 +329,7 @@ final class UserscriptStore: ObservableObject {
     // MARK: - Queries & Source / @require Access
 
     func enabledScripts(for spaceID: UUID) -> [UserscriptRecord] {
-        scripts.filter { $0.enabledSpaceIDs.contains(spaceID) }
+        scripts.filter { $0.isEnabled(in: spaceID) }
     }
 
     func record(for scriptID: UUID) -> UserscriptRecord? {
@@ -257,20 +337,31 @@ final class UserscriptStore: ObservableObject {
     }
 
     func sourceCode(for scriptID: UUID) -> String? {
+        if let cached = sourceCodeCache[scriptID] {
+            return cached
+        }
         guard let record = record(for: scriptID) else { return nil }
         let url = scriptsDirectory.appendingPathComponent(record.sourceFileName, isDirectory: false)
-        return try? String(contentsOf: url, encoding: .utf8)
+        guard let loaded = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        sourceCodeCache[scriptID] = loaded
+        return loaded
     }
 
     func cachedRequireSource(for urlString: String) -> String? {
+        if let cached = requireSourceCache[urlString] {
+            return cached
+        }
         let url = requireCacheFileURL(for: urlString)
-        return try? String(contentsOf: url, encoding: .utf8)
+        guard let loaded = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        requireSourceCache[urlString] = loaded
+        return loaded
     }
 
     func cacheRequireSource(_ content: String, for urlString: String) {
         ensureDirectoriesExist()
         let url = requireCacheFileURL(for: urlString)
         try? content.write(to: url, atomically: true, encoding: .utf8)
+        requireSourceCache[urlString] = content
     }
 
     // MARK: - Per-Space, Per-Script KV Storage
@@ -400,6 +491,9 @@ final class UserscriptStore: ObservableObject {
         ) else { return }
         for file in files where !referenced.contains(file.lastPathComponent) {
             try? fileManager.removeItem(at: file)
+        }
+        requireSourceCache = requireSourceCache.filter { key, _ in
+            referenced.contains(requireCacheFileURL(for: key).lastPathComponent)
         }
     }
 

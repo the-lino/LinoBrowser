@@ -29,7 +29,7 @@ final class TabSearchingService: TabSearchingProviding {
                 if lhs.type != rhs.type {
                     return lhs.type == .fav
                 }
-                return lhs.order > rhs.order
+                return Tab.sidebarSortOrder(lhs, rhs)
             }
     }
 
@@ -67,11 +67,17 @@ final class TabSearchingService: TabSearchingProviding {
 
         scoredBookmarks.sort { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return (lhs.tab.lastAccessedAt ?? .distantPast) > (rhs.tab.lastAccessedAt ?? .distantPast)
+            let lhsDate = lhs.tab.lastAccessedAt ?? .distantPast
+            let rhsDate = rhs.tab.lastAccessedAt ?? .distantPast
+            if lhsDate != rhsDate { return lhsDate > rhsDate }
+            return Tab.sidebarSortOrder(lhs.tab, rhs.tab)
         }
         scoredNormal.sort { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return (lhs.tab.lastAccessedAt ?? .distantPast) > (rhs.tab.lastAccessedAt ?? .distantPast)
+            let lhsDate = lhs.tab.lastAccessedAt ?? .distantPast
+            let rhsDate = rhs.tab.lastAccessedAt ?? .distantPast
+            if lhsDate != rhsDate { return lhsDate > rhsDate }
+            return Tab.sidebarSortOrder(lhs.tab, rhs.tab)
         }
 
         // Never truncate matching bookmarks; keep normal tab matches reasonably bounded.

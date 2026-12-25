@@ -381,7 +381,7 @@ final class AdBlockFilterUpdater {
 
                 // Fallback for CSS rules with custom path filters or unsupported domain encodings.
                 let stripped = stripTrailingDotStar(rawFilter)
-                if stripped != ".*" && stripped.contains(".*") {
+                if isPathologicalDFAURLFilter(stripped) {
                     continue
                 }
                 flushPendingCSS()
@@ -398,9 +398,9 @@ final class AdBlockFilterUpdater {
 
             if let rawFilter = trigger["url-filter"] as? String {
                 let stripped = stripTrailingDotStar(rawFilter)
-                // Non-exact mid-`.*` patterns force WebKit ContentExtensions to split into hundreds of
-                // linear `DFACheckpoint` fallback sub-DFAs evaluated on every subresource load.
-                if stripped != ".*" && stripped.contains(".*") {
+                // Non-exact mid-`.*`, `.+`, or repeated character-class regex bombs force WebKit ContentExtensions
+                // to split into linear `DFACheckpoint` fallback sub-DFAs evaluated on every subresource load.
+                if isPathologicalDFAURLFilter(stripped) {
                     continue
                 }
                 if stripped != rawFilter {
@@ -451,6 +451,36 @@ final class AdBlockFilterUpdater {
             return (rawJSON, rules.count)
         }
         return (encoded, optimized.count)
+    }
+
+    /// Identifies `url-filter` patterns that cause WebKit `DFABytecodeCompiler` state explosions
+    /// or fallback `DFACheckpoint` sub-DFAs evaluated linearly across subresource loads:
+    /// - Non-exact mid-`.*` or `.+` quantifiers
+    /// - Repeated character-class wildcard chains (6+ `[...]` groups, e.g. 35x `[a-z0-9]`)
+    static func isPathologicalDFAURLFilter(_ pattern: String) -> Bool {
+        guard pattern != ".*" else { return false }
+        if pattern.contains(".*") || pattern.contains(".+") {
+            return true
+        }
+        var openBrackets = 0
+        var escaped = false
+        for ch in pattern {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "[" {
+                openBrackets += 1
+                if openBrackets >= 6 {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Strips redundant trailing `.*` / `.*$` quantifiers from non-exact Safari `url-filter` patterns.

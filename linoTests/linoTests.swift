@@ -459,8 +459,8 @@ struct LinoTests {
         #expect(navScript?.source.contains("hashchange") == true)
         #expect(navScript?.source.contains("watchRemoval") == false)
         #expect(navScript?.source.contains("trackedMediaElements") == true)
-        #expect(navScript?.source.contains("onPassiveScroll") == true)
-        #expect(navScript?.source.contains("hoverProbeTimer") == true)
+        #expect(navScript?.source.contains("ensureScrollListener") == true)
+        #expect(navScript?.source.contains("addEventListener('mouseover'") == false)
     }
 
     @Test @MainActor func profileCookiePolicySkipsRedundantReapplication() async {
@@ -2708,7 +2708,7 @@ struct LinoTests {
                 isPrivate: true
             )
             tab.isWebViewReady = true
-            tab.lastAccessedAt = now.addingTimeInterval(-600)
+            tab.lastAccessedAt = now.addingTimeInterval(-1200)
             modelContext.insert(tab)
             container.tabs.append(tab)
             tabs.append(tab)
@@ -2840,8 +2840,13 @@ struct LinoTests {
 
         let settings = SettingsStore.shared
         let originalTimeout = settings.tabAliveTimeout
-        defer { settings.tabAliveTimeout = originalTimeout }
+        let originalMode = settings.tabMemoryMode
+        defer {
+            settings.tabAliveTimeout = originalTimeout
+            settings.tabMemoryMode = originalMode
+        }
         settings.tabAliveTimeout = 60 * 60
+        settings.tabMemoryMode = .balanced
 
         let now = Date()
         let perTabBytes = max(UInt64(64 * 1024 * 1024), (TabManager.runawayTabFootprintBytes * 60) / 100)
@@ -2858,7 +2863,7 @@ struct LinoTests {
                 isPrivate: true
             )
             tab.isWebViewReady = true
-            tab.lastAccessedAt = now.addingTimeInterval(-300)
+            tab.lastAccessedAt = now.addingTimeInterval(-1200)
             modelContext.insert(tab)
             container.tabs.append(tab)
             tabs.append(tab)
@@ -2872,6 +2877,7 @@ struct LinoTests {
             now: now,
             budgetBytes: TabManager.backgroundMemoryBudgetBytes,
             containers: [container],
+            memoryState: .tight,
             footprintProvider: { footprints[$0.id] }
         )
         #expect(evicted >= 1)
@@ -3087,5 +3093,139 @@ struct LinoTests {
         delegate.handleWebContentProcessTermination(for: tab, now: t0.addingTimeInterval(5))
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(tab.hasNavigationError == true)
+    }
+
+    @Test @MainActor func threeStateFreezeVMHeadroomGateAndAlwaysActiveWhitelistWorkCorrectly() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let mediaController = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: mediaController,
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let container = try #require(tabManager.activeContainer)
+
+        let settings = SettingsStore.shared
+        let originalTimeout = settings.tabAliveTimeout
+        let originalMode = settings.tabMemoryMode
+        let originalDomains = settings.alwaysActiveDomains
+        defer {
+            settings.tabAliveTimeout = originalTimeout
+            settings.tabMemoryMode = originalMode
+            settings.alwaysActiveDomains = originalDomains
+        }
+        settings.tabAliveTimeout = 60 * 60
+        settings.tabMemoryMode = .balanced
+        settings.alwaysActiveDomains = []
+
+        // 1) Memory mode scaling & domain whitelist normalization
+        let lowPolicy = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .lowMemory)
+        let balPolicy = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .balanced)
+        let maxPolicy = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .maxTabs)
+        #expect(lowPolicy.maxLiveNormalWebViews < balPolicy.maxLiveNormalWebViews)
+        #expect(balPolicy.maxLiveNormalWebViews < maxPolicy.maxLiveNormalWebViews)
+        #expect(balPolicy.maxLiveNormalWebViews >= 24)
+        #expect(balPolicy.backgroundSoftBudgetBytes >= 1400 * 1024 * 1024)
+        #expect(balPolicy.backgroundHardCeilingBytes > balPolicy.backgroundSoftBudgetBytes)
+
+        #expect(settings.addAlwaysActiveDomain("https://WWW.ChatGPT.com/c/123") == "chatgpt.com")
+        #expect(settings.isAlwaysActiveDomain(for: URL(string: "https://chatgpt.com/")) == true)
+        #expect(settings.isAlwaysActiveDomain(for: URL(string: "https://app.chatgpt.com/chat")) == true)
+        #expect(settings.isAlwaysActiveDomain(for: URL(string: "https://evilchatgpt.com/")) == false)
+
+        // 2) VM headroom snapshot classification
+        let abundantSnap = SystemMemorySnapshot(
+            kernelPressure: nil,
+            availableBytes: 2 * 1024 * 1024 * 1024,
+            compressorBytes: 512 * 1024 * 1024,
+            swapUsedBytes: 512 * 1024 * 1024
+        )
+        let tightSnap = SystemMemorySnapshot(
+            kernelPressure: nil,
+            availableBytes: 600 * 1024 * 1024,
+            compressorBytes: 2 * 1024 * 1024 * 1024,
+            swapUsedBytes: 1 * 1024 * 1024 * 1024
+        )
+        let criticalSnap = SystemMemorySnapshot(
+            kernelPressure: .critical,
+            availableBytes: 2 * 1024 * 1024 * 1024,
+            compressorBytes: 0,
+            swapUsedBytes: 0
+        )
+        #expect(abundantSnap.pressureState(for: balPolicy) == .abundant)
+        #expect(tightSnap.pressureState(for: balPolicy) == .tight)
+        #expect(criticalSnap.pressureState(for: balPolicy) == .critical)
+
+        // 3) Deep freeze eligibility & grace windows (3m normal, 15m pinned)
+        let now = Date()
+        let activeTab = Lino.Tab(url: URL(string: "https://active.example.com")!, title: "Active", container: container, type: .normal, order: 0, isPrivate: true)
+        let warmNormal = Lino.Tab(url: URL(string: "https://warm.example.com")!, title: "Warm", container: container, type: .normal, order: 1, isPrivate: true)
+        let idleNormal = Lino.Tab(url: URL(string: "https://idle.example.com")!, title: "Idle", container: container, type: .normal, order: 2, isPrivate: true)
+        let loadingNormal = Lino.Tab(url: URL(string: "https://loading.example.com")!, title: "Loading", container: container, type: .normal, order: 3, isPrivate: true)
+        let whitelistedTab = Lino.Tab(url: URL(string: "https://chatgpt.com/c/1")!, title: "ChatGPT", container: container, type: .normal, order: 4, isPrivate: true)
+        let warmPinned = Lino.Tab(url: URL(string: "https://pin-warm.example.com")!, title: "Warm Pin", container: container, type: .pinned, order: 5, isPrivate: true)
+        let idlePinned = Lino.Tab(url: URL(string: "https://pin-idle.example.com")!, title: "Idle Pin", container: container, type: .pinned, order: 6, isPrivate: true)
+
+        for tab in [activeTab, warmNormal, idleNormal, loadingNormal, whitelistedTab, warmPinned, idlePinned] {
+            tab.isWebViewReady = true
+            modelContext.insert(tab)
+            container.tabs.append(tab)
+        }
+        tabManager.activeTab = activeTab
+        warmNormal.lastAccessedAt = now.addingTimeInterval(-120)    // 2m (< 3m grace)
+        idleNormal.lastAccessedAt = now.addingTimeInterval(-240)    // 4m (>= 3m grace)
+        loadingNormal.lastAccessedAt = now.addingTimeInterval(-600)
+        loadingNormal.isLoading = true
+        whitelistedTab.lastAccessedAt = now.addingTimeInterval(-1800)
+        warmPinned.lastAccessedAt = now.addingTimeInterval(-600)    // 10m (< 15m pinned grace)
+        idlePinned.lastAccessedAt = now.addingTimeInterval(-1200)   // 20m (>= 15m pinned grace)
+
+        var frozenIDs: Set<UUID> = []
+        let frozenCount = tabManager.freezeIdleBackgroundTabs(
+            now: now,
+            containers: [container],
+            policy: balPolicy,
+            freezeAction: { tab in
+                frozenIDs.insert(tab.id)
+                return true
+            }
+        )
+        #expect(frozenCount == 2)
+        #expect(frozenIDs == Set([idleNormal.id, idlePinned.id]))
+
+        // 4) Under .abundant VM headroom, 1.8 GB total (above 1.4 GB soft budget, below 2.2 GB hard ceiling)
+        //    causes ZERO evictions; under .tight VM headroom, idleNormal is evicted while whitelistedTab survives!
+        idleNormal.lastAccessedAt = now.addingTimeInterval(-1500)
+        warmNormal.lastAccessedAt = now.addingTimeInterval(-1500)
+        let footprints: [UUID: UInt64] = [
+            activeTab.id: 200 * 1024 * 1024,
+            whitelistedTab.id: 700 * 1024 * 1024,
+            idleNormal.id: 600 * 1024 * 1024,
+            warmNormal.id: 500 * 1024 * 1024
+        ]
+        let evictedAbundant = tabManager.enforceBackgroundMemoryBudget(
+            now: now,
+            containers: [container],
+            memoryState: .abundant,
+            policy: balPolicy,
+            footprintProvider: { footprints[$0.id] }
+        )
+        #expect(evictedAbundant == 0)
+        #expect(idleNormal.isWebViewReady == true)
+        #expect(whitelistedTab.isWebViewReady == true)
+
+        let evictedTight = tabManager.enforceBackgroundMemoryBudget(
+            now: now,
+            containers: [container],
+            memoryState: .tight,
+            policy: balPolicy,
+            footprintProvider: { footprints[$0.id] }
+        )
+        #expect(evictedTight == 1)
+        #expect(idleNormal.isWebViewReady == false)
+        #expect(whitelistedTab.isWebViewReady == true)
     }
 }

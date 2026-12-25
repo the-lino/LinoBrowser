@@ -857,76 +857,235 @@ final class SingBoxManager {
         }
     }
 
-    func testHTTPSLatency(
-        for node: ProxyNode,
-        timeout: TimeInterval = 8.0
-    ) async -> Int? {
-        var tempProcess: Process?
-        var tempConfigURL: URL?
+    /// Clash-compatible lightweight HTTP 204 endpoints (plain HTTP avoids extra TLS RTT inflation).
+    static let latencyProbeURLs: [URL] = [
+        URL(string: "http://www.gstatic.com/generate_204")!,
+        URL(string: "http://cp.cloudflare.com/generate_204")!
+    ]
 
-        defer {
-            if let p = tempProcess, p.isRunning { p.terminate() }
-            if let u = tempConfigURL { try? FileManager.default.removeItem(at: u) }
-        }
+    private enum LatencyProbeOutcome {
+        case success(Int)
+        case authFailed
+        case failed(URLError?, Int?)
+    }
 
-        let port: Int
-        if let existingPort = reusableRunningPort(for: .node(node), customNodes: [], savedProxies: []) {
-            port = existingPort
-        } else {
-            guard let binURL = binaryURL,
-                  let allocatedPort = allocateFreePort()
-            else { return nil }
+    private func probeLatencyVia204(
+        session: URLSession,
+        perEndpointTimeout: TimeInterval
+    ) async -> LatencyProbeOutcome {
+        var lastURLError: URLError?
+        var lastHTTPStatus: Int?
 
-            let configDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("lino-singbox-test", isDirectory: true)
-            try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-            let configURL = configDir.appendingPathComponent("\(UUID().uuidString).json")
-            tempConfigURL = configURL
-
+        for url in Self.latencyProbeURLs {
+            if Task.isCancelled { return .failed(URLError(.cancelled), nil) }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: perEndpointTimeout)
+            request.httpMethod = "HEAD"
+            let start = CFAbsoluteTimeGetCurrent()
             do {
-                let configData = try SingBoxConfigBuilder.buildConfigData(
-                    listenPort: allocatedPort,
-                    binding: .node(node),
-                    savedProxies: [],
-                    physicalInterface: nil
-                )
-                try configData.write(to: configURL, options: .atomic)
-
-                let process = Process()
-                process.executableURL = binURL
-                process.arguments = ["run", "-c", configURL.path]
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                try process.run()
-                tempProcess = process
-
-                guard await waitForLoopbackPortReadyAsync(port: allocatedPort, process: process, timeout: 4.0) else {
-                    return nil
+                let (_, response) = try await session.data(for: request)
+                if let http = response as? HTTPURLResponse {
+                    lastHTTPStatus = http.statusCode
+                    if http.statusCode == 407 {
+                        return .authFailed
+                    }
+                    if (200 ..< 400).contains(http.statusCode) {
+                        return .success(max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000)))
+                    }
                 }
-                port = allocatedPort
+            } catch let err as URLError {
+                lastURLError = err
             } catch {
-                return nil
+                continue
             }
         }
+        return .failed(lastURLError, lastHTTPStatus)
+    }
 
-        let session = makeProxySession(port: port, timeout: timeout)
-        defer { session.finishTasksAndInvalidate() }
+    private func fetchGeoIPMetadata(
+        session: URLSession,
+        latencyMs: Int
+    ) async -> ProxyConnectionTestResult? {
+        // Race GeoIP endpoints concurrently so one rate-limited/hung provider never blocks the others.
+        let orderedEndpoints: [ConnectionProbeEndpoint] = [.cloudflareTrace, .ipInfo, .ipSB, .ipWhoIs]
+        return await withTaskGroup(of: ProxyConnectionTestResult?.self) { group in
+            for endpoint in orderedEndpoints {
+                group.addTask {
+                    var request = URLRequest(
+                        url: endpoint.url,
+                        cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                        timeoutInterval: 4.0
+                    )
+                    request.httpMethod = "GET"
+                    guard let (data, response) = try? await session.data(for: request),
+                          let http = response as? HTTPURLResponse,
+                          (200 ..< 300).contains(http.statusCode)
+                    else { return nil }
+                    return Self.parseConnectionTestResponse(endpoint: endpoint, data: data, latencyMs: latencyMs)
+                }
+            }
 
-        let probeURLs = [
-            URL(string: "https://cp.cloudflare.com/generate_204")!,
-            URL(string: "https://www.gstatic.com/generate_204")!
-        ]
-        for url in probeURLs {
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Queries sing-box's native Clash API (`GET /proxies/{tag}/delay`) — the exact URLTest engine used by Clash/Mihomo.
+    private func clashAPIDelay(
+        session: URLSession,
+        apiPort: Int,
+        tag: String,
+        timeoutMs: Int
+    ) async -> Int? {
+        guard let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return nil
+        }
+        let clampedTimeout = max(1000, min(timeoutMs, 10_000))
+        for probeURL in Self.latencyProbeURLs {
             if Task.isCancelled { return nil }
-            let start = CFAbsoluteTimeGetCurrent()
-            if let (_, response) = try? await session.data(from: url),
+            var comps = URLComponents()
+            comps.scheme = "http"
+            comps.host = "127.0.0.1"
+            comps.port = apiPort
+            comps.path = "/proxies/\(encodedTag)/delay"
+            comps.queryItems = [
+                URLQueryItem(name: "url", value: probeURL.absoluteString),
+                URLQueryItem(name: "timeout", value: String(clampedTimeout))
+            ]
+            guard let url = comps.url else { continue }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+            request.timeoutInterval = Double(clampedTimeout) / 1000.0 + 1.5
+            if let (data, response) = try? await session.data(for: request),
                let http = response as? HTTPURLResponse,
-               (200 ..< 400).contains(http.statusCode)
+               (200 ..< 300).contains(http.statusCode),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let delay = json["delay"] as? Int,
+               delay > 0
             {
-                return max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
+                return delay
             }
         }
         return nil
+    }
+
+    /// Tests all given nodes using a SINGLE sing-box process via its native Clash API `/proxies/{tag}/delay`.
+    func testBatchLatencies(
+        for nodes: [ProxyNode],
+        timeoutMs: Int = 5000,
+        maxConcurrency: Int = 16,
+        onProgress: @escaping @Sendable ([UUID: Int]) async -> Void
+    ) async {
+        guard !nodes.isEmpty,
+              let binURL = binaryURL,
+              let apiPort = allocateFreePort()
+        else { return }
+
+        let configDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-singbox-test", isDirectory: true)
+        try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        let configURL = configDir.appendingPathComponent("batch-\(UUID().uuidString).json")
+
+        var tempProcess: Process?
+        defer {
+            if let p = tempProcess, p.isRunning { p.terminate() }
+            try? FileManager.default.removeItem(at: configURL)
+        }
+
+        let built: (data: Data, nodeTags: [(UUID, String)])
+        do {
+            built = try SingBoxConfigBuilder.buildBatchDelayTestConfigData(clashAPIPort: apiPort, nodes: nodes)
+            try built.data.write(to: configURL, options: .atomic)
+
+            let process = Process()
+            process.executableURL = binURL
+            process.arguments = ["run", "-c", configURL.path]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            tempProcess = process
+
+            guard await waitForLoopbackPortReadyAsync(port: apiPort, process: process, timeout: 5.0) else {
+                return
+            }
+        } catch {
+            return
+        }
+
+        // Report any nodes that failed outbound config generation immediately as -1.
+        let validIDs = Set(built.nodeTags.map(\.0))
+        var initialFailed: [UUID: Int] = [:]
+        for node in nodes where !validIDs.contains(node.id) {
+            initialFailed[node.id] = -1
+        }
+        if !initialFailed.isEmpty {
+            await onProgress(initialFailed)
+        }
+
+        let apiConfig = URLSessionConfiguration.ephemeral
+        apiConfig.httpMaximumConnectionsPerHost = max(maxConcurrency, 16)
+        apiConfig.timeoutIntervalForRequest = Double(timeoutMs) / 1000.0 + 2.0
+        apiConfig.timeoutIntervalForResource = Double(timeoutMs) / 1000.0 * 3.0 + 5.0
+        let apiSession = URLSession(configuration: apiConfig)
+        defer { apiSession.finishTasksAndInvalidate() }
+
+        let pairs = built.nodeTags
+        await withTaskGroup(of: (UUID, Int?).self) { group in
+            var nextIndex = 0
+            let initialCount = min(maxConcurrency, pairs.count)
+            while nextIndex < initialCount {
+                let (nodeID, tag) = pairs[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let ms = await self.clashAPIDelay(session: apiSession, apiPort: apiPort, tag: tag, timeoutMs: timeoutMs)
+                    return (nodeID, ms)
+                }
+            }
+
+            var pending: [UUID: Int] = [:]
+            for await (nodeID, ms) in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                pending[nodeID] = ms ?? -1
+                if pending.count >= maxConcurrency {
+                    await onProgress(pending)
+                    pending.removeAll()
+                }
+                if nextIndex < pairs.count, !Task.isCancelled {
+                    let (nextID, nextTag) = pairs[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        let ms = await self.clashAPIDelay(session: apiSession, apiPort: apiPort, tag: nextTag, timeoutMs: timeoutMs)
+                        return (nextID, ms)
+                    }
+                }
+            }
+            if !pending.isEmpty {
+                await onProgress(pending)
+            }
+        }
+    }
+
+    func testHTTPSLatency(
+        for node: ProxyNode,
+        timeout: TimeInterval = 5.0
+    ) async -> Int? {
+        var resultMs: Int?
+        await testBatchLatencies(
+            for: [node],
+            timeoutMs: Int(min(timeout, 8.0) * 1000),
+            maxConcurrency: 1
+        ) { batch in
+            if let ms = batch[node.id], ms > 0 {
+                resultMs = ms
+            }
+        }
+        return resultMs
     }
 
     func testNodeDetailed(
@@ -978,6 +1137,9 @@ final class SingBoxManager {
         }
 
         let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
+        var tempClashAPIPort: Int?
+        var isDirectBinding = false
+        if case .direct = binding { isDirectBinding = true }
 
         if binding.requiresSingBox {
             let port: Int
@@ -994,6 +1156,7 @@ final class SingBoxManager {
                 guard let allocatedPort = allocateFreePort() else {
                     return .failure(.unknown(L10n.string("Failed to allocate local proxy port")))
                 }
+                let clashPort = isDirectBinding ? nil : allocateFreePort()
 
                 let physicalIface: String?
                 if case .direct(let bypass) = binding, bypass {
@@ -1022,7 +1185,8 @@ final class SingBoxManager {
                         savedProxies: savedProxies,
                         physicalInterface: physicalIface,
                         bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
-                        bypassRules: SettingsStore.shared.proxyBypassRules
+                        bypassRules: SettingsStore.shared.proxyBypassRules,
+                        clashAPIPort: clashPort
                     )
                     try data.write(to: configURL, options: .atomic)
 
@@ -1038,60 +1202,72 @@ final class SingBoxManager {
                         let diag = Self.classifyError(urlError: nil, httpStatus: nil, stderr: stderrCapture.text())
                         return .failure(diag)
                     }
+                    if let clashPort, await waitForLoopbackPortReadyAsync(port: clashPort, process: process, timeout: 1.5) {
+                        tempClashAPIPort = clashPort
+                    }
                     port = allocatedPort
                 } catch {
                     return .failure(.invalidConfig(error.localizedDescription))
                 }
             }
-            session = makeProxySession(port: port, timeout: min(timeout, 6.0))
+            session = makeProxySession(port: port, timeout: min(timeout, 5.0), resourceTimeout: max(timeout, 12.0))
         } else {
             let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = min(timeout, 6.0)
-            cfg.timeoutIntervalForResource = timeout
+            cfg.timeoutIntervalForRequest = min(timeout, 5.0)
+            cfg.timeoutIntervalForResource = max(timeout, 12.0)
             session = URLSession(configuration: cfg)
         }
         defer { session.finishTasksAndInvalidate() }
 
-        var lastURLError: URLError?
-        var lastHTTPStatus: Int?
-
-        for endpoint in ConnectionProbeEndpoint.allCases {
-            if Task.isCancelled { return .failure(.timeout) }
-            let start = CFAbsoluteTimeGetCurrent()
-            do {
-                let (data, response) = try await session.data(from: endpoint.url)
-                if let http = response as? HTTPURLResponse {
-                    lastHTTPStatus = http.statusCode
-                    if http.statusCode == 407 {
-                        return .failure(Self.classifyError(urlError: nil, httpStatus: 407, stderr: tempStderr?.text() ?? ""))
-                    }
-                    guard (200 ..< 300).contains(http.statusCode) else { continue }
+        // Step 1: Prefer sing-box's native Clash API `/proxies/proxy/delay` (exact Clash URLTest engine).
+        if let clashPort = tempClashAPIPort {
+            let apiSession = URLSession(configuration: .ephemeral)
+            defer { apiSession.finishTasksAndInvalidate() }
+            if let delayMs = await clashAPIDelay(
+                session: apiSession,
+                apiPort: clashPort,
+                tag: "proxy",
+                timeoutMs: Int(min(timeout, 5.0) * 1000)
+            ) {
+                if let geo = await fetchGeoIPMetadata(session: session, latencyMs: delayMs) {
+                    return .success(geo)
                 }
-                let latencyMs = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
-                if let parsed = Self.parseConnectionTestResponse(endpoint: endpoint, data: data, latencyMs: latencyMs) {
-                    return .success(parsed)
-                }
-            } catch let err as URLError {
-                lastURLError = err
-                // Give sing-box a tiny beat to flush stderr before checking next endpoint
-                if err.code == .cannotConnectToHost || err.code == .serverCertificateUntrusted {
-                    break
-                }
-            } catch {
-                continue
+                return .success(ProxyConnectionTestResult(
+                    exitIP: "",
+                    countryCode: nil,
+                    timezone: nil,
+                    latencyMs: delayMs
+                ))
             }
         }
 
-        let stderrText = tempStderr?.text() ?? ""
-        return .failure(Self.classifyError(urlError: lastURLError, httpStatus: lastHTTPStatus, stderr: stderrText))
+        // Fallback for .system / .direct / reused running instances: lightweight HTTP 204 probe.
+        switch await probeLatencyVia204(session: session, perEndpointTimeout: min(timeout, 5.0)) {
+        case .success(let latencyMs):
+            // Step 2: Best-effort GeoIP metadata in parallel; never mark a working node as failed if GeoIP rate-limits.
+            if let geo = await fetchGeoIPMetadata(session: session, latencyMs: latencyMs) {
+                return .success(geo)
+            }
+            return .success(ProxyConnectionTestResult(
+                exitIP: "",
+                countryCode: nil,
+                timezone: nil,
+                latencyMs: latencyMs
+            ))
+        case .authFailed:
+            return .failure(Self.classifyError(urlError: nil, httpStatus: 407, stderr: tempStderr?.text() ?? ""))
+        case .failed(let lastURLError, let lastHTTPStatus):
+            let stderrText = tempStderr?.text() ?? ""
+            return .failure(Self.classifyError(urlError: lastURLError, httpStatus: lastHTTPStatus, stderr: stderrText))
+        }
     }
 
     // MARK: - Helpers
 
-    private func makeProxySession(port: Int, timeout: TimeInterval) -> URLSession {
+    private func makeProxySession(port: Int, timeout: TimeInterval, resourceTimeout: TimeInterval? = nil) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = max(timeout, 10.0)
+        config.timeoutIntervalForResource = resourceTimeout ?? max(timeout, 10.0)
         if let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) {
             let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
             config.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]

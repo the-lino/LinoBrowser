@@ -40,11 +40,11 @@ struct LinoButton: View {
         }
     }
 
-    private var vPadding: CGFloat {
+    private var defaultHeight: CGFloat {
         switch size {
-        case .sm: 6
-        case .md: 8
-        case .lg: 10
+        case .sm: 30
+        case .md: 34
+        case .lg: 38
         }
     }
 
@@ -83,7 +83,9 @@ struct LinoButton: View {
     // MARK: - Variant colors
 
     private var backgroundColor: Color {
-        guard !isDisabled else { return theme.disabledBackground }
+        guard !isDisabled else {
+            return variant == .ghost ? .clear : theme.disabledBackground
+        }
         switch variant {
         case .default:
             return isHovering ? theme.accent.opacity(0.85) : theme.accent
@@ -120,6 +122,7 @@ struct LinoButton: View {
                 if let icon = leadingIcon {
                     Image(systemName: icon)
                         .font(.system(size: fontSize - 1, weight: .medium))
+                        .foregroundColor(labelColor)
                 }
 
                 Text(LocalizedStringKey(label))
@@ -156,8 +159,7 @@ struct LinoButton: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, hPadding)
-            .padding(.vertical, height == nil ? vPadding : 0)
-            .frame(height: height)
+            .frame(height: height ?? defaultHeight)
             .background(backgroundColor)
             .overlay {
                 ConditionallyConcentricRectangle(cornerRadius: cornerRadius)

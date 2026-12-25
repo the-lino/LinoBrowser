@@ -77,11 +77,11 @@ enum LinoBrowserScripts {
                     const typeAttr = (link.getAttribute('type') || '').toLowerCase();
                     let ext = '';
                     if (/^https?:/i.test(href)) {
-                        try {
-                            const pathname = new URL(href).pathname.toLowerCase();
-                            const dot = pathname.lastIndexOf('.');
-                            if (dot >= 0) ext = pathname.slice(dot + 1);
-                        } catch (_) {}
+                        const q = href.search(/[?#]/);
+                        const clean = q >= 0 ? href.slice(0, q) : href;
+                        const slash = clean.lastIndexOf('/');
+                        const dot = clean.lastIndexOf('.');
+                        if (dot > slash) ext = clean.slice(dot + 1).toLowerCase();
                     }
                     const isSVG = ext === 'svg' || typeAttr.includes('svg') || /^data:image\\/svg/i.test(href);
 
@@ -117,6 +117,7 @@ enum LinoBrowserScripts {
         }
 
         let cachedFaviconHref = extractFaviconHref();
+        let faviconDirty = false;
         let notifyTimer = null;
         let pendingForce = false;
         let pendingNotifyDelay = 0;
@@ -124,6 +125,7 @@ enum LinoBrowserScripts {
         let scrollingUntil = 0;
 
         function refreshFaviconIfChanged() {
+            faviconDirty = false;
             const found = extractFaviconHref();
             if (found && found !== cachedFaviconHref) {
                 cachedFaviconHref = found;
@@ -148,7 +150,8 @@ enum LinoBrowserScripts {
             pendingForce = false;
             pendingReplaceStateOnly = false;
             let faviconChanged = false;
-            if (!replaceStateOnly) {
+            if (!replaceStateOnly && faviconDirty) {
+                faviconDirty = false;
                 const foundFavicon = extractFaviconHref();
                 faviconChanged = !!(foundFavicon && foundFavicon !== cachedFaviconHref);
                 if (faviconChanged) {
@@ -222,7 +225,10 @@ enum LinoBrowserScripts {
         window.addEventListener('popstate', () => notifyChange(true));
         window.addEventListener('hashchange', () => notifyChange(true));
         window.addEventListener('pageshow', (event) => {
-            if (event && event.persisted) notifyChange(true);
+            if (event && event.persisted) {
+                faviconDirty = true;
+                notifyChange(true);
+            }
         });
         const origPushState = history.pushState;
         history.pushState = function() {
@@ -230,122 +236,36 @@ enum LinoBrowserScripts {
             notifyChange(true);
             return ret;
         };
+        let scrollListenerAttached = false;
+
+        function onPassiveScroll() {
+            const now = performance.now();
+            if (now + 100 > scrollingUntil) {
+                scrollingUntil = now + 180;
+                window.__linoScrollUntil = scrollingUntil;
+            }
+        }
+
+        function ensureScrollListener() {
+            if (scrollListenerAttached) return;
+            scrollListenerAttached = true;
+            // Capture-phase `scroll` covers window + nested scroll containers without registering a
+            // global `wheel` listener (which forces WebKit `Document::updateEventRegions` rounded-rect math every frame).
+            // Lazily attached only if the page invokes `history.replaceState` so normal pages scroll
+            // 100% on WebKit's compositor ScrollingThread with zero Lino JS callbacks per frame.
+            window.addEventListener('scroll', onPassiveScroll, { capture: true, passive: true });
+        }
+
         const origReplaceState = history.replaceState;
         history.replaceState = function() {
             const ret = origReplaceState.apply(this, arguments);
+            ensureScrollListener();
             if (notifyTimer === null) pendingReplaceStateOnly = true;
             notifyChange(true, 250);
             return ret;
         };
         pendingForce = true;
         flushNotify();
-
-        let lastHoveredHref = '';
-        let pendingHoveredHref = '';
-        let hoverShowTimer = null;
-        let hoverClearTimer = null;
-        let hoverProbeTimer = null;
-        let pendingOverTarget = null;
-        let lastOverTarget = null;
-
-        function postHover(url) {
-            const next = url || '';
-            if (next) {
-                if (hoverClearTimer) {
-                    clearTimeout(hoverClearTimer);
-                    hoverClearTimer = null;
-                }
-                pendingHoveredHref = next;
-                if (next === lastHoveredHref && !hoverShowTimer) return;
-                if (hoverShowTimer) return;
-                hoverShowTimer = setTimeout(() => {
-                    hoverShowTimer = null;
-                    if (pendingHoveredHref && pendingHoveredHref !== lastHoveredHref) {
-                        lastHoveredHref = pendingHoveredHref;
-                        post('linkHover', lastHoveredHref);
-                    }
-                }, 50);
-            } else {
-                pendingHoveredHref = '';
-                if (hoverShowTimer) {
-                    clearTimeout(hoverShowTimer);
-                    hoverShowTimer = null;
-                }
-                if (!lastHoveredHref || hoverClearTimer) return;
-                hoverClearTimer = setTimeout(() => {
-                    hoverClearTimer = null;
-                    if (lastHoveredHref !== '') {
-                        lastHoveredHref = '';
-                        post('linkHover', '');
-                    }
-                }, 80);
-            }
-        }
-
-        function onPassiveScroll() {
-            scrollingUntil = performance.now() + 180;
-            if (hoverProbeTimer) {
-                clearTimeout(hoverProbeTimer);
-                hoverProbeTimer = null;
-            }
-            pendingOverTarget = null;
-            lastOverTarget = null;
-            if (lastHoveredHref || pendingHoveredHref || hoverShowTimer) {
-                postHover('');
-            }
-        }
-
-        // Capture-phase `scroll` covers window + nested scroll containers without registering a
-        // global `wheel` listener (which forces WebKit `Document::updateEventRegions` rounded-rect math every frame).
-        window.addEventListener('scroll', onPassiveScroll, { capture: true, passive: true });
-
-        function flushMouseOver() {
-            hoverProbeTimer = null;
-            const target = pendingOverTarget;
-            pendingOverTarget = null;
-            if (scrollingUntil && performance.now() < scrollingUntil) return;
-            scrollingUntil = 0;
-            if (target === lastOverTarget) return;
-            lastOverTarget = target;
-            if (!target || target.nodeType !== 1) return;
-            if (target === document.body || target === document.documentElement) {
-                if (lastHoveredHref || pendingHoveredHref) postHover('');
-                return;
-            }
-            const anchor = target.closest && target.closest('a[href]');
-            const href = anchor ? anchor.href : '';
-            if (href || lastHoveredHref || pendingHoveredHref) {
-                postHover(href);
-            }
-        }
-
-        function onMouseOver(event) {
-            if (!event.isTrusted) return;
-            if (scrollingUntil && performance.now() < scrollingUntil) return;
-            pendingOverTarget = event.target;
-            if (!hoverProbeTimer) {
-                hoverProbeTimer = setTimeout(flushMouseOver, 45);
-            }
-        }
-
-        function onMouseOut(event) {
-            if (scrollingUntil && performance.now() < scrollingUntil) return;
-            lastOverTarget = null;
-            pendingOverTarget = null;
-            const related = event.relatedTarget;
-            if (!related || !event.currentTarget.contains(related)) {
-                if (hoverProbeTimer) {
-                    clearTimeout(hoverProbeTimer);
-                    hoverProbeTimer = null;
-                }
-                if (lastHoveredHref || pendingHoveredHref) {
-                    postHover("");
-                }
-            }
-        }
-
-        document.addEventListener('mouseover', onMouseOver, { capture: true, passive: true });
-        document.addEventListener('mouseout', onMouseOut, { capture: true, passive: true });
     })();
 
     (function () {
@@ -577,30 +497,43 @@ enum LinoBrowserScripts {
         }
 
         // Lazy event-capture discovery: zero DOM-wide MutationObserver cost on pages without media
+        // and zero per-element listeners or forced layouts on muted autoplay feed preview videos.
         function onCapturedMediaEvent(event) {
             const target = event.target;
             if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
-            const wasAttached = !!target.__linoAttached;
-            attach(target);
-            if (!wasAttached && event.type === 'play' && isEligibleMediaElement(target)) {
-                target.__linoWasPlayed = true;
-                trackPlayedMedia(target);
-                post(stateFrom(target, target.tagName === 'VIDEO'));
-                caps();
+            if (target.__linoAttached) return;
+            if (target.tagName === 'VIDEO' && (target.muted || target.volume === 0) && !target.controls) {
+                return;
             }
+            if (event.type === 'volumechange' && target.paused) {
+                return;
+            }
+            attach(target);
         }
 
         document.addEventListener('play', onCapturedMediaEvent, true);
-        document.addEventListener('loadedmetadata', onCapturedMediaEvent, true);
+        document.addEventListener('volumechange', onCapturedMediaEvent, true);
 
-        // One-time initial check for already-present media elements
-        const initialMedia = document.querySelectorAll('video, audio');
-        if (initialMedia.length > 0) {
+        // One-time initial check via O(1) live tag collections (avoids full DOM selector walk on media-free pages
+        // and skips paused or muted autoplay feed previews until the user plays or unmutes them).
+        const initVideos = document.getElementsByTagName('video');
+        const initAudios = document.getElementsByTagName('audio');
+        if (initVideos.length > 0 || initAudios.length > 0) {
             let anyEligible = false;
-            initialMedia.forEach((el) => {
-                attach(el);
-                if (el.__linoWasPlayed) anyEligible = true;
-            });
+            for (let i = 0; i < initVideos.length; i++) {
+                const v = initVideos[i];
+                if (!v.paused && !((v.muted || v.volume === 0) && !v.controls)) {
+                    attach(v);
+                    if (v.__linoWasPlayed) anyEligible = true;
+                }
+            }
+            for (let i = 0; i < initAudios.length; i++) {
+                const a = initAudios[i];
+                if (!a.paused && !(a.muted || a.volume === 0)) {
+                    attach(a);
+                    if (a.__linoWasPlayed) anyEligible = true;
+                }
+            }
             if (anyEligible) caps();
         }
 
@@ -778,6 +711,11 @@ enum LinoBrowserScripts {
                     if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
                     const parsed = parseColor((meta.getAttribute('content') || '').trim());
                     if (parsed) return parsed;
+                }
+
+                // Never force synchronous layout/hit-test mid-scroll.
+                if (window.__linoScrollUntil && performance.now() < window.__linoScrollUntil) {
+                    return null;
                 }
 
                 const header = document.querySelector('header');

@@ -1,8 +1,28 @@
 import Foundation
 
 enum UserscriptMetadataParser {
+    /// Returns `true` when `source` contains a valid `// ==UserScript==` ... `// ==/UserScript==` block.
+    static func hasUserScriptHeader(in source: String) -> Bool {
+        let stripped = source.hasPrefix("\u{FEFF}") ? String(source.dropFirst()) : source
+        let normalized = stripped.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var sawStart = false
+        for rawLine in normalized.components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if !sawStart {
+                if trimmed == "// ==UserScript==" {
+                    sawStart = true
+                }
+            } else if trimmed == "// ==/UserScript==" {
+                return true
+            }
+        }
+        return false
+    }
+
     static func parse(source: String, fallbackName: String = "Untitled Userscript") -> UserscriptMetadata {
-        let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
+        let stripped = source.hasPrefix("\u{FEFF}") ? String(source.dropFirst()) : source
+        let normalized = stripped.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
 
@@ -201,6 +221,30 @@ enum UserscriptURLMatcher {
         return matchesGlob(pathPattern, against: actualPath, caseInsensitive: false)
     }
 
+    private static let regexCacheLock = NSLock()
+    private static var compiledRegexCache: [String: NSRegularExpression] = [:]
+
+    private static func cachedRegex(pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+        let key = "\(options.rawValue)|\(pattern)"
+        regexCacheLock.lock()
+        if let cached = compiledRegexCache[key] {
+            regexCacheLock.unlock()
+            return cached
+        }
+        regexCacheLock.unlock()
+
+        guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return nil
+        }
+        regexCacheLock.lock()
+        if compiledRegexCache.count >= 256 {
+            compiledRegexCache.removeAll(keepingCapacity: true)
+        }
+        compiledRegexCache[key] = compiled
+        regexCacheLock.unlock()
+        return compiled
+    }
+
     static func matchesIncludeOrExcludePattern(_ rawPattern: String, url: URL, urlString: String) -> Bool {
         let pattern = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pattern.isEmpty else { return false }
@@ -215,7 +259,7 @@ enum UserscriptURLMatcher {
             if flags.allSatisfy({ "gimsuy".contains($0) }) {
                 var options: NSRegularExpression.Options = []
                 if flags.contains("i") { options.insert(.caseInsensitive) }
-                if let regex = try? NSRegularExpression(pattern: regexBody, options: options) {
+                if let regex = cachedRegex(pattern: regexBody, options: options) {
                     let range = NSRange(urlString.startIndex..<urlString.endIndex, in: urlString)
                     return regex.firstMatch(in: urlString, options: [], range: range) != nil
                 }
@@ -267,9 +311,29 @@ enum UserscriptURLMatcher {
     }
 
     private static func matchesGlob(_ pattern: String, against target: String, caseInsensitive: Bool) -> Bool {
+        if pattern == "*" {
+            return true
+        }
+        if pattern == "/*" {
+            return target.hasPrefix("/")
+        }
+        if !pattern.contains("*") {
+            return caseInsensitive
+                ? target.caseInsensitiveCompare(pattern) == .orderedSame
+                : target == pattern
+        }
+        // Fast path for single trailing wildcard (e.g. `/watch*`, `https://example.com/app/*`)
+        if pattern.hasSuffix("*"), !pattern.dropLast().contains("*") {
+            let prefix = pattern.dropLast()
+            if caseInsensitive {
+                return target.count >= prefix.count
+                    && target.prefix(prefix.count).caseInsensitiveCompare(prefix) == .orderedSame
+            }
+            return target.hasPrefix(prefix)
+        }
         let regexSource = "^" + globToRegexBody(pattern) + "$"
         let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
-        guard let regex = try? NSRegularExpression(pattern: regexSource, options: options) else {
+        guard let regex = cachedRegex(pattern: regexSource, options: options) else {
             return false
         }
         let range = NSRange(target.startIndex..<target.endIndex, in: target)
@@ -304,5 +368,99 @@ enum UserscriptURLMatcher {
             return "{\"matches\":[],\"includes\":[],\"excludes\":[],\"noFrames\":false}"
         }
         return str
+    }
+}
+
+enum UserscriptAutoDetector {
+    /// Returns `true` for HTTP(S) URLs pointing directly to a `.user.js` file (or response filename).
+    static func isUserscriptURL(_ url: URL, suggestedFilename: String? = nil) -> Bool {
+        guard UserscriptURLMatcher.isSupportedWebURL(url) else { return false }
+        if url.path.lowercased().hasSuffix(".user.js") {
+            return true
+        }
+        if let filename = suggestedFilename?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           filename.hasSuffix(".user.js")
+        {
+            return true
+        }
+        return false
+    }
+
+    /// Maps known script-viewer pages (GitHub `/blob/.../*.user.js`, OpenUserJS `/scripts/<author>/<name>`)
+    /// directly to their raw `.user.js` download URL without running any page JS.
+    static func directUserscriptURL(forPageURL url: URL) -> URL? {
+        guard UserscriptURLMatcher.isSupportedWebURL(url),
+              let host = url.host?.lowercased()
+        else { return nil }
+
+        let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+
+        // GitHub blob view: https://github.com/<owner>/<repo>/blob/<ref>/<path>.user.js
+        if host == "github.com" || host == "www.github.com" {
+            if components.count >= 5,
+               components[2] == "blob",
+               components.last?.lowercased().hasSuffix(".user.js") == true
+            {
+                let rawPath = ([components[0], components[1]] + Array(components[3...])).joined(separator: "/")
+                return URL(string: "https://raw.githubusercontent.com/\(rawPath)")
+            }
+            return nil
+        }
+
+        // OpenUserJS script page: https://openuserjs.org/scripts/<author>/<scriptName>
+        if host == "openuserjs.org" || host == "www.openuserjs.org" {
+            if components.count == 3, components[0] == "scripts" {
+                let author = components[1]
+                let scriptName = components[2]
+                let filename = scriptName.lowercased().hasSuffix(".user.js") ? scriptName : "\(scriptName).user.js"
+                return URL(string: "https://openuserjs.org/install/\(author)/\(filename)")
+            }
+            return nil
+        }
+
+        return nil
+    }
+
+    /// Returns `(baseHost, scriptID)` when `url` is a Greasy Fork or Sleazy Fork script detail page
+    /// (e.g. `/zh-CN/scripts/444969-my-novel-reader` or `/scripts/444969`).
+    static func greasyForkScriptInfo(for url: URL) -> (baseHost: String, scriptID: String)? {
+        guard UserscriptURLMatcher.isSupportedWebURL(url),
+              let rawHost = url.host?.lowercased()
+        else { return nil }
+
+        let baseHost: String
+        if rawHost == "greasyfork.org" || rawHost == "www.greasyfork.org" {
+            baseHost = "greasyfork.org"
+        } else if rawHost == "sleazyfork.org" || rawHost == "www.sleazyfork.org" {
+            baseHost = "sleazyfork.org"
+        } else {
+            return nil
+        }
+
+        let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        // Accept /scripts/<id>(-<slug>)? or /<locale>/scripts/<id>(-<slug>)? only (not subpages like /code or /feedback).
+        let slugPart: String?
+        if components.count == 2, components[0] == "scripts" {
+            slugPart = components[1]
+        } else if components.count == 3, components[1] == "scripts" {
+            slugPart = components[2]
+        } else {
+            slugPart = nil
+        }
+
+        guard let slugPart else { return nil }
+        let idDigits = slugPart.prefix { $0.isNumber }
+        guard !idDigits.isEmpty else { return nil }
+        // Ensure what follows digits is either end of string or '-' (so "123abc" doesn't falsely match).
+        if idDigits.count < slugPart.count {
+            let nextChar = slugPart[slugPart.index(slugPart.startIndex, offsetBy: idDigits.count)]
+            guard nextChar == "-" else { return nil }
+        }
+        return (baseHost, String(idDigits))
+    }
+
+    static func greasyForkFallbackInstallURL(for url: URL) -> URL? {
+        guard let info = greasyForkScriptInfo(for: url) else { return nil }
+        return URL(string: "https://update.\(info.baseHost)/scripts/\(info.scriptID)/script.user.js")
     }
 }

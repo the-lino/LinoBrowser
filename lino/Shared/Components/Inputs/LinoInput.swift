@@ -18,6 +18,7 @@ struct LinoInput: View {
     var isSecure: Bool = false
     var leadingIcon: String?
     var trailingIcon: String?
+    var height: CGFloat?
     var onSubmit: (() -> Void)?
 
     @Environment(\.theme) private var theme
@@ -33,11 +34,11 @@ struct LinoInput: View {
         }
     }
 
-    private var vPadding: CGFloat {
+    private var defaultHeight: CGFloat {
         switch size {
-        case .sm: 5
-        case .md: 7
-        case .lg: 9
+        case .sm: 30
+        case .md: 34
+        case .lg: 38
         }
     }
 
@@ -130,7 +131,7 @@ struct LinoInput: View {
                 }
             }
             .padding(.horizontal, hPadding)
-            .padding(.vertical, vPadding)
+            .frame(height: height ?? defaultHeight)
             .background(backgroundColor)
             .overlay {
                 ConditionallyConcentricRectangle(cornerRadius: cornerRadius)

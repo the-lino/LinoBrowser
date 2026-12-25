@@ -5,17 +5,24 @@ enum SettingsTab: String, Hashable, CaseIterable {
     case general
     case spaces
     case proxies
-    case userscripts
+    case extensions
     case passwords
     case shortcuts
     case searchEngines
+
+    static func resolve(rawValue: String) -> SettingsTab {
+        if rawValue == "userscripts" || rawValue == "webExtensions" {
+            return .extensions
+        }
+        return SettingsTab(rawValue: rawValue) ?? .general
+    }
 
     var title: String {
         switch self {
         case .general: return L10n.string("General")
         case .spaces: return L10n.string("Spaces")
         case .proxies: return L10n.string("Proxies")
-        case .userscripts: return L10n.string("Userscripts")
+        case .extensions: return L10n.string("Extensions")
         case .passwords: return L10n.string("Passwords")
         case .shortcuts: return L10n.string("Shortcuts")
         case .searchEngines: return L10n.string("Search")
@@ -27,7 +34,7 @@ enum SettingsTab: String, Hashable, CaseIterable {
         case .general: return "gearshape"
         case .spaces: return "rectangle.3.group"
         case .proxies: return "network"
-        case .userscripts: return "chevron.left.forwardslash.chevron.right"
+        case .extensions: return "puzzlepiece.extension"
         case .passwords: return "key.horizontal"
         case .shortcuts: return "command"
         case .searchEngines: return "magnifyingglass"
@@ -42,14 +49,26 @@ enum SettingsTab: String, Hashable, CaseIterable {
             return L10n.string("Space-specific defaults, proxy routing, and isolated environments.")
         case .proxies:
             return L10n.string("Manage proxy nodes, then select one per Space in Spaces or the top-right '⋯' menu.")
-        case .userscripts:
-            return L10n.string("Install Tampermonkey-style userscripts with per-Space activation and isolated storage.")
+        case .extensions:
+            return L10n.string("Browser extensions and userscripts for your Spaces.")
         case .passwords:
             return L10n.string("Password manager integration, vault access, and autofill behavior.")
         case .shortcuts:
             return L10n.string("Keyboard shortcuts and command mappings.")
         case .searchEngines:
             return L10n.string("Default search providers, AI engines, and custom shortcuts.")
+        }
+    }
+}
+
+enum ExtensionsSettingsSubtab: String, Hashable, CaseIterable {
+    case extensions
+    case userscripts
+
+    var title: String {
+        switch self {
+        case .extensions: return L10n.string("Extensions")
+        case .userscripts: return L10n.string("Userscripts")
         }
     }
 }
@@ -82,7 +101,20 @@ func openProxiesSettings() {
 
 @MainActor
 func openUserscriptsSettings() {
-    openSettingsTab(.userscripts)
+    UserDefaults.standard.set(
+        ExtensionsSettingsSubtab.userscripts.rawValue,
+        forKey: SettingsContentView.selectedExtensionsSubtabDefaultsKey
+    )
+    openSettingsTab(.extensions)
+}
+
+@MainActor
+func openWebExtensionsSettings() {
+    UserDefaults.standard.set(
+        ExtensionsSettingsSubtab.extensions.rawValue,
+        forKey: SettingsContentView.selectedExtensionsSubtabDefaultsKey
+    )
+    openSettingsTab(.extensions)
 }
 
 struct SettingsWindowRoot: View {
@@ -102,19 +134,20 @@ struct SettingsWindowRoot: View {
 
 struct SettingsContentView: View {
     static let selectedTabDefaultsKey = "settings.selectedTab"
+    static let selectedExtensionsSubtabDefaultsKey = "settings.extensions.subtab"
 
     @Environment(\.theme) private var theme
     @AppStorage(Self.selectedTabDefaultsKey) private var selectionRawValue: String = SettingsTab.general.rawValue
 
     private var selection: Binding<SettingsTab> {
         Binding(
-            get: { SettingsTab(rawValue: selectionRawValue) ?? .general },
+            get: { SettingsTab.resolve(rawValue: selectionRawValue) },
             set: { selectionRawValue = $0.rawValue }
         )
     }
 
     private var selectedTab: SettingsTab {
-        SettingsTab(rawValue: selectionRawValue) ?? .general
+        SettingsTab.resolve(rawValue: selectionRawValue)
     }
 
     private var detailCornerRadius: CGFloat {
@@ -202,8 +235,8 @@ struct SettingsContentView: View {
             SpacesSettingsView()
         case .proxies:
             ProxiesSettingsView()
-        case .userscripts:
-            UserscriptsSettingsView()
+        case .extensions:
+            ExtensionsHubSettingsView()
         case .passwords:
             PasswordsSettingsView()
         case .shortcuts:

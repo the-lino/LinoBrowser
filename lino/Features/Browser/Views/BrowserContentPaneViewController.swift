@@ -132,12 +132,22 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
         weak var view: InteractiveHitRegionNSView?
     }
 
+    override var isHidden: Bool {
+        didSet {
+            if oldValue, !isHidden {
+                refreshOverlayRegions()
+            }
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if !registeredDraggedTypes.isEmpty {
             unregisterDraggedTypes()
         }
-        refreshOverlayRegions()
+        if !isHidden {
+            refreshOverlayRegions()
+        }
     }
 
     override func layout() {
@@ -145,7 +155,9 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
         if !registeredDraggedTypes.isEmpty {
             unregisterDraggedTypes()
         }
-        refreshOverlayRegions()
+        if !isHidden {
+            refreshOverlayRegions()
+        }
     }
 
     override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
@@ -222,7 +234,7 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
             if view is OverlayScrimNSView || view is NSControl || view is NSTextView {
                 return false
             }
-            let className = String(describing: type(of: view))
+            let className = NSStringFromClass(type(of: view))
             if className.contains("ClickNSView")
                 || className.contains("NSButton")
                 || className.contains("TextField")
@@ -310,17 +322,20 @@ final class BrowserContentPaneViewController: NSViewController {
     private var transientOverlayHostingView: PassThroughHostingView<AnyView>!
     private var agentCursorHostingView: NonInteractiveHostingView<AnyView>!
 
+    private let cornerRadiusBox = BrowserContentCornerRadiusBox()
     private let urlBarHeight: CGFloat = 38
     private var cancellables: Set<AnyCancellable> = []
     private var activeTabCancellables: Set<AnyCancellable> = []
     private weak var observedTab: Tab?
     private var mouseEventMonitor: Any?
     private(set) var currentCornerRadius: CGFloat = 0
+    private var lastChromeLayoutState: (isFullscreen: Bool, isSidebarHidden: Bool, sidebarPosition: SidebarPosition, isToolbarHidden: Bool)?
     private var lastEdgeGlowVisible = false
     private var lastAgentCursorTabID: UUID?
 
     var onCardGeometryDidChange: (() -> Void)?
     var onTransientOverlayVisibilityDidChange: (() -> Void)?
+    var onActivePageDidSync: (() -> Void)?
 
     init(services: WindowServicesHost) {
         self.services = services
@@ -360,7 +375,8 @@ final class BrowserContentPaneViewController: NSViewController {
     func updateHostWindow(_ window: NSWindow?) {
         guard hostWindow !== window else { return }
         hostWindow = window
-        rebuildHostedSwiftUIRoots()
+        // `WindowHostBox` propagates window attachment into all hosted SwiftUI views in place,
+        // avoiding tearing down and rebuilding 4 NSHostingView graphs on every window launch.
     }
 
     // MARK: - View Hierarchy
@@ -370,6 +386,7 @@ final class BrowserContentPaneViewController: NSViewController {
         cardClipView.layer?.cornerCurve = .continuous
 
         webViewportView.wantsLayer = true
+        webViewportView.layer?.isOpaque = true
 
         agentEdgeGlowView.isHidden = true
         agentEdgeGlowView.alphaValue = 0
@@ -407,14 +424,6 @@ final class BrowserContentPaneViewController: NSViewController {
         return hosting
     }
 
-    private func rebuildHostedSwiftUIRoots() {
-        urlBarHostingView.rootView = buildURLBarRoot()
-        homeHostingView.rootView = buildHomeRoot()
-        transientOverlayHostingView.rootView = buildTransientOverlayRoot()
-        agentCursorHostingView.rootView = buildAgentCursorRoot(tabID: services.tabManager.activeTab?.id)
-        lastAgentCursorTabID = services.tabManager.activeTab?.id
-    }
-
     private func buildURLBarRoot() -> AnyView {
         services.wrapWithEnvironment(
             URLBarPaneContainerView(),
@@ -425,7 +434,7 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func buildHomeRoot() -> AnyView {
         services.wrapWithEnvironment(
-            HomeView(),
+            HomeView(cornerRadiusBox: cornerRadiusBox),
             window: hostWindow,
             cornerRadius: currentCornerRadius
         )
@@ -571,7 +580,8 @@ final class BrowserContentPaneViewController: NSViewController {
             linkPreviewView.update(text: nil)
         }
 
-        syncAll()
+        syncActivePage()
+        syncAgentVisualOverlays()
     }
 
     // MARK: - Synchronization
@@ -597,9 +607,13 @@ final class BrowserContentPaneViewController: NSViewController {
             pageHostView.isHidden = true
         }
 
+        let wasURLBarHidden = urlBarHostingView.isHidden
         syncWebTransientOverlayVisibility()
         syncURLBarVisibility()
-        layoutSubviews()
+        if wasURLBarHidden != urlBarHostingView.isHidden || webViewportView.frame.isEmpty {
+            layoutSubviews()
+        }
+        onActivePageDidSync?()
     }
 
     private func syncWebTransientOverlayVisibility() {
@@ -664,27 +678,40 @@ final class BrowserContentPaneViewController: NSViewController {
     }
 
     private func syncChromeLayoutAndCorners() {
-        let isCompleteFullscreen = services.appState.isFullscreen && services.sidebarManager.isSidebarHidden
+        let state = (
+            isFullscreen: services.appState.isFullscreen,
+            isSidebarHidden: services.sidebarManager.isSidebarHidden,
+            sidebarPosition: services.sidebarManager.sidebarPosition,
+            isToolbarHidden: services.toolbarManager.isToolbarHidden
+        )
+        if let last = lastChromeLayoutState, last == state {
+            return
+        }
+        lastChromeLayoutState = state
+
+        let isCompleteFullscreen = state.isFullscreen && state.isSidebarHidden
         let baseCornerRadius: CGFloat = if #available(macOS 26, *) { 13 } else { 6 }
         let radius: CGFloat = isCompleteFullscreen ? 0 : baseCornerRadius
 
         if currentCornerRadius != radius {
             currentCornerRadius = radius
-            homeHostingView.rootView = buildHomeRoot()
-            urlBarHostingView.rootView = buildURLBarRoot()
+            cornerRadiusBox.radius = radius
         }
 
-        let roundTopCorners = services.toolbarManager.isToolbarHidden
+        let roundTopCorners = state.isToolbarHidden
         // cardClipView already clips all 4 continuous corners; avoid a redundant nested masksToBounds over WKWebView.
         pageHostView.updateCornerMask(radius: 0, roundTopCorners: roundTopCorners)
         agentEdgeGlowView.updateCornerMask(radius: radius, roundTopCorners: roundTopCorners)
 
         if let clipLayer = cardClipView.layer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            clipLayer.cornerRadius = radius
-            clipLayer.masksToBounds = radius > 0
-            CATransaction.commit()
+            let shouldMask = radius > 0
+            if clipLayer.cornerRadius != radius || clipLayer.masksToBounds != shouldMask {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                clipLayer.cornerRadius = radius
+                clipLayer.masksToBounds = shouldMask
+                CATransaction.commit()
+            }
         }
 
         syncURLBarVisibility()
@@ -700,6 +727,7 @@ final class BrowserContentPaneViewController: NSViewController {
             ? NSColor(srgbRed: 15.0 / 255.0, green: 14.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
             : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
         cardClipView.layer?.backgroundColor = bgColor.cgColor
+        webViewportView.layer?.backgroundColor = bgColor.cgColor
         pageHostView.updateAppearance(isDark: isDark)
     }
 

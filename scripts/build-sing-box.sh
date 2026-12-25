@@ -3,21 +3,21 @@ set -euo pipefail
 
 # build-sing-box.sh — Build a minimal arm64 macOS sing-box binary for Lino Browser.
 #
-# Built-in proxy protocols in Lino only require `with_quic` (Hysteria2/QUIC) and
-# `with_utls` (VLESS/Reality/Trojan uTLS fingerprinting). Dropping the 14 unused
-# tags (gVisor, WireGuard, Tailscale, OpenVPN, OpenConnect, Clash API, ACME, DHCP,
-# USB/IP, Cloudflared, etc.) and building arm64-only with CGO_ENABLED=0 cuts the
-# bundled binary from ~167 MB down to ~18-24 MB.
+# Built-in proxy protocols in Lino require `with_quic` (Hysteria2/QUIC),
+# `with_utls` (VLESS/Reality/Trojan uTLS fingerprinting), and `with_clash_api`
+# (native Clash /proxies/{tag}/delay latency testing without spawning per-node processes).
+# Dropping the other unused tags (gVisor, WireGuard, Tailscale, OpenVPN, etc.) and
+# building arm64-only with CGO_ENABLED=0 keeps the bundled binary slim.
 #
 # To re-enable additional protocols for customSingBoxJSON (e.g. WireGuard), override:
-#   SING_BOX_TAGS="with_quic,with_utls,with_wireguard" ./scripts/build-sing-box.sh
+#   SING_BOX_TAGS="with_quic,with_utls,with_clash_api,with_wireguard" ./scripts/build-sing-box.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.7}"
 SING_BOX_REF="${SING_BOX_REF:-v${SING_BOX_VERSION}}"
-SING_BOX_TAGS="${SING_BOX_TAGS:-with_quic,with_utls}"
+SING_BOX_TAGS="${SING_BOX_TAGS:-with_quic,with_utls,with_clash_api}"
 TARGET_ARCH="${TARGET_ARCH:-arm64}"
 case "$TARGET_ARCH" in
     arm64)  GO_ARCH="arm64" ;;

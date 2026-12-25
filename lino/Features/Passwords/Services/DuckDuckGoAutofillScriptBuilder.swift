@@ -517,6 +517,7 @@ enum DuckDuckGoAutofillScriptBuilder {
         """
         let formMutObsReplacement = """
               this.mutObs = new MutationObserver((records) => {
+                if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil && (!__linoLastSubmitLikeAt || Date.now() - __linoLastSubmitLikeAt >= 10000)) return;
                 const anythingRemoved = records.some((record) => record.removedNodes.length > 0);
                 if (anythingRemoved) {
                   for (const trackedInput of [...this.inputs.credentials, ...this.inputs.identities, ...this.inputs.unknown]) {
@@ -1022,7 +1023,7 @@ enum DuckDuckGoAutofillScriptBuilder {
           function __linoBootAutofill() {
             if (__linoAutofillBooted) return;
             __linoAutofillBooted = true;
-            var __linoMarkAfScroll = function() { __linoAfScrollUntil = performance.now() + 500; };
+            var __linoMarkAfScroll = function() { var _n = performance.now(); if (_n + 300 > __linoAfScrollUntil) __linoAfScrollUntil = _n + 500; };
             window.addEventListener('scroll', __linoMarkAfScroll, { capture: true, passive: true });
         \(patched)
           }
@@ -1112,8 +1113,9 @@ enum DuckDuckGoAutofillScriptBuilder {
         }
         function resolveTarget(e){
         if(!e)return null;
-        if(typeof e.composedPath==='function'){var p=e.composedPath();if(p&&p.length)return p[0];}
-        return e.target;
+        var t=e.target;
+        if(t&&t.shadowRoot&&typeof e.composedPath==='function'){var p=e.composedPath();if(p&&p.length)return p[0];}
+        return t;
         }
         var kw=/pass|pwd|user|usr|uid|login|logon|signin|sign[-_]?in|email|mail|account|acct|signup|sign[-_]?up|register|phone|mobile|tel|handle|identifier|member|credential|账号|帐号|账户|帐户|用户|邮箱|邮件|手机|密码|密碼|口令|登录|登陆|注册|メール|パスワード|ログイン|아이디|비밀번호/i;
         function isLoginishInput(el){
@@ -1130,15 +1132,16 @@ enum DuckDuckGoAutofillScriptBuilder {
         var s=el.form||(el.closest&&el.closest('form,[role="dialog"],[role="tabpanel"],dialog,main,section'))||(r&&r.host?r:null);
         if(!s){var p=el.parentElement;for(var d=0;d<4&&p&&p!==document.body&&p!==document.documentElement;d++,p=p.parentElement)s=p;}
         if(s&&s.querySelector&&s.querySelector('input[type="password"],input[autocomplete*="password" i]'))return true;
-        try{var sec=window.getComputedStyle(el).webkitTextSecurity;if(sec&&sec!=='none')return true;}catch(_){}
+        if(tp==='text'&&el.getAttribute('role')!=='searchbox'){try{var sec=window.getComputedStyle(el).webkitTextSecurity;if(sec&&sec!=='none')return true;}catch(_){}}
         return false;
         }
-        if(document.querySelector('input[type="password"]')){requestRuntime(null,false);}else{
+        if(document.getElementsByTagName('input').length>0&&document.querySelector('input[type="password"]')){requestRuntime(null,false);}else{
         var rejected=null;
         var onInteract=function(e){
         if(!e||!e.isTrusted)return;
         var t=resolveTarget(e);
-        if(e.type==='input'&&t&&t===rejected&&t.type!=='password')return;
+        if(!t||t.tagName!=='INPUT')return;
+        if(e.type==='input'&&t===rejected&&t.type!=='password')return;
         if(!isLoginishInput(t)){rejected=t;return;}
         document.removeEventListener('focusin',onInteract,true);
         document.removeEventListener('pointerdown',onInteract,true);

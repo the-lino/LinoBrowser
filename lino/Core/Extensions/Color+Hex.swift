@@ -3,11 +3,43 @@ import SwiftUI
 // swiftlint:disable identifier_name
 extension Color {
     init(hex: String) {
-        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        let utf8 = hex.utf8
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        @inline(__always)
+        func isAlnumASCII(_ byte: UInt8) -> Bool {
+            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        }
+        while start < end, !isAlnumASCII(utf8[start]) {
+            utf8.formIndex(after: &start)
+        }
+        while end > start {
+            let prev = utf8.index(before: end)
+            if isAlnumASCII(utf8[prev]) { break }
+            end = prev
+        }
+
+        let count = utf8.distance(from: start, to: end)
         var int: UInt64 = 0
-        Scanner(string: hex).scanHexInt64(&int)
+        var idx = start
+        while idx < end {
+            let b = utf8[idx]
+            let digit: UInt64
+            if b >= 48 && b <= 57 {
+                digit = UInt64(b - 48)
+            } else if b >= 65 && b <= 70 {
+                digit = UInt64(b - 55)
+            } else if b >= 97 && b <= 102 {
+                digit = UInt64(b - 87)
+            } else {
+                break
+            }
+            int = (int << 4) | digit
+            utf8.formIndex(after: &idx)
+        }
+
         let a: UInt64, r: UInt64, g: UInt64, b: UInt64
-        switch hex.count {
+        switch count {
         case 3:  // RGB (12-bit)
             (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
         case 6:  // RGB (24-bit)
@@ -34,10 +66,10 @@ extension Color {
             return nil
         }
 
-        let r = Int(rgbColor.redComponent * 255)
-        let g = Int(rgbColor.greenComponent * 255)
-        let b = Int(rgbColor.blueComponent * 255)
-        let a = Int(rgbColor.alphaComponent * 255)
+        let r = Int((rgbColor.redComponent * 255).rounded())
+        let g = Int((rgbColor.greenComponent * 255).rounded())
+        let b = Int((rgbColor.blueComponent * 255).rounded())
+        let a = Int((rgbColor.alphaComponent * 255).rounded())
 
         return includeAlpha
             ? String(format: "#%02X%02X%02X%02X", r, g, b, a)

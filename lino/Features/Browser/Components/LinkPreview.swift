@@ -48,6 +48,8 @@ final class LinkPreviewPillNSView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // Keep hidden when idle so no transparent CALayer sits over WKWebView during scrolling.
+        isHidden = true
         setupLayers()
     }
 
@@ -91,15 +93,18 @@ final class LinkPreviewPillNSView: NSView {
         currentText = next
 
         if let next {
+            if isHidden {
+                isHidden = false
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             textLayer.string = next
             layoutPill()
             CATransaction.commit()
 
-            animateOpacity(to: 1.0)
+            animateOpacity(to: 1.0, hideOnComplete: false)
         } else {
-            animateOpacity(to: 0.0)
+            animateOpacity(to: 0.0, hideOnComplete: true)
         }
     }
 
@@ -144,7 +149,7 @@ final class LinkPreviewPillNSView: NSView {
         }
     }
 
-    private func animateOpacity(to target: Float) {
+    private func animateOpacity(to target: Float, hideOnComplete: Bool) {
         let fromValue = (pillLayer.presentation()?.opacity ?? pillLayer.opacity)
         pillLayer.removeAnimation(forKey: "linoPillOpacity")
         CATransaction.begin()
@@ -152,13 +157,26 @@ final class LinkPreviewPillNSView: NSView {
         pillLayer.opacity = target
         CATransaction.commit()
 
-        guard fromValue != target else { return }
+        guard fromValue != target else {
+            if hideOnComplete, currentText == nil {
+                isHidden = true
+            }
+            return
+        }
+        CATransaction.begin()
+        if hideOnComplete {
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, self.currentText == nil, self.pillLayer.opacity == 0 else { return }
+                self.isHidden = true
+            }
+        }
         let anim = CABasicAnimation(keyPath: "opacity")
         anim.fromValue = fromValue
         anim.toValue = target
         anim.duration = 0.08
         anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
         pillLayer.add(anim, forKey: "linoPillOpacity")
+        CATransaction.commit()
     }
 
     private func layoutPill() {

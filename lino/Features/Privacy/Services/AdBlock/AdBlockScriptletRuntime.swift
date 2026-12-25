@@ -96,6 +96,12 @@ final class AdBlockScriptletRuntime {
             of: #"var bridgeObserver=new MutationObserver((function(mutations){triggerMainObserver(),"#,
             with: #"var bridgeObserver=new MutationObserver((function(mutations){var _s=window.__linoAbScrollUntil||0;if(_s&&performance.now()<_s)return;triggerMainObserver(),"#
         )
+        // Gate the 3 node-text/element MutationObserver scriptlets (`remove-node-text`, `trusted-create-element`,
+        // `trusted-replace-node-text`) during active scroll so DOM appends on infinite feeds never hitch frames.
+        patched = patched.replacingOccurrences(
+            of: #"o=new MutationObserver((function(n,o){o.disconnect(),e(n,o),o.observe(document.documentElement,t)}))"#,
+            with: #"o=new MutationObserver((function(n,o){var _s=window.__linoAbScrollUntil||0;if(_s&&performance.now()<_s)return;o.disconnect(),e(n,o),o.observe(document.documentElement,t)}))"#
+        )
         // Hoist RegExp compilation out of trusted-replace-outbound-text's per-decode apply trap.
         patched = patched.replacingOccurrences(
             of: #"logDecodedContent=!!decodeMethod&&!!logContent,isMatchingSuspended=!1,"#,
@@ -434,14 +440,19 @@ final class AdBlockScriptletRuntime {
                 )
             }
             if !scriptletCalls.isEmpty {
-                blocks.append("""
-                if (!window.__linoAbScrollHooked) {
-                    window.__linoAbScrollHooked = true;
-                    window.__linoAbScrollUntil = 0;
-                    var __linoMarkScroll = function () { window.__linoAbScrollUntil = performance.now() + 1400; };
-                    window.addEventListener('scroll', __linoMarkScroll, { capture: true, passive: true });
+                // Only attach a capture-phase `scroll` listener when at least one matched scriptlet uses
+                // `__linoAbScrollUntil`; ~85% of scriptlets (one-shot property/constant patches) have no observer.
+                let needsScrollHook = fnDecls.contains(where: { $0.contains("__linoAbScrollUntil") })
+                if needsScrollHook {
+                    blocks.append("""
+                    if (!window.__linoAbScrollHooked) {
+                        window.__linoAbScrollHooked = true;
+                        window.__linoAbScrollUntil = 0;
+                        var __linoMarkScroll = function () { var _n = performance.now(); if (_n + 1000 > window.__linoAbScrollUntil) window.__linoAbScrollUntil = _n + 1400; };
+                        window.addEventListener('scroll', __linoMarkScroll, { capture: true, passive: true });
+                    }
+                    """)
                 }
-                """)
                 blocks.append(fnDecls.joined(separator: "\n"))
                 blocks.append(scriptletCalls.joined(separator: "\n"))
             }
@@ -507,7 +518,7 @@ final class AdBlockScriptletRuntime {
             if (!window.__linoAbScrollHooked) {
                 window.__linoAbScrollHooked = true;
                 window.__linoAbScrollUntil = 0;
-                var markScroll = function () { window.__linoAbScrollUntil = performance.now() + 1400; };
+                var markScroll = function () { var _n = performance.now(); if (_n + 1000 > window.__linoAbScrollUntil) window.__linoAbScrollUntil = _n + 1400; };
                 window.addEventListener('scroll', markScroll, { capture: true, passive: true });
             }
             var rules = \(extRulesJSON);

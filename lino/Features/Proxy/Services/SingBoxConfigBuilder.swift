@@ -112,7 +112,8 @@ enum SingBoxConfigBuilder {
         savedProxies: [SavedProxyProfile],
         physicalInterface: String?,
         bypassLocalNetworks: Bool = true,
-        bypassRules: [String] = []
+        bypassRules: [String] = [],
+        clashAPIPort: Int? = nil
     ) throws -> Data {
         var outbounds: [[String: Any]] = []
         var defaultOutboundTag = "proxy"
@@ -270,7 +271,7 @@ enum SingBoxConfigBuilder {
             routeConfig["rules"] = routeRules
         }
 
-        let config: [String: Any] = [
+        var config: [String: Any] = [
             "log": ["level": "warn"],
             "dns": dnsConfig,
             "inbounds": [
@@ -284,8 +285,64 @@ enum SingBoxConfigBuilder {
             "outbounds": outbounds,
             "route": routeConfig
         ]
+        if let clashAPIPort {
+            config["experimental"] = [
+                "clash_api": [
+                    "external_controller": "127.0.0.1:\(clashAPIPort)"
+                ]
+            ]
+        }
 
         return try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// Builds a single sing-box config with all nodes as outbounds and Clash API enabled
+    /// so batch latency testing uses sing-box's native `/proxies/{tag}/delay` engine in one process.
+    static func buildBatchDelayTestConfigData(
+        clashAPIPort: Int,
+        nodes: [ProxyNode]
+    ) throws -> (data: Data, nodeTags: [(UUID, String)]) {
+        var outbounds: [[String: Any]] = []
+        var nodeTags: [(UUID, String)] = []
+        outbounds.reserveCapacity(nodes.count + 1)
+        nodeTags.reserveCapacity(nodes.count)
+
+        for node in nodes {
+            let tag = "node-\(node.id.uuidString)"
+            if let outbound = try? buildOutbound(from: node, tag: tag, detourTag: nil) {
+                outbounds.append(outbound)
+                nodeTags.append((node.id, tag))
+            }
+        }
+        outbounds.append(["type": "direct", "tag": "direct"])
+
+        let config: [String: Any] = [
+            "log": ["level": "error"],
+            "dns": [
+                "servers": [
+                    [
+                        "tag": "local-dns",
+                        "type": "local"
+                    ]
+                ],
+                "final": "local-dns",
+                "strategy": "prefer_ipv4"
+            ],
+            "inbounds": [],
+            "outbounds": outbounds,
+            "route": [
+                "final": "direct",
+                "default_domain_resolver": "local-dns"
+            ],
+            "experimental": [
+                "clash_api": [
+                    "external_controller": "127.0.0.1:\(clashAPIPort)"
+                ]
+            ]
+        ]
+
+        let data = try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])
+        return (data, nodeTags)
     }
 
     private static func buildPreHopOutbound(

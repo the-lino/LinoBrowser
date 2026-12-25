@@ -328,6 +328,77 @@ struct ExternalNavigationAndDefaultBrowserTests {
         otherTab.destroyWebView(preserveInteractionState: false)
     }
 
+    @Test @MainActor func popupTabProtectsOpenerFromSuspensionAndFreezeUntilClosed() throws {
+        let modelContainer = try ModelConfiguration.createLinoContainer(isPrivate: true)
+        let modelContext = ModelContext(modelContainer)
+        let historyManager = HistoryManager(modelContainer: modelContainer, modelContext: modelContext)
+        let downloadManager = DownloadManager(modelContainer: modelContainer, modelContext: modelContext)
+        let mediaController = MediaController()
+        let tabManager = TabManager(
+            modelContainer: modelContainer,
+            modelContext: modelContext,
+            mediaController: mediaController
+        )
+
+        let openerURL = try #require(URL(string: "https://site-a.example.com/login"))
+        let popupURL = try #require(URL(string: "https://accounts.google.com/o/oauth2/auth"))
+        let openerTab = try #require(
+            tabManager.openTab(
+                url: openerURL,
+                historyManager: historyManager,
+                downloadManager: downloadManager,
+                isPrivate: true
+            )
+        )
+        openerTab.lastAccessedAt = Date().addingTimeInterval(-600)
+
+        let openerWebView = try #require(openerTab.browserPage?.contentView as? WKWebView)
+        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let popupPage = BrowserPage(
+            profile: profile,
+            configuration: .linoDefault(userScripts: [], privacySettings: SpacePrivacySettings()),
+            delegate: nil
+        )
+        let popupTab = tabManager.openPopupTab(
+            in: openerTab.container,
+            url: popupURL,
+            page: popupPage,
+            openerTab: openerTab,
+            historyManager: historyManager,
+            downloadManager: downloadManager,
+            focusAfterOpening: true,
+            isPrivate: true
+        )
+
+        // While the popup is open, the opener must stay unsuspended, in-window, and unfreezable.
+        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .none)
+        let activeOpeners = tabManager.activeOpenerContentViews(excluding: popupTab.id)
+        #expect(activeOpeners.contains(where: { $0 === openerWebView }))
+
+        var frozenTabIDs: [UUID] = []
+        _ = tabManager.freezeIdleBackgroundTabs(
+            now: Date(),
+            normalMinIdleSeconds: 0,
+            pinnedMinIdleSeconds: 0,
+            containers: [openerTab.container],
+            freezeAction: { tab in
+                frozenTabIDs.append(tab.id)
+                return true
+            }
+        )
+        #expect(!frozenTabIDs.contains(openerTab.id))
+
+        // Closing the popup restores focus, clears background host tracking, and re-enables .suspend.
+        tabManager.closeTab(tab: popupTab, shouldTrackForRestore: false)
+        #expect(tabManager.activeTab?.id == openerTab.id)
+        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+        #expect(tabManager.activeOpenerContentViews(excluding: nil).isEmpty)
+
+        openerTab.destroyWebView(preserveInteractionState: false)
+    }
+
     @Test func appBundleAllowsArbitraryHTTPWebContentUnderATS() throws {
         let ats = try #require(
             Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]

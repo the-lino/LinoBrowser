@@ -25,6 +25,19 @@ final class PrivacyMode: ObservableObject {
     }
 }
 
+/// Lightweight observable box so attaching/detaching the host `NSWindow` updates
+/// `EnvironmentValues.window` in place without rebuilding every `NSHostingView.rootView`.
+@MainActor
+final class WindowHostBox: ObservableObject {
+    weak var window: NSWindow? {
+        willSet {
+            if window !== newValue {
+                objectWillChange.send()
+            }
+        }
+    }
+}
+
 /// Holds window-scoped services with zero `@Published` properties so `LinoRoot.body`
 /// never re-evaluates while individual AppKit panes observe only what they need.
 @MainActor
@@ -42,11 +55,18 @@ final class WindowServicesHost: ObservableObject {
     let sidebarManager = SidebarManager()
     let toolbarManager = ToolbarManager()
     let dialogManager = DialogManager()
+    let windowHostBox = WindowHostBox()
     let tabContext: ModelContext
     let historyContext: ModelContext
     let downloadContext: ModelContext
 
-    weak var window: NSWindow?
+    weak var window: NSWindow? {
+        didSet {
+            if windowHostBox.window !== window {
+                windowHostBox.window = window
+            }
+        }
+    }
     private var notificationTokens: [NSObjectProtocol] = []
     private var keyHandlerIDs: [UUID] = []
     private var isRegistered = false
@@ -68,6 +88,14 @@ final class WindowServicesHost: ObservableObject {
             return nil
         }
         return BrowserEngine.shared.makeProfile(identifier: container.id, isPrivate: false).dataStore
+    }
+
+    /// Reuses an existing persistent `ModelContainer` so private windows mirror Spaces without opening duplicate SQLite handles.
+    static func preferredPersistentModelContainer() -> ModelContainer? {
+        if let live = liveHosts.allObjects.first(where: { !$0.privacyMode.isPrivate }) {
+            return live.tabManager.modelContainer
+        }
+        return SharedSettingsModelContainer.shared
     }
 
     init(isPrivate: Bool) {
@@ -96,7 +124,11 @@ final class WindowServicesHost: ObservableObject {
         self.tabManager = TabManager(
             modelContainer: container,
             modelContext: modelContext,
-            mediaController: media
+            mediaController: media,
+            isPrivateWindow: isPrivate,
+            persistentModelContainerProvider: {
+                WindowServicesHost.preferredPersistentModelContainer()
+            }
         )
         self.downloadManager = DownloadManager(
             modelContainer: container,
@@ -329,7 +361,7 @@ final class WindowServicesHost: ObservableObject {
                     ) {
                         DispatchQueue.main.async {
                             activeTab.reload()
-                            ToastManager.shared.show("Cache cleared for \(domain)", icon: .system("trash"))
+                            ToastManager.shared.show(L10n.format("Cache cleared for %@", domain), icon: .system("trash"))
                         }
                     }
                 }
@@ -347,9 +379,42 @@ final class WindowServicesHost: ObservableObject {
                     ) {
                         DispatchQueue.main.async {
                             activeTab.reload()
-                            ToastManager.shared.show("Cookies cleared for \(domain)", icon: .system("trash"))
+                            ToastManager.shared.show(L10n.format("Cookies cleared for %@", domain), icon: .system("trash"))
                         }
                     }
+                }
+            }
+        }
+        observe(.clearSpaceCache) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                PrivacyService.clearCache(container) {
+                    DispatchQueue.main.async {
+                        ToastManager.shared.show(L10n.string("Cache cleared"), icon: .system("trash"))
+                    }
+                }
+            }
+        }
+        observe(.clearSpaceCookies) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                PrivacyService.clearCookies(container) {
+                    DispatchQueue.main.async {
+                        ToastManager.shared.show(L10n.string("Cookies cleared"), icon: .system("trash"))
+                    }
+                }
+            }
+        }
+        observe(.clearSpaceHistory) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let container = self.tabManager.activeContainer else { return }
+                let containerId = container.id
+                let modelContainer = self.tabManager.modelContainer
+                if await HistoryManager.clearHistory(for: containerId, modelContainer: modelContainer) {
+                    ToastManager.shared.show(L10n.string("History cleared"), icon: .system("trash"))
                 }
             }
         }
@@ -384,6 +449,13 @@ final class WindowServicesHost: ObservableObject {
                 self.tabManager.reloadImportedContainers(selecting: preferredContainerId)
             }
         }
+        if privacyMode.isPrivate {
+            observe(.privateSpaceVisibilityDidChange) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.tabManager.syncPrivateSpacesFromPersistentStore()
+                }
+            }
+        }
     }
 
     func unregisterHandlers() {
@@ -401,20 +473,25 @@ final class WindowServicesHost: ObservableObject {
         if privacyMode.isPrivate {
             for container in tabManager.fetchContainers() {
                 BrowserEngine.shared.releasePrivateProfile(identifier: container.id)
+                if #available(macOS 15.4, *) {
+                    WebExtensionManager.shared.releasePrivateController(for: container.id)
+                }
             }
         }
     }
 
     func wrapWithEnvironment<Content: View>(
         _ content: Content,
-        window: NSWindow?,
+        window: NSWindow? = nil,
         cornerRadius: CGFloat = 0
     ) -> AnyView {
-        AnyView(
-            LocalizedEnvironmentWrapper {
+        if let window, windowHostBox.window !== window {
+            windowHostBox.window = window
+        }
+        return AnyView(
+            LocalizedEnvironmentWrapper(windowBox: windowHostBox) {
                 content
             }
-            .environment(\.window, window)
             .environment(\.windowServices, self)
             .environment(\.browserContentCornerRadius, cornerRadius)
             .environmentObject(appState)
@@ -441,12 +518,34 @@ final class WindowServicesHost: ObservableObject {
 
 struct LocalizedEnvironmentWrapper<Content: View>: View {
     @ObservedObject private var localizationManager = LocalizationManager.shared
+    private let windowBox: WindowHostBox?
+    let content: () -> Content
+
+    init(windowBox: WindowHostBox? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.windowBox = windowBox
+        self.content = content
+    }
+
+    var body: some View {
+        Group {
+            if let windowBox {
+                WindowEnvironmentBridge(windowBox: windowBox, content: content)
+            } else {
+                content()
+            }
+        }
+        .environmentObject(localizationManager)
+        .environment(\.locale, localizationManager.locale)
+    }
+}
+
+private struct WindowEnvironmentBridge<Content: View>: View {
+    @ObservedObject var windowBox: WindowHostBox
     let content: () -> Content
 
     var body: some View {
         content()
-            .environmentObject(localizationManager)
-            .environment(\.locale, localizationManager.locale)
+            .environment(\.window, windowBox.window)
     }
 }
 

@@ -81,6 +81,38 @@
         }
       }
     },
+    "%@ rules": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ rules"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 条规则"
+          }
+        }
+      }
+    },
+    "%d @require dependency failed to download.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d @require dependency failed to download."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d 个 @require 依赖下载失败。"
+          }
+        }
+      }
+    },
     "%lld Space(s)": {
       "localizations": {
         "en": {
@@ -177,6 +209,22 @@
         }
       }
     },
+    "%lld extensions in %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld extensions in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ 中共有 %1$lld 个扩展"
+          }
+        }
+      }
+    },
     "%lld history": {
       "localizations": {
         "en": {
@@ -269,6 +317,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个节点"
+          }
+        }
+      }
+    },
+    ".crx, .xpi, .appex, .zip, or folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ".crx, .xpi, .appex, .zip, or folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持 .crx、.xpi、.appex、.zip 或文件夹"
           }
         }
       }
@@ -904,6 +968,22 @@
         }
       }
     },
+    "Add Extension": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加扩展"
+          }
+        }
+      }
+    },
     "Add HTTP / HTTPS": {
       "localizations": {
         "en": {
@@ -1096,6 +1176,22 @@
         }
       }
     },
+    "Add extensions from a store link, installed browser, or local file.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add extensions from a store link, installed browser, or local file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可通过商店链接、本机浏览器或本地文件添加扩展。"
+          }
+        }
+      }
+    },
     "Add to Favorites": {
       "localizations": {
         "en": {
@@ -1156,6 +1252,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已添加订阅（%lld 个节点）"
+          }
+        }
+      }
+    },
+    "Address": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址栏"
           }
         }
       }
@@ -1331,6 +1443,22 @@
         }
       }
     },
+    "All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
     "All Spaces": {
       "localizations": {
         "en": {
@@ -1427,6 +1555,22 @@
         }
       }
     },
+    "Allow \"%@\" additional access?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow \"%@\" additional access?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "是否允许“%@”获取额外访问权限？"
+          }
+        }
+      }
+    },
     "Allow %@ to use your camera and microphone?": {
       "localizations": {
         "en": {
@@ -1459,6 +1603,22 @@
         }
       }
     },
+    "Allow Site to Sleep": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Site to Sleep"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许此网站休眠"
+          }
+        }
+      }
+    },
     "Allow all": {
       "localizations": {
         "en": {
@@ -1471,6 +1631,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部允许"
+          }
+        }
+      }
+    },
+    "Allow in Private Browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow in Private Browsing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许在隐私浏览中使用"
           }
         }
       }
@@ -1523,6 +1699,22 @@
         }
       }
     },
+    "Allow this extension in Private Browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this extension in Private Browsing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许在隐私浏览中使用此扩展"
+          }
+        }
+      }
+    },
     "Allowed Sites (Paused in this Space)": {
       "extractionState": "manual",
       "localizations": {
@@ -1540,6 +1732,38 @@
         }
       }
     },
+    "Allowed in Private Browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed in Private Browsing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许在无痕窗口中运行"
+          }
+        }
+      }
+    },
+    "Allowing %@ to sleep": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowing %@ to sleep"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许 %@ 后台休眠"
+          }
+        }
+      }
+    },
     "Allows local AI agents to control Lino via Unix socket and loopback HTTP/MCP.": {
       "localizations": {
         "en": {
@@ -1552,6 +1776,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许本地 AI Agent 通过 Unix Socket 与本地 HTTP/MCP 控制 Lino。"
+          }
+        }
+      }
+    },
+    "Always active sites": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always active sites"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终保持活跃的网站"
           }
         }
       }
@@ -1605,6 +1845,22 @@
         }
       }
     },
+    "App": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用"
+          }
+        }
+      }
+    },
     "Appearance": {
       "localizations": {
         "en": {
@@ -1633,6 +1889,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "外观与侧边栏"
+          }
+        }
+      }
+    },
+    "Applies to the currently active Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to the currently active Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作用于当前活跃的空间。"
           }
         }
       }
@@ -1983,6 +2255,22 @@
         }
       }
     },
+    "Balanced": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balanced"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "均衡"
+          }
+        }
+      }
+    },
     "Bearer Token": {
       "localizations": {
         "en": {
@@ -2221,6 +2509,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "浏览器默认设置、应用行为与软件更新。"
+          }
+        }
+      }
+    },
+    "Browser extensions and userscripts for your Spaces.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser extensions and userscripts for your Spaces."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理各空间的浏览器扩展与用户脚本。"
           }
         }
       }
@@ -2477,6 +2781,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "缓存已清除"
+          }
+        }
+      }
+    },
+    "Cache cleared for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache cleared for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除 %@ 的缓存"
           }
         }
       }
@@ -2867,6 +3187,22 @@
         }
       }
     },
+    "Choose a folder name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a folder name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入文件夹名称"
+          }
+        }
+      }
+    },
     "Choose a name and icon": {
       "localizations": {
         "en": {
@@ -2991,6 +3327,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chrome"
+          }
+        }
+      }
+    },
+    "Chrome / Firefox store link or extension ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chrome / Firefox store link or extension ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴 Chrome / Firefox 商店链接或扩展 ID"
+          }
+        }
+      }
+    },
+    "Chrome Web Store / Firefox Add-ons URL, ID, or .crx / .xpi link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chrome Web Store / Firefox Add-ons URL, ID, or .crx / .xpi link"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chrome 应用商店 / Firefox 附加组件链接、扩展 ID 或 .crx / .xpi 地址"
+          }
+        }
+      }
+    },
+    "Chrome, Firefox, or Safari": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chrome, Firefox, or Safari"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持 Chrome、Firefox 与 Safari"
           }
         }
       }
@@ -3139,6 +3523,38 @@
         }
       }
     },
+    "Clear Shortcut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Shortcut"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除快捷键"
+          }
+        }
+      }
+    },
+    "Clear browsing data for this Space, or use shortcuts from Navigation → Clear Data.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear browsing data for this Space, or use shortcuts from Navigation → Clear Data."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除当前空间的浏览数据，也可通过顶部菜单「导航 → 清除数据」快捷键触发。"
+          }
+        }
+      }
+    },
     "Click + to add a Space": {
       "localizations": {
         "en": {
@@ -3231,6 +3647,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在点击元素"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
@@ -3337,6 +3769,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "确认"
+          }
+        }
+      }
+    },
+    "Confirm Extension Installation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Extension Installation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认安装扩展"
           }
         }
       }
@@ -3613,6 +4061,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cookie 已清除"
+          }
+        }
+      }
+    },
+    "Cookies cleared for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookies cleared for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除 %@ 的 Cookie"
           }
         }
       }
@@ -4220,6 +4684,22 @@
         }
       }
     },
+    "Customize Shortcuts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customize Shortcuts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义快捷键"
+          }
+        }
+      }
+    },
     "Dark": {
       "localizations": {
         "en": {
@@ -4492,6 +4972,22 @@
         }
       }
     },
+    "Delete Extension": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除扩展"
+          }
+        }
+      }
+    },
     "Delete Failed": {
       "localizations": {
         "en": {
@@ -4504,6 +5000,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除失败"
+          }
+        }
+      }
+    },
+    "Delete Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除文件夹"
           }
         }
       }
@@ -4604,6 +5116,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除已保存的密码？"
+          }
+        }
+      }
+    },
+    "Deleted %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除 %@"
           }
         }
       }
@@ -4961,6 +5489,22 @@
         }
       }
     },
+    "Disconnect All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "断开全部连接"
+          }
+        }
+      }
+    },
     "Display language:": {
       "localizations": {
         "en": {
@@ -4973,6 +5517,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示语言："
+          }
+        }
+      }
+    },
+    "Display this space and its bookmarks in Private windows. Cookies, cache, and history stay isolated and temporary.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display this space and its bookmarks in Private windows. Cookies, cache, and history stay isolated and temporary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在无痕窗口中显示此空间及其收藏和固定书签，Cookie、缓存与浏览历史仍保持完全隔离且临时。"
           }
         }
       }
@@ -5149,6 +5709,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "将标签页拖到此处\n添加到收藏夹"
+          }
+        }
+      }
+    },
+    "Drag tabs here": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag tabs here"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖放标签页到这里"
           }
         }
       }
@@ -5627,6 +6203,22 @@
         }
       }
     },
+    "Enter a Chrome Web Store URL or ID, Firefox Add-ons URL, or direct .crx / .xpi / .zip link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a Chrome Web Store URL or ID, Firefox Add-ons URL, or direct .crx / .xpi / .zip link."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入 Chrome 应用商店链接或扩展 ID、Firefox 附加组件链接，或 .crx / .xpi / .zip 直链。"
+          }
+        }
+      }
+    },
     "Enter a subscription URL (Clash YAML / Base64 / share links) or choose a local config file.": {
       "localizations": {
         "en": {
@@ -5989,6 +6581,70 @@
         }
       }
     },
+    "Extension Options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extension Options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展选项"
+          }
+        }
+      }
+    },
+    "Extension is not loaded.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extension is not loaded."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展尚未加载。"
+          }
+        }
+      }
+    },
+    "Extensions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展"
+          }
+        }
+      }
+    },
+    "Extensions are isolated per Space and start disabled after installation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extensions are isolated per Space and start disabled after installation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展按空间相互隔离，安装后默认处于关闭状态。"
+          }
+        }
+      }
+    },
     "Failed": {
       "localizations": {
         "en": {
@@ -6021,6 +6677,22 @@
         }
       }
     },
+    "Failed to download extension: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to download extension: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载扩展失败：%@"
+          }
+        }
+      }
+    },
     "Failed to load appcast: %@": {
       "localizations": {
         "en": {
@@ -6033,6 +6705,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "加载更新源失败：%@"
+          }
+        }
+      }
+    },
+    "Failed to load userscript: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to load userscript: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载用户脚本失败：%@"
+          }
+        }
+      }
+    },
+    "Failed to unpack extension package: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to unpack extension package: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解压扩展包失败：%@"
           }
         }
       }
@@ -6226,6 +6930,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "网站最终看到的出口 IP 节点"
+          }
+        }
+      }
+    },
+    "Find": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找"
           }
         }
       }
@@ -6438,6 +7158,22 @@
         }
       }
     },
+    "Format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "格式"
+          }
+        }
+      }
+    },
     "Forward": {
       "localizations": {
         "en": {
@@ -6450,6 +7186,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "前进"
+          }
+        }
+      }
+    },
+    "Freezes faster and trims background tabs earlier to minimize total RAM usage.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freezes faster and trims background tabs earlier to minimize total RAM usage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更快冻结后台标签并更早回收闲置页面，优先降低总内存占用。"
+          }
+        }
+      }
+    },
+    "Freezes idle tabs at 0% CPU for instant switching; unloads only under memory pressure.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freezes idle tabs at 0% CPU for instant switching; unloads only under memory pressure."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "闲置标签自动以 0% CPU 深度冻结，切换秒恢复不刷新；仅在内存压力时才卸载。"
+          }
+        }
+      }
+    },
+    "From Installed Browsers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From Installed Browsers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从已安装浏览器导入"
+          }
+        }
+      }
+    },
+    "From Installed Browsers...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From Installed Browsers..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从已安装浏览器导入..."
           }
         }
       }
@@ -6872,6 +7672,22 @@
         }
       }
     },
+    "Hosts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hosts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站范围"
+          }
+        }
+      }
+    },
     "Import": {
       "localizations": {
         "en": {
@@ -6932,6 +7748,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入书签文件"
+          }
+        }
+      }
+    },
+    "Import Bookmarks HTML...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Bookmarks HTML..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入书签 HTML..."
           }
         }
       }
@@ -7064,6 +7896,54 @@
         }
       }
     },
+    "Import Local File": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Local File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择本地文件"
+          }
+        }
+      }
+    },
+    "Import Local File...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Local File..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择本地文件..."
+          }
+        }
+      }
+    },
+    "Import Package / Folder...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Package / Folder..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入安装包 / 文件夹..."
+          }
+        }
+      }
+    },
     "Import Passwords from CSV": {
       "localizations": {
         "en": {
@@ -7144,6 +8024,22 @@
         }
       }
     },
+    "Import a local .user.js file or fetch one from an http/https URL.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import a local .user.js file or fetch one from an http/https URL."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入本地 .user.js 文件，或通过 http/https 链接安装。"
+          }
+        }
+      }
+    },
     "Import a local .user.js file or fetch one from an http/https URL. Newly installed scripts start disabled in all Spaces.": {
       "localizations": {
         "en": {
@@ -7208,6 +8104,22 @@
         }
       }
     },
+    "Import failed: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import failed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入失败：%@"
+          }
+        }
+      }
+    },
     "Import from Arc, Chrome, Safari, or Firefox and choose how they land in Lino.": {
       "localizations": {
         "en": {
@@ -7236,6 +8148,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "从 CSV 导入…"
+          }
+        }
+      }
+    },
+    "Import from Installed Browsers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from Installed Browsers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从已安装浏览器导入"
           }
         }
       }
@@ -7332,6 +8260,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已导入 %lld 书签 · %lld 历史"
+          }
+        }
+      }
+    },
+    "Imported %lld folder(s), %lld bookmark(s)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %lld folder(s), %lld bookmark(s)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入 %lld 个文件夹、%lld 个书签"
           }
         }
       }
@@ -7640,6 +8584,22 @@
         }
       }
     },
+    "Install": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装"
+          }
+        }
+      }
+    },
     "Install (Disabled)": {
       "localizations": {
         "en": {
@@ -7668,6 +8628,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装 CLI 到 PATH"
+          }
+        }
+      }
+    },
+    "Install Chrome (.crx / Web Store), Firefox (.xpi / Add-ons), Safari (.appex / .app), or unpacked WebExtensions per Space. Newly installed extensions start disabled.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Chrome (.crx / Web Store), Firefox (.xpi / Add-ons), Safari (.appex / .app), or unpacked WebExtensions per Space. Newly installed extensions start disabled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按空间安装 Chrome（.crx / 应用商店）、Firefox（.xpi / 附加组件）、Safari（.appex / .app）或未打包扩展。新安装的扩展默认处于禁用状态。"
+          }
+        }
+      }
+    },
+    "Install Extension": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装扩展"
           }
         }
       }
@@ -7704,6 +8696,102 @@
         }
       }
     },
+    "Install Userscript?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Userscript?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装用户脚本？"
+          }
+        }
+      }
+    },
+    "Install a browser extension for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install a browser extension for %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为“%@”添加浏览器扩展"
+          }
+        }
+      }
+    },
+    "Install a browser extension for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install a browser extension for %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为“%@”添加浏览器扩展。"
+          }
+        }
+      }
+    },
+    "Install detected userscript": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install detected userscript"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装检测到的用户脚本"
+          }
+        }
+      }
+    },
+    "Installed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装"
+          }
+        }
+      }
+    },
+    "Installed %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装 %@"
+          }
+        }
+      }
+    },
     "Installed %@ (disabled by default)": {
       "localizations": {
         "en": {
@@ -7716,6 +8804,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "已安装 %@（默认关闭）"
+          }
+        }
+      }
+    },
+    "Installed %@ (disabled)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed %@ (disabled)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装 %@（默认禁用）"
+          }
+        }
+      }
+    },
+    "Installed Extensions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed Extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装扩展"
           }
         }
       }
@@ -7780,6 +8900,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "UTF-8 编码无效"
+          }
+        }
+      }
+    },
+    "Invalid manifest.json: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid manifest.json: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "manifest.json 无效：%@"
           }
         }
       }
@@ -8120,6 +9256,38 @@
         }
       }
     },
+    "Keep More Tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep More Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多标签优先"
+          }
+        }
+      }
+    },
+    "Keep Site Active": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Site Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持此网站始终活跃"
+          }
+        }
+      }
+    },
     "Keep work and personal browsing separate — each Space supports its own cookies, built-in proxy, and fingerprint isolation.": {
       "localizations": {
         "en": {
@@ -8148,6 +9316,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "通过独立标签页、Cookie 与代理环境，将工作、生活与研究空间彻底隔离。"
+          }
+        }
+      }
+    },
+    "Keeping %@ active": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeping %@ active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %@ 设为始终活跃"
+          }
+        }
+      }
+    },
+    "Keeps as many tabs ready as possible; unloads only when macOS memory is critically tight.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps as many tabs ready as possible; unloads only when macOS memory is critically tight."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尽可能多地保留已加载标签页，仅在 macOS 内存严重吃紧时才卸载。"
           }
         }
       }
@@ -8536,6 +9736,38 @@
         }
       }
     },
+    "Load Chrome, Firefox, and Safari WebExtensions per Space with isolated storage and custom shortcuts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load Chrome, Firefox, and Safari WebExtensions per Space with isolated storage and custom shortcuts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按空间加载 Chrome、Firefox 与 Safari 扩展，支持隔离存储与自定义快捷键。"
+          }
+        }
+      }
+    },
+    "Load unpacked Safari / WebExtensions per Space with isolated storage and custom shortcuts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load unpacked Safari / WebExtensions per Space with isolated storage and custom shortcuts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按空间加载未打包的 Safari / WebExtension 扩展，支持隔离存储与自定义快捷键。"
+          }
+        }
+      }
+    },
     "Loading Emojis...": {
       "localizations": {
         "en": {
@@ -8622,6 +9854,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "锁定"
+          }
+        }
+      }
+    },
+    "Low Memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省内存"
           }
         }
       }
@@ -8770,6 +10018,22 @@
         }
       }
     },
+    "Manage Extensions...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Extensions..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理扩展..."
+          }
+        }
+      }
+    },
     "Manage Passwords": {
       "localizations": {
         "en": {
@@ -8798,6 +10062,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "管理 SOCKS5、HTTP、订阅节点、链式代理与不走代理列表。"
+          }
+        }
+      }
+    },
+    "Manage Userscripts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Userscripts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理用户脚本"
+          }
+        }
+      }
+    },
+    "Manage extensions for the selected Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage extensions for the selected Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理所选空间的扩展。"
           }
         }
       }
@@ -8962,6 +10258,22 @@
         }
       }
     },
+    "Memory mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内存模式"
+          }
+        }
+      }
+    },
     "Menu bar items update fully after restarting Lino.": {
       "localizations": {
         "en": {
@@ -9106,6 +10418,22 @@
         }
       }
     },
+    "Move to Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移至文件夹"
+          }
+        }
+      }
+    },
     "Move to Trash": {
       "localizations": {
         "en": {
@@ -9150,6 +10478,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "多路复用"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称"
           }
         }
       }
@@ -9346,6 +10690,22 @@
         }
       }
     },
+    "New Bookmark Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Bookmark Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建书签文件夹"
+          }
+        }
+      }
+    },
     "New Chain": {
       "localizations": {
         "en": {
@@ -9374,6 +10734,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建临时空间"
+          }
+        }
+      }
+    },
+    "New Folder or Import Bookmarks HTML": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder or Import Bookmarks HTML"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建文件夹或导入书签 HTML"
+          }
+        }
+      }
+    },
+    "New Folder...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建文件夹..."
           }
         }
       }
@@ -9582,6 +10974,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无前置跳板（直连）"
+          }
+        }
+      }
+    },
+    "No Spaces available.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Spaces available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可用空间。"
           }
         }
       }
@@ -9842,6 +11250,38 @@
         }
       }
     },
+    "No extensions installed in this Space yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No extensions installed in this Space yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此空间暂未安装任何扩展。"
+          }
+        }
+      }
+    },
+    "No extensions installed yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No extensions installed yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未安装任何扩展"
+          }
+        }
+      }
+    },
     "No importable data found in %@.": {
       "localizations": {
         "en": {
@@ -9874,12 +11314,44 @@
         }
       }
     },
+    "No installed Chrome, Firefox, or Safari extensions were found on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No installed Chrome, Firefox, or Safari extensions were found on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在此 Mac 上找到已安装的 Chrome、Firefox 或 Safari 扩展。"
+          }
+        }
+      }
+    },
     "No local passkeys saved in this Space yet.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "此 Space 尚未保存本机通行密钥。"
+          }
+        }
+      }
+    },
+    "No manifest.json found in the selected extension package (.crx, .xpi, .zip, .appex, .app) or folder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No manifest.json found in the selected extension package (.crx, .xpi, .zip, .appex, .app) or folder."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在所选扩展包（.crx、.xpi、.zip、.appex、.app）或文件夹中未找到 manifest.json。"
           }
         }
       }
@@ -10541,6 +12013,38 @@
         }
       }
     },
+    "Only install extensions from sources you trust. Newly installed extensions start disabled.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only install extensions from sources you trust. Newly installed extensions start disabled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅从可信来源安装扩展，新安装的扩展默认处于关闭状态。"
+          }
+        }
+      }
+    },
+    "Only install extensions from sources you trust. The extension will be installed disabled by default.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only install extensions from sources you trust. The extension will be installed disabled by default."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅从可信来源安装扩展。扩展安装后默认处于禁用状态。"
+          }
+        }
+      }
+    },
     "Open": {
       "localizations": {
         "en": {
@@ -10563,6 +12067,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开系统蓝牙设置"
+          }
+        }
+      }
+    },
+    "Open Popup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Popup"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开弹窗"
           }
         }
       }
@@ -10737,6 +12257,22 @@
         }
       }
     },
+    "Organize pinned tabs into a collapsible group.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organize pinned tabs into a collapsible group."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将固定标签页收纳到可折叠的文件夹中。"
+          }
+        }
+      }
+    },
     "Organizing %lld bookmarks...": {
       "localizations": {
         "en": {
@@ -10893,6 +12429,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "解析"
+          }
+        }
+      }
+    },
+    "Passkeys": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passkeys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通行密钥"
           }
         }
       }
@@ -11083,6 +12635,38 @@
         }
       }
     },
+    "Paste a Chrome or Firefox store link above, or import from an installed browser.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste a Chrome or Firefox store link above, or import from an installed browser."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴商店链接，或直接从已安装的浏览器中导入。"
+          }
+        }
+      }
+    },
+    "Paste a store link or import from another browser.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste a store link or import from another browser."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴商店链接安装，或直接从本机浏览器导入。"
+          }
+        }
+      }
+    },
     "Paste links, host:port:user:pass, YAML, or JSON": {
       "localizations": {
         "en": {
@@ -11241,6 +12825,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "每个 Space 的独立代理与浏览器指纹可随时在设置中配置"
+          }
+        }
+      }
+    },
+    "Permissions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permissions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权限"
           }
         }
       }
@@ -11533,6 +13133,22 @@
         }
       }
     },
+    "Powered by WebKit WKWebExtension. Open a new tab or reopen tabs after enabling the first extension in a Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Powered by WebKit WKWebExtension. Open a new tab or reopen tabs after enabling the first extension in a Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于 WebKit WKWebExtension。在空间中首次启用扩展后，请打开新标签页或重新打开标签页。"
+          }
+        }
+      }
+    },
     "Powered by embedded AdGuard filter lists compiled for WebKit in this space.": {
       "localizations": {
         "en": {
@@ -11635,6 +13251,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在为你准备空间与偏好设置…"
+          }
+        }
+      }
+    },
+    "Press shortcut...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press shortcut..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请按下快捷键..."
+          }
+        }
+      }
+    },
+    "Press shortcut…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press shortcut…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请按下快捷键…"
           }
         }
       }
@@ -12541,6 +14189,22 @@
         }
       }
     },
+    "Reinstall": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reinstall"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新安装"
+          }
+        }
+      }
+    },
     "Reinstall Lino Browser to restore the sing-box binary.": {
       "localizations": {
         "en": {
@@ -12553,6 +14217,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请重新安装 Lino 浏览器以恢复内置 sing-box 组件。"
+          }
+        }
+      }
+    },
+    "Reinstall Userscript?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reinstall Userscript?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新安装用户脚本？"
           }
         }
       }
@@ -12765,6 +14445,22 @@
         }
       }
     },
+    "Remove from Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移出文件夹"
+          }
+        }
+      }
+    },
     "Remove from Lino": {
       "localizations": {
         "en": {
@@ -12855,6 +14551,38 @@
         }
       }
     },
+    "Rename Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名文件夹"
+          }
+        }
+      }
+    },
+    "Rename Folder...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Folder..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名文件夹..."
+          }
+        }
+      }
+    },
     "Rename Subscription": {
       "localizations": {
         "en": {
@@ -12915,6 +14643,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "即使当前 Space 使用了代理节点，匹配以下地址的请求也会直接连接。"
+          }
+        }
+      }
+    },
+    "Required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必填"
           }
         }
       }
@@ -13096,6 +14840,22 @@
         }
       }
     },
+    "Review the source code below before installing. Userscripts have no access to saved passwords or passkeys, and never run in Private windows.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the source code below before installing. Userscripts have no access to saved passwords or passkeys, and never run in Private windows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装前请先审阅下方源代码。用户脚本无法访问已保存的密码或通行密钥，且绝不会在无痕窗口中运行。"
+          }
+        }
+      }
+    },
     "Right Side Tabs": {
       "localizations": {
         "en": {
@@ -13156,6 +14916,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "注入时机"
+          }
+        }
+      }
+    },
+    "Running in parallel with isolated tab leases.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running in parallel with isolated tab leases."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在通过独立标签页租约并行运行。"
           }
         }
       }
@@ -13638,6 +15414,22 @@
         }
       }
     },
+    "Scanning Chrome, Firefox, and Safari extensions...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanning Chrome, Firefox, and Safari extensions..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在扫描 Chrome、Firefox 与 Safari 扩展..."
+          }
+        }
+      }
+    },
     "Scanning browsers...": {
       "localizations": {
         "en": {
@@ -13798,6 +15590,22 @@
         }
       }
     },
+    "Search the web or enter URL...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search the web or enter URL..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索网页或输入网址..."
+          }
+        }
+      }
+    },
     "Search the web or enter url...": {
       "localizations": {
         "en": {
@@ -13904,6 +15712,38 @@
         }
       }
     },
+    "Select a Chrome (.crx), Firefox (.xpi), Safari (.appex / .app), .zip package, or unpacked WebExtension folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a Chrome (.crx), Firefox (.xpi), Safari (.appex / .app), .zip package, or unpacked WebExtension folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Chrome (.crx)、Firefox (.xpi)、Safari (.appex / .app)、.zip 扩展包或未打包扩展文件夹"
+          }
+        }
+      }
+    },
+    "Select a Chrome/Safari/Firefox exported bookmarks HTML file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a Chrome/Safari/Firefox exported bookmarks HTML file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择由 Chrome、Safari 或 Firefox 导出的书签 HTML 文件"
+          }
+        }
+      }
+    },
     "Select a Clash YAML, sing-box JSON, or proxy list file": {
       "localizations": {
         "en": {
@@ -13980,6 +15820,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择任意浏览器导出的 HTML 书签文件。"
+          }
+        }
+      }
+    },
+    "Select an extension already installed in Chrome, Firefox, or Safari on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select an extension already installed in Chrome, Firefox, or Safari on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择此 Mac 上已在 Chrome、Firefox 或 Safari 中安装的扩展。"
           }
         }
       }
@@ -14076,6 +15932,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务器地址"
+          }
+        }
+      }
+    },
+    "Service name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Service name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务名称"
           }
         }
       }
@@ -14384,6 +16256,38 @@
         }
       }
     },
+    "Show in Private Browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Private Browsing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在无痕模式中显示"
+          }
+        }
+      }
+    },
+    "Shows this space's favorites and pinned tabs in Private windows. Browsing history, cookies, and cache remain temporary and are not saved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows this space's favorites and pinned tabs in Private windows. Browsing history, cookies, and cache remain temporary and are not saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开无痕窗口时，可直接使用此空间的收藏夹和固定标签页；浏览记录、Cookie 和缓存仍不会保存。"
+          }
+        }
+      }
+    },
     "Sidebar Position": {
       "localizations": {
         "en": {
@@ -14594,6 +16498,22 @@
         }
       }
     },
+    "Sites in this list will never be frozen or unloaded in the background.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sites in this list will never be frozen or unloaded in the background."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列表中的网站在后台不会被冻结或卸载。"
+          }
+        }
+      }
+    },
     "Skip": {
       "localizations": {
         "en": {
@@ -14638,6 +16558,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "出错了"
+          }
+        }
+      }
+    },
+    "Source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源"
           }
         }
       }
@@ -15714,6 +17650,38 @@
         }
       }
     },
+    "This extension declares no keyboard shortcuts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extension declares no keyboard shortcuts."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此扩展未声明键盘快捷键。"
+          }
+        }
+      }
+    },
+    "This extension has no options page.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extension has no options page."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该扩展没有选项页。"
+          }
+        }
+      }
+    },
     "This page uses an insecure connection (http://), so other people on the network may be able to read the password. Do you still want to save the password for %@?": {
       "localizations": {
         "en": {
@@ -15758,6 +17726,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "此页面使用不安全的 http:// 连接。"
+          }
+        }
+      }
+    },
+    "This removes \"%@\" from this Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes \"%@\" from this Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这将从此空间中移除“%@”。"
+          }
+        }
+      }
+    },
+    "This webpage was reloaded repeatedly because it ran out of memory.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This webpage was reloaded repeatedly because it ran out of memory."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此网页因内存不足多次重新加载。"
           }
         }
       }
@@ -16484,6 +18484,22 @@
         }
       }
     },
+    "Update Userscript?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Userscript?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新用户脚本？"
+          }
+        }
+      }
+    },
     "Update available!": {
       "localizations": {
         "en": {
@@ -16560,6 +18576,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新名称和图标"
+          }
+        }
+      }
+    },
+    "Update the name of this bookmark folder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the name of this bookmark folder."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改此书签文件夹的名称。"
           }
         }
       }
@@ -16656,6 +18688,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在更新列表并编译 WebKit 规则"
+          }
+        }
+      }
+    },
+    "Upgrade macOS to 15.4+ to load Chrome, Firefox, and Safari WebExtensions in Lino.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrade macOS to 15.4+ to load Chrome, Firefox, and Safari WebExtensions in Lino."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请升级至 macOS 15.4+ 以在 Lino 中加载 Chrome、Firefox 和 Safari 扩展。"
           }
         }
       }
@@ -16808,6 +18856,22 @@
         }
       }
     },
+    "Use bookmarks in Private windows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use bookmarks in Private windows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在无痕窗口中使用此空间书签"
+          }
+        }
+      }
+    },
     "Use email from %@": {
       "localizations": {
         "en": {
@@ -16930,6 +18994,22 @@
         }
       }
     },
+    "Userscripts · On This Page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Userscripts · On This Page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户脚本 · 当前页面"
+          }
+        }
+      }
+    },
     "Valid JSON outbound (type: %@)": {
       "localizations": {
         "en": {
@@ -17038,6 +19118,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "提示：有 %lld 个 @require 依赖下载失败，已跳过。"
+          }
+        }
+      }
+    },
+    "Web Extensions (WKWebExtension) require macOS 15.4 or later.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Extensions (WKWebExtension) require macOS 15.4 or later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器扩展（WKWebExtension）需要 macOS 15.4 或更高版本。"
+          }
+        }
+      }
+    },
+    "Web Extensions require macOS 15.4 or later.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Extensions require macOS 15.4 or later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器扩展需要 macOS 15.4 或更高版本。"
+          }
+        }
+      }
+    },
+    "Web Extensions via WKWebExtension require macOS 15.4 or later.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Extensions via WKWebExtension require macOS 15.4 or later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 WKWebExtension 加载浏览器扩展需要 macOS 15.4 或更高版本。"
           }
         }
       }
@@ -17154,6 +19282,22 @@
         }
       }
     },
+    "Window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口"
+          }
+        }
+      }
+    },
     "Work": {
       "localizations": {
         "en": {
@@ -17166,6 +19310,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作"
+          }
+        }
+      }
+    },
+    "Workspace": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区"
           }
         }
       }
@@ -17378,6 +19538,38 @@
         }
       }
     },
+    "e.g. chatgpt.com or mail.google.com": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. chatgpt.com or mail.google.com"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如 chatgpt.com 或 mail.google.com"
+          }
+        }
+      }
+    },
+    "e.g., Work, Reading, Tools...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g., Work, Reading, Tools..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：工作、阅读、常用工具..."
+          }
+        }
+      }
+    },
     "e.g., ddg, duck": {
       "localizations": {
         "en": {
@@ -17486,6 +19678,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "localhost、127.0.0.1、私有网段与 *.local 始终直连。"
+          }
+        }
+      }
+    },
+    "macOS 15.4 Required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 15.4 Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要 macOS 15.4 或更高版本"
           }
         }
       }

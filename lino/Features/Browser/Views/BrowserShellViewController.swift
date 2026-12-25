@@ -87,6 +87,7 @@ final class BrowserShellViewController: NSViewController {
     private var cancellables: Set<AnyCancellable> = []
     private var lastAppliedFullscreen: Bool?
     private var lastStructuralSidebarState: (hidden: Bool, position: SidebarPosition)?
+    private var lastToolbarHidden: Bool?
     private var shieldInjectedTabIDs: Set<UUID> = []
     private var isProgrammaticSplitUpdate = false
     private var hasAppliedInitialSplitWidth = false
@@ -203,6 +204,9 @@ final class BrowserShellViewController: NSViewController {
         }
         contentPaneVC.onTransientOverlayVisibilityDidChange = { [weak self] in
             self?.ensureFileDropOverlayReady()
+        }
+        contentPaneVC.onActivePageDidSync = { [weak self] in
+            self?.syncBackgroundMediaViews()
         }
 
         configureSplitOrder(for: services.sidebarManager.sidebarPosition)
@@ -323,10 +327,15 @@ final class BrowserShellViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        lastToolbarHidden = services.toolbarManager.isToolbarHidden
         services.toolbarManager.objectWillChange
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
-                    self?.syncWindowOverlayVisibility()
+                    guard let self else { return }
+                    let hidden = self.services.toolbarManager.isToolbarHidden
+                    guard self.lastToolbarHidden != hidden else { return }
+                    self.lastToolbarHidden = hidden
+                    self.syncWindowOverlayVisibility()
                 }
             }
             .store(in: &cancellables)
@@ -405,6 +414,13 @@ final class BrowserShellViewController: NSViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] note in
                 self?.resyncSidebarMouseShieldAfterNavigation(for: note.object as? Tab)
+            }
+            .store(in: &cancellables)
+
+        services.tabManager.$popupTabChangeVersion
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncBackgroundMediaViews()
             }
             .store(in: &cancellables)
 
@@ -493,9 +509,6 @@ final class BrowserShellViewController: NSViewController {
         observedWindow = window
         services.window = window
         contentPaneVC.updateHostWindow(window)
-        sidebarHostingController.rootView = buildSidebarRoot()
-        windowOverlayHostingView.rootView = buildWindowOverlayRoot()
-        toastOverlayHostingView.rootView = buildToastOverlayRoot()
 
         guard let window else { return }
         if !window.acceptsMouseMovedEvents {
@@ -509,6 +522,14 @@ final class BrowserShellViewController: NSViewController {
                 historyManager: services.historyManager,
                 downloadManager: services.downloadManager
             )
+            if let activeSpaceID = services.tabManager.activeContainer?.id {
+                // Shift-left prewarm: warm Launcher history & Han pinyin caches off main actor
+                // shortly after first paint so the first Cmd+T / Cmd+L keystroke is instant.
+                let historyManager = services.historyManager
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    historyManager.prewarmCache(for: activeSpaceID)
+                }
+            }
         }
         if services.tabManager.activeTab == nil {
             BrowserEngine.shared.prewarmIfNeeded(spaceID: services.tabManager.activeContainer?.id)
@@ -701,17 +722,33 @@ final class BrowserShellViewController: NSViewController {
 
     private func syncBackgroundMediaViews() {
         let activeID = services.tabManager.activeTab?.id
-        let views = services.mediaController.visibleSessions.compactMap { session -> NSView? in
+        var seen: Set<ObjectIdentifier> = []
+        var views: [NSView] = []
+        for session in services.mediaController.visibleSessions {
             // Only keep actively playing background video tabs attached for cross-tab PiP;
             // paused video tabs stay detached so WebKit can suspend them cleanly.
-            guard session.hasVideo, session.isPlaying, session.tabID != activeID else { return nil }
-            return services.mediaController.contentView(for: session.tabID)
+            guard session.hasVideo, session.isPlaying, session.tabID != activeID,
+                  let view = services.mediaController.contentView(for: session.tabID)
+            else { continue }
+            if seen.insert(ObjectIdentifier(view)).inserted {
+                views.append(view)
+            }
+        }
+        // Keep opener tabs attached while a live popup (e.g. Google OAuth) is open so WebKit
+        // never suspends the opener before window.opener.postMessage / popup.closed completes.
+        for view in services.tabManager.activeOpenerContentViews(excluding: activeID) {
+            if seen.insert(ObjectIdentifier(view)).inserted {
+                views.append(view)
+            }
         }
         backgroundMediaHostView.sync(contentViews: views)
     }
 
     private func syncToastOverlayVisibility() {
-        toastOverlayHostingView.isHidden = ToastManager.shared.toasts.isEmpty
+        let shouldHide = ToastManager.shared.toasts.isEmpty
+        if toastOverlayHostingView.isHidden != shouldHide {
+            toastOverlayHostingView.isHidden = shouldHide
+        }
     }
 
     /// Overlay stays visible always; clicks pass through via hitTest. No dual path with WKWebView.
@@ -759,14 +796,24 @@ final class BrowserShellViewController: NSViewController {
             || hasMediaOverlay
 
         // Keep tiny native edge triggers active when collapsed so the full-window SwiftUI overlay stays hidden over WKWebView.
-        sidebarEdgeTriggerView.isHidden = !sidebarCollapsed || hasFloatingSidebarOpen
-        urlBarEdgeTriggerView.isHidden = !floatingURLBarEnabled || hasFloatingURLBarOpen
-        layoutEdgeTriggers()
+        let hideSidebarTrigger = !sidebarCollapsed || hasFloatingSidebarOpen
+        if sidebarEdgeTriggerView.isHidden != hideSidebarTrigger {
+            sidebarEdgeTriggerView.isHidden = hideSidebarTrigger
+        }
+        let hideURLBarTrigger = !floatingURLBarEnabled || hasFloatingURLBarOpen
+        if urlBarEdgeTriggerView.isHidden != hideURLBarTrigger {
+            urlBarEdgeTriggerView.isHidden = hideURLBarTrigger
+        }
+        if !hideSidebarTrigger || !hideURLBarTrigger {
+            layoutEdgeTriggers()
+        }
 
         overlayHideWorkItem?.cancel()
         overlayHideWorkItem = nil
         if needsOverlay {
-            windowOverlayHostingView.isHidden = false
+            if windowOverlayHostingView.isHidden {
+                windowOverlayHostingView.isHidden = false
+            }
         } else if !windowOverlayHostingView.isHidden {
             let workItem = DispatchWorkItem { [weak self] in
                 self?.windowOverlayHostingView.isHidden = true
@@ -1007,7 +1054,6 @@ private struct WindowOverlaysSwiftUIView: View {
     @EnvironmentObject private var tabManager: TabManager
     @EnvironmentObject private var sidebarManager: SidebarManager
     @EnvironmentObject private var toolbarManager: ToolbarManager
-    @EnvironmentObject private var downloadManager: DownloadManager
     @EnvironmentObject private var dialogManager: DialogManager
 
     var body: some View {

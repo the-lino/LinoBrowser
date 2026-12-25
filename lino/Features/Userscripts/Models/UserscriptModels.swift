@@ -93,10 +93,74 @@ struct UserscriptRecord: Codable, Identifiable, Equatable, Sendable {
     var installedAt: Date
     var updatedAt: Date
     var metadata: UserscriptMetadata
-    var enabledSpaceIDs: Set<UUID>
+    var disabledSpaceIDs: Set<UUID>
+    /// Preserves v1.5.0 opt-in `enabledSpaceIDs` until `UserscriptStore.migrateLegacySpaceEnablementIfNeeded` converts it.
+    var legacyEnabledSpaceIDs: Set<UUID>?
+
+    init(
+        id: UUID,
+        sourceFileName: String,
+        sourceURL: String?,
+        installedAt: Date,
+        updatedAt: Date,
+        metadata: UserscriptMetadata,
+        disabledSpaceIDs: Set<UUID> = [],
+        legacyEnabledSpaceIDs: Set<UUID>? = nil
+    ) {
+        self.id = id
+        self.sourceFileName = sourceFileName
+        self.sourceURL = sourceURL
+        self.installedAt = installedAt
+        self.updatedAt = updatedAt
+        self.metadata = metadata
+        self.disabledSpaceIDs = disabledSpaceIDs
+        self.legacyEnabledSpaceIDs = legacyEnabledSpaceIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sourceFileName, sourceURL, installedAt, updatedAt, metadata, disabledSpaceIDs, enabledSpaceIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        sourceFileName = try container.decode(String.self, forKey: .sourceFileName)
+        sourceURL = try container.decodeIfPresent(String.self, forKey: .sourceURL)
+        installedAt = try container.decode(Date.self, forKey: .installedAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        metadata = try container.decode(UserscriptMetadata.self, forKey: .metadata)
+        if let decodedDisabled = try container.decodeIfPresent(Set<UUID>.self, forKey: .disabledSpaceIDs) {
+            disabledSpaceIDs = decodedDisabled
+            legacyEnabledSpaceIDs = nil
+        } else if let legacyEnabled = try container.decodeIfPresent(Set<UUID>.self, forKey: .enabledSpaceIDs) {
+            disabledSpaceIDs = []
+            legacyEnabledSpaceIDs = legacyEnabled
+        } else {
+            disabledSpaceIDs = []
+            legacyEnabledSpaceIDs = nil
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(sourceFileName, forKey: .sourceFileName)
+        try container.encodeIfPresent(sourceURL, forKey: .sourceURL)
+        try container.encode(installedAt, forKey: .installedAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(metadata, forKey: .metadata)
+        if let legacyEnabledSpaceIDs {
+            try container.encode(legacyEnabledSpaceIDs, forKey: .enabledSpaceIDs)
+        } else {
+            try container.encode(disabledSpaceIDs, forKey: .disabledSpaceIDs)
+        }
+    }
 
     func isEnabled(in spaceID: UUID) -> Bool {
-        enabledSpaceIDs.contains(spaceID)
+        if let legacyEnabledSpaceIDs {
+            return legacyEnabledSpaceIDs.contains(spaceID)
+        }
+        return !disabledSpaceIDs.contains(spaceID)
     }
 }
 
@@ -108,6 +172,23 @@ struct UserscriptInstallDraft: Identifiable, Sendable {
     let metadata: UserscriptMetadata
     let prefetchedRequires: [String: String]
     let failedRequires: [String]
+}
+
+struct PendingUserscriptInstallState: Identifiable, Sendable {
+    let id = UUID()
+    let draft: UserscriptInstallDraft
+    let sourceHost: String
+    let detectedURL: URL
+    let existingRecordID: UUID?
+    let existingVersion: String?
+
+    var isUpdate: Bool {
+        existingRecordID != nil && existingVersion != draft.metadata.version
+    }
+
+    var isReinstall: Bool {
+        existingRecordID != nil && existingVersion == draft.metadata.version
+    }
 }
 
 struct UserscriptMenuCommand: Identifiable, Equatable, Sendable {

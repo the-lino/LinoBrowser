@@ -15,6 +15,11 @@ struct LauncherBookmarksAndPinyinTests {
         let ascii = PinyinSearchIndex.keys(for: "GitHub Issues")
         #expect(ascii.isEmpty)
 
+        // Non-Han Unicode (em-dash, middot, emoji) must skip ICU transform too
+        let nonHan = PinyinSearchIndex.keys(for: "Lino — Native macOS · 🚀")
+        #expect(nonHan.isEmpty)
+        #expect(!PinyinSearchIndex.matches(text: "知乎", token: "zh.com"))
+
         let zhihu = PinyinSearchIndex.keys(for: "知乎 - 有问题，就会有答案")
         #expect(zhihu.initials.hasPrefix("zh"))
         #expect(zhihu.full.hasPrefix("zhihu"))
@@ -136,7 +141,7 @@ struct LauncherBookmarksAndPinyinTests {
         #expect(vm.suggestions.contains { $0.section == .search })
     }
 
-    @Test @MainActor func nonEmptyQueryMatchesPinyinAndGroupsBookmarksBeforeHistoryAndSearch() async throws {
+    @Test @MainActor func nonEmptyQueryMatchesPinyinAndBlendsSearchNearTop() async throws {
         let (modelContainer, modelContext) = try makeInMemoryModelStack()
         let space = TabContainer(name: "Main", emoji: "🚀")
         modelContext.insert(space)
@@ -188,10 +193,11 @@ struct LauncherBookmarksAndPinyinTests {
             onSubmit: { _ in }
         )
 
+        // Case 1: "zh" triggers inline host completion to zhihu.com bookmark (Row 0),
+        // with default Search immediately at Row 1 instead of buried below history.
         vm.currentText = "zh"
         vm.searchHandler("zh")
 
-        // Wait briefly for localSearchTask (HistoryStoreActor) to complete.
         for _ in 0..<40 {
             if vm.suggestions.contains(where: { $0.type == .bookmark }) {
                 break
@@ -199,17 +205,35 @@ struct LauncherBookmarksAndPinyinTests {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
 
-        let bookmarkIdx = vm.suggestions.firstIndex { $0.section == .bookmarks }
-        let historyIdx = vm.suggestions.firstIndex { $0.section == .history }
-        let searchIdx = vm.suggestions.firstIndex { $0.section == .search }
-
-        let bIdx = try #require(bookmarkIdx)
-        let sIdx = try #require(searchIdx)
-        #expect(vm.suggestions[bIdx].title.contains("知乎"))
-        #expect(bIdx < sIdx)
-        if let hIdx = historyIdx {
-            #expect(bIdx < hIdx)
-            #expect(hIdx < sIdx)
+        let bookmarkIdx = try #require(vm.suggestions.firstIndex { $0.type == .bookmark })
+        let searchIdx = try #require(vm.suggestions.firstIndex { $0.type == .suggestedQuery })
+        #expect(bookmarkIdx == 0)
+        #expect(vm.suggestions[bookmarkIdx].title.contains("知乎"))
+        #expect(searchIdx == 1)
+        if let historyIdx = vm.suggestions.firstIndex(where: { $0.url == zhuanlanURL }) {
+            #expect(searchIdx < historyIdx)
         }
+
+        // Case 2: Non-URL search query ("技术") always puts default Search at Row 0 so Enter searches.
+        vm.currentText = "技术"
+        vm.searchHandler("技术")
+        for _ in 0..<40 {
+            if vm.suggestions.first?.title.hasPrefix("技术") == true {
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(vm.suggestions.first?.type == .suggestedQuery)
+        #expect(vm.suggestions.contains(where: { $0.url == zhuanlanURL }))
+
+        // Case 3: Hover focus must not bump keyboardScrollRevision, while keyboard navigation must.
+        let initialRev = vm.focusState.keyboardScrollRevision
+        if let second = vm.suggestions.dropFirst().first {
+            vm.focusSuggestionFromHover(second.id)
+            #expect(vm.focusedElement == second.id)
+            #expect(vm.focusState.keyboardScrollRevision == initialRev)
+        }
+        vm.moveFocusedElement(.down)
+        #expect(vm.focusState.keyboardScrollRevision == initialRev + 1)
     }
 }

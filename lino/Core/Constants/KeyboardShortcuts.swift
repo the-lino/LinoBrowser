@@ -273,6 +273,29 @@ enum KeyboardShortcuts {
         )
     }
 
+    // MARK: - Clear Data
+
+    enum ClearData {
+        static let clearCache = KeyboardShortcutDefinition(
+            id: "clearData.clearCache",
+            name: "Clear Cache",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .init("e"), modifiers: [.command, .option, .shift])
+        )
+        static let clearCookies = KeyboardShortcutDefinition(
+            id: "clearData.clearCookies",
+            name: "Clear Cookies",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .init("k"), modifiers: [.command, .option, .shift])
+        )
+        static let clearHistory = KeyboardShortcutDefinition(
+            id: "clearData.clearHistory",
+            name: "Clear History",
+            category: "Clear Data",
+            defaultChord: KeyChord(keyEquivalent: .delete, modifiers: [.command, .shift])
+        )
+    }
+
     // MARK: - App
 
     enum App {
@@ -337,14 +360,38 @@ enum KeyboardShortcuts {
         // Developer
         Developer.toggleDevTools, Developer.reloadIgnoringCache,
 
+        // Clear Data
+        ClearData.clearCache, ClearData.clearCookies, ClearData.clearHistory,
+
         // App
         App.quit, App.hide, App.preferences, App.toggleSidebar, App.toggleToolbar
     ]
 
-    /// Get shortcuts grouped by category for settings display
+    private static let categoryOrder: [String] = [
+        "Tabs",
+        "Navigation",
+        "Address",
+        "Window",
+        "Edit",
+        "History",
+        "Clear Data",
+        "Zoom",
+        "Developer",
+        "App"
+    ]
+
+    /// Get shortcuts grouped by category for settings display in logical browser order
     static var itemsByCategory: [(category: String, items: [KeyboardShortcutDefinition])] {
-        Dictionary(grouping: allShortcuts, by: \.category)
+        let grouped = Dictionary(grouping: allShortcuts, by: \.category)
+        return grouped
             .map { (category: $0.key, items: $0.value) }
-            .sorted { $0.category.caseInsensitiveCompare($1.category) == .orderedAscending }
+            .sorted { lhs, rhs in
+                let leftIndex = categoryOrder.firstIndex(of: lhs.category) ?? Int.max
+                let rightIndex = categoryOrder.firstIndex(of: rhs.category) ?? Int.max
+                if leftIndex != rightIndex {
+                    return leftIndex < rightIndex
+                }
+                return lhs.category.caseInsensitiveCompare(rhs.category) == .orderedAscending
+            }
     }
 }

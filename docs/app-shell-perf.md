@@ -1,0 +1,108 @@
+# App-shell, SwiftUI & main-process performance
+
+Load this when changing: `LinoApp` / `LinoRoot`, `BrowserShellViewController` / `BrowserContentPaneViewController`, `SidebarView` / `URLBar` / `TabItem`, `TabManager` / `Tab`, `HistoryManager`, `LauncherSuggestionRanker` / `SearchEngineService`, `LocalizationManager` / `Theme` / `Color+Hex` / `Utils` / `AppSupportMigrator`, or favicon decoding.
+
+For `WKWebView` / content-process / AdBlock / autofill / multi-tab memory invariants, see [webkit-content-perf.md](webkit-content-perf.md).
+
+## Invariants (keep these working)
+
+### 1. Zero-allocation UI primitives (`L10n`, `Theme`, `Color(hex:)`, `isValidURL`, `AppSupportMigrator`)
+
+**Why:** SwiftUI re-evaluates views frequently; per-call `String(localized:)` catalog lookups (`~0.83 ms` each), `Scanner` hex parsing, `NSRegularExpression`, or `FileManager.fileExists` syscalls in render helpers turn routine clicks/scrolling into multi-millisecond main-thread stalls.
+
+Keep:
+
+- **`L10n` memory cache** (`LocalizationManager.swift`): keep the fast-path `defaultLocaleCache[key]` (no `Locale.identifier` bridging or composite string allocation on the active locale) and `explicitLocaleCache[localeID][key]` bucket; invalidate on `LocalizationManager.language` change and `NSLocale.currentLocaleDidChangeNotification`. Never call `LocalizationManager.shared` while holding `L10n.cacheLock` (avoids static-init re-entrant deadlock).
+- **Precomputed `Theme.light` / `Theme.dark`** (`Theme.swift`): all palette colors are stored `let` properties built once per appearance; never turn them back into computed `Color(hex:)` getters.
+- **Zero-alloc `Color(hex:)` & `isValidURL`** (`Color+Hex.swift`, `Utils.swift`): keep byte-level UTF-8 parsing (no `NSScanner` / `NSRegularExpression` in hot paths) and rounded `toHex` channel conversion.
+- **Process-cached `AppSupportMigrator.migrateIfNeeded()`** (`AppSupportMigrator.swift`): cache the default `FileManager.default` directory result once per process instead of repeating `stat`/`createDirectory`.
+- **Shared indexed `SearchEngineService`** (`SearchEngineService.swift`): reuse `SearchEngineService.shared` (or its static `sharedEngineCache` with O(1) `byName` / `byAlias` maps) and keep `googleSuggestions` static so cached `SearchEngine` entries never retain a service instance.
+
+### 2. Window-first launch & shift-left prewarming
+
+**Why:** Blocking `applicationDidFinishLaunching` on disk/rule-list prewarms delays first-window paint, and lazy-loading SQLite history on the first Launcher keystroke causes a ~140 ms stall.
+
+Keep:
+
+- **Present initial window first** (`LinoApp.swift`): call `presentInitialWindowIfNeeded()` before `FaviconService.shared.prewarmDiskFilenameCache()`, `AgentBridgeServer.shared.startIfEnabled()`, and `DispatchQueue.main.async { AdBlockEngine.shared.prewarm() }`.
+- **Background history & pinyin prewarm** (`HistoryManager.swift`, `BrowserShellViewController.swift`, `TabManager.swift`): call `historyManager.prewarmCache(for: spaceID)` shortly after window attachment (0.6s) and on Space switches (`activateContainer`), so `HistoryStoreActor` loads the recent cache and warms Han pinyin keys off the main actor before the first `Cmd+T`/`Cmd+L` keystroke.
+
+### 3. Never rebuild `NSHostingView.rootView` on window attach or corner-radius changes
+
+**Why:** Reassigning `rootView` on `sidebarHostingController`, `windowOverlayHostingView`, `toastOverlayHostingView`, `homeHostingView`, or `urlBarHostingView` tears down and recreates entire SwiftUI view trees and `@State` during window startup and fullscreen transitions.
+
+Keep:
+
+- **`WindowHostBox` in `WindowServicesHost`** (`LinoRoot.swift`): propagate `window` changes via `WindowEnvironmentBridge` in place; `BrowserShellViewController.handleWindowChange` and `BrowserContentPaneViewController.updateHostWindow` must not reassign hosted `rootView`s.
+- **Shared `cornerRadiusBox`** (`BrowserContentPaneViewController.swift`, `HomeView.swift`): update `cornerRadiusBox.radius` in place and guard `syncChromeLayoutAndCorners()` against unchanged `(isFullscreen, isSidebarHidden, sidebarPosition, isToolbarHidden)` tuples so `showFullURL` or unrelated ticks never relayout the pane.
+- **`PassThroughHostingView` hidden short-circuit** (`BrowserContentPaneViewController.swift`): skip `refreshOverlayRegions()` DFS walks while `isHidden == true` (run once on unhide), and use `NSStringFromClass(type(of: view))` instead of `String(describing:)` in `hitTest`.
+
+### 4. Isolate high-churn SwiftUI publishers from container views
+
+**Why:** Subscribing a top-level view like `SidebarView` or `WindowOverlaysSwiftUIView` to broad `@EnvironmentObject`s (`AppState`, `TabManager`, `MediaController`, `DownloadManager`) invalidates the whole sidebar / `NSPageView` on every Launcher toggle, URL-bar edit, 1 Hz media tick, or tab switch.
+
+Keep:
+
+- **Scoped sidebar subscriptions** (`SidebarView.swift`): production windows use `IsolatedSidebarContentView`, subscribing only to `tabManager.$activeContainer.map(\.?.id).removeDuplicates()` and `downloadManager.$isShowingDownloadsHistory.removeDuplicates()`. Keep `SidebarTopChromeSlot` (isolated `$isFullscreen`) and `SidebarDockedMediaContainer` (isolated `MediaController`) as leaf slots, and keep `StandaloneSidebarContentView` only as the fallback when `windowServices == nil` (unit tests/previews).
+- **No unused `@EnvironmentObject`s** on overlay/shell containers (e.g. `WindowOverlaysSwiftUIView` omits `DownloadManager`, `BrowserShellViewController` filters `toolbarManager` changes to `isToolbarHidden`).
+- **Cached tab luminance** (`Tab.swift`, `URLBar.swift`): compute `Tab.isDarkBackgroundColor` when `backgroundColor` changes instead of converting `NSColor.usingColorSpace(.sRGB)` inside `URLBar.body`.
+
+### 5. Non-blocking `TabManager` mutations & O(N) tab selection
+
+**Why:** Calling synchronous `modelContext.save()` on every `Cmd+W` / pin / fav / reorder stalls the main thread on SQLite fsyncs; assigning `self.activeTab = activeTab` on background tab close broadcasts a spurious `TabManager.objectWillChange` to every observer.
+
+Keep:
+
+- **Coalesced SwiftData saves** (`TabManager.swift`): routine tab mutations (`closeTab`, `togglePinTab`, `toggleFavTab`, `moveTabToContainer`, `reorderTabs`, `switchSections`, `restoreLastTab`) use `scheduleDeferredSave()`; `teardownAllLiveWebViews()` flushes synchronously on app termination.
+- **Immediate in-memory relationship sync on `closeTab`**: remove the closed normal tab from `tab.container.tabs` right before `modelContext.delete(tab)` so immediate reads (`container.tabs.count`) stay consistent without waiting for deferred save or calling `processPendingChanges()`.
+- **No spurious `@Published` self-assignment**: never assign `self.activeTab = activeTab` when closing a non-active tab.
+- **Avoid full sorts and redundant fetches**: keep `recentTabs` as O(N·K) partial top-K selection, use single-pass `max(by:)` for most-recent tab lookup, and read `cachedContainers ?? fetchContainers()` on hot paths (`restoreLastTab`, `activateTab(id:)`, `refreshAllPrivacySettings`, `fetchContainer(id:)`).
+
+### 6. Off-main-thread `ImageIO` favicon thumbnails
+
+**Why:** Decoding full-resolution (up to 512×512) site icons via `NSImage(contentsOfFile:)` defers decompression to CoreAnimation on the main thread during sidebar/launcher scroll and wastes ~1 MB of decoded bitmap RAM per icon.
+
+Keep:
+
+- **`LocalFavIconCache.decodeThumbnail(at:maxPixelSize: 40)`** (`TabItem.swift`): decode off the main thread with `kCGImageSourceShouldCacheImmediately: true` (direct decode when source is already `<= 40px`, `CGImageSourceCreateThumbnailAtIndex` downscale otherwise) and store exact `bytesPerRow * height` cost in `LocalFavIconCache.shared`.
+
+### 7. Zero-copy Launcher history & Han pinyin search
+
+**Why:** Copying a 16k-entry Swift dictionary (COW) or invoking Unicode grapheme `String.contains` / `URLComponents` across 5,000 history rows on every keystroke adds tens of milliseconds of latency.
+
+Keep:
+
+- **Precomputed `HistoryMatch` flags** (`HistoryManager.swift`): compute `hasQuery`, `hasHanTitle`, `isRedirectOrJunk`, and `isSearchResultsPage` once on `HistoryMatch` init, not inside search/scoring loops.
+- **Single-lock `PinyinSearchIndex.withCacheRead` + `prewarmBatch`** (`LauncherSuggestionRanker.swift`): read the cache dictionary under one lock acquisition without copying it; warm cold Han titles in batches outside the lock.
+- **UTF-8 ASCII fast paths** (`LauncherSuggestionRanker.swift`): use `utf8BytesContains` / `utf8BytesHasPrefix` for ASCII tokens and skip `URLComponents` in `canonicalURLKey` / deduplication when `url.query` is empty.
+
+## Known traps
+
+- **`SettingsStore.shared` off-main-actor writes during tests:** `SettingsStore` is observed by SwiftUI views (`OnboardingViewModel`, settings panes); writing to it from non-`@MainActor` background tests after an onboarding view has mounted can trigger SwiftUI background-publish assertions. Keep `SettingsStore` mutations on `@MainActor` in UI/test code.
+- **Memory-policy boundary:** Do not alter `TabMemoryPolicy`, 3-state freezing (`PageFreezeState`), `SystemMemorySnapshot`, `TabMemoryMode`, or `alwaysActiveDomains` while optimizing app-shell code — those invariants live in [webkit-content-perf.md](webkit-content-perf.md).
+
+## Verification before landing
+
+1. Run `BrowserPageHostViewTests` (includes both `measureGlobalBrowserSmoothnessBaseline()` and `measureGlobalAppSmoothnessBenchmarks()`):
+   - `bg_tab_close_broadcasts == 0`
+   - `favicon_50_decoded_kb < 1024`
+   - `l10n_warm_5000_ms` stays single-digit ms (regression toward `> 100 ms` means `L10n` cache broke)
+   - `prewarmed_first_history_search_ms` stays `< 20 ms` (regression toward `> 100 ms` means prewarm/UTF-8 path broke)
+   - `close_40_disk_tabs_ms` stays `< 15 ms` (regression toward `> 30 ms` means sync `modelContext.save()` crept back)
+2. Run `LinoTests`, `LocalizationTests`, `LauncherAutocompleteTests`, and `LauncherBookmarksAndPinyinTests`.
+
+## Baseline metrics (Debug, Dec 2026)
+
+| Benchmark (`measureGlobalAppSmoothnessBenchmarks`) | Before | After |
+| --- | ---: | ---: |
+| `l10n_5000_ms` / `l10n_warm_5000_ms` | 4125.9 ms | 12.2 ms / 5.0 ms |
+| `prewarmed_first_history_search_ms` (1,500 SQLite rows) | 140.2 ms | 7.9 ms |
+| `history_search_5000_ms` (5 queries × 5,000 rows) | 136.4 ms | 77.3 ms |
+| `close_40_disk_tabs_ms` | 37.6 ms | 5.6 ms |
+| `bg_tab_close_broadcasts` | 1 | 0 |
+| `theme_10000_ms` | 35.1 ms | 4.7 ms |
+| `migrator_1000_ms` | 10.4 ms | 0.3 ms |
+| `search_engine_500_ms` | 10.4 ms | 2.1 ms |
+| `is_valid_url_5000_ms` | 9.8 ms | 4.7 ms |
+| `color_hex_5000_ms` | 3.7 ms | 2.0 ms |
+| `favicon_50_decoded_kb` (50 × 512px PNGs) | 51,200 KB | 312 KB |

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ImageIO
 import SwiftUI
 
 enum LocalFavIconCache {
@@ -9,6 +10,48 @@ enum LocalFavIconCache {
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+
+    /// Decodes and downscales a disk favicon to Retina sidebar/launcher dimensions off the main thread
+    /// with `ShouldCacheImmediately` so CoreAnimation never stalls the main thread decoding a 512px PNG on scroll.
+    static func decodeThumbnail(at url: URL, maxPixelSize: Int = 40) -> (image: NSImage, costBytes: Int)? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) {
+            // Fast path: most web favicons are already <= 64px; decode directly without Lanczos resampling.
+            var alreadySmall = false
+            if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let pw = props[kCGImagePropertyPixelWidth] as? Int,
+               let ph = props[kCGImagePropertyPixelHeight] as? Int,
+               pw > 0, ph > 0, max(pw, ph) <= maxPixelSize
+            {
+                alreadySmall = true
+            }
+            let cgImage: CGImage?
+            if alreadySmall {
+                let directOpts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+                cgImage = CGImageSourceCreateImageAtIndex(source, 0, directOpts as CFDictionary)
+            } else {
+                let thumbOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                ]
+                cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
+            }
+            if let cgImage, cgImage.width > 0, cgImage.height > 0 {
+                let cost = cgImage.bytesPerRow * cgImage.height
+                let image = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: CGFloat(cgImage.width) / 2.0, height: CGFloat(cgImage.height) / 2.0)
+                )
+                return (image, cost)
+            }
+        }
+        guard let fallback = NSImage(contentsOfFile: url.path) else { return nil }
+        let pxW = max(1, Int(fallback.size.width * 2))
+        let pxH = max(1, Int(fallback.size.height * 2))
+        return (fallback, pxW * pxH * 4)
+    }
 
     static let didUpdate = PassthroughSubject<URL, Never>()
 
@@ -130,19 +173,19 @@ struct LocalFavIcon: View {
             return
         }
 
-        // Loading may block briefly, so read off the main thread
+        // Loading and ImageIO thumbnail decoding happen off the main thread with eager bitmap decode.
         DispatchQueue.global(qos: .utility).async {
             guard FileManager.default.fileExists(atPath: localURL.path),
-                  let loadedImage = NSImage(contentsOfFile: localURL.path)
+                  let decoded = LocalFavIconCache.decodeThumbnail(at: localURL)
             else {
                 LocalFavIconCache.markMissing(localURL)
                 return
             }
-            LocalFavIconCache.shared.setObject(loadedImage, forKey: localURL as NSURL)
+            LocalFavIconCache.shared.setObject(decoded.image, forKey: localURL as NSURL, cost: decoded.costBytes)
             DispatchQueue.main.async {
                 guard self.faviconLocalFile == localURL else { return }
                 self.loadedURL = localURL
-                self.image = loadedImage
+                self.image = decoded.image
             }
         }
     }
@@ -208,6 +251,10 @@ struct TabItem: View, Equatable {
     let onClose: () -> Void
     let onDuplicate: () -> Void
     let onMoveToContainer: (TabContainer) -> Void
+    var pinnedFolders: [PinnedFolder] = []
+    var currentFolderID: UUID? = nil
+    var onMoveToFolder: ((UUID?) -> Void)? = nil
+    var onCreateFolderWithTab: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
@@ -236,7 +283,11 @@ struct TabItem: View, Equatable {
         onClose: @escaping () -> Void,
         onDuplicate: @escaping () -> Void,
         onMoveToContainer: @escaping (TabContainer) -> Void,
-        availableContainers: [TabContainer]
+        availableContainers: [TabContainer],
+        pinnedFolders: [PinnedFolder] = [],
+        currentFolderID: UUID? = nil,
+        onMoveToFolder: ((UUID?) -> Void)? = nil,
+        onCreateFolderWithTab: (() -> Void)? = nil
     ) {
         self.tab = tab
         self.isSelected = isSelected
@@ -251,6 +302,10 @@ struct TabItem: View, Equatable {
         self.onDuplicate = onDuplicate
         self.onMoveToContainer = onMoveToContainer
         self.availableContainers = availableContainers
+        self.pinnedFolders = pinnedFolders
+        self.currentFolderID = currentFolderID
+        self.onMoveToFolder = onMoveToFolder
+        self.onCreateFolderWithTab = onCreateFolderWithTab
         self.tabID = tab.id
         self.tabTitleText = tab.title
         self.tabFavicon = tab.favicon
@@ -274,6 +329,8 @@ struct TabItem: View, Equatable {
             && lhs.isDragging == rhs.isDragging
             && lhs.isAgentActive == rhs.isAgentActive
             && lhs.availableContainers.count == rhs.availableContainers.count
+            && lhs.pinnedFolders == rhs.pinnedFolders
+            && lhs.currentFolderID == rhs.currentFolderID
     }
 
     var body: some View {
@@ -292,6 +349,7 @@ struct TabItem: View, Equatable {
                 actionButton
             }
         }
+        .opacity((!tab.isWebViewReady && !isSelected && !isHovering && !isDragging) ? 0.65 : 1.0)
         .onAppear {
             if isSelected {
                 onRestoreActive()
@@ -395,6 +453,62 @@ struct TabItem: View, Equatable {
             Label("Duplicate Tab", systemImage: "doc.on.doc")
         }
         .disabled(!tab.isWebViewReady)
+
+        if tab.type == .pinned, let onMoveToFolder {
+            Menu {
+                ForEach(pinnedFolders) { folder in
+                    Button(action: { onMoveToFolder(folder.id) }) {
+                        if currentFolderID == folder.id {
+                            Label(folder.name, systemImage: "checkmark")
+                        } else {
+                            Label(folder.name, systemImage: "folder")
+                        }
+                    }
+                }
+                if currentFolderID != nil {
+                    if !pinnedFolders.isEmpty {
+                        Divider()
+                    }
+                    Button(action: { onMoveToFolder(nil) }) {
+                        Label("Remove from Folder", systemImage: "folder.badge.minus")
+                    }
+                }
+                if let onCreateFolderWithTab {
+                    if !pinnedFolders.isEmpty || currentFolderID != nil {
+                        Divider()
+                    }
+                    Button(action: onCreateFolderWithTab) {
+                        Label("New Folder...", systemImage: "folder.badge.plus")
+                    }
+                }
+            } label: {
+                Label("Move to Folder", systemImage: "folder")
+            }
+        }
+
+        if let host = SettingsStore.normalizedKeepAliveHost(from: tab.url) {
+            let isAlwaysActive = SettingsStore.shared.isAlwaysActiveDomain(for: tab.url)
+            Button {
+                let added = SettingsStore.shared.toggleAlwaysActiveDomain(for: tab.url)
+                if added {
+                    tab.browserPage?.resumePageIfNeeded()
+                    ToastManager.shared.show(
+                        L10n.format("Keeping %@ active", host),
+                        icon: .system("bolt.fill")
+                    )
+                } else {
+                    ToastManager.shared.show(
+                        L10n.format("Allowing %@ to sleep", host),
+                        icon: .system("moon.zzz")
+                    )
+                }
+            } label: {
+                Label(
+                    isAlwaysActive ? L10n.string("Allow Site to Sleep") : L10n.string("Keep Site Active"),
+                    systemImage: isAlwaysActive ? "moon.zzz" : "bolt.fill"
+                )
+            }
+        }
 
         Divider()
 
