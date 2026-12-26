@@ -553,6 +553,7 @@ class TabManager: ObservableObject {
         activateFallbackContainerIfNeeded(afterDeletingActiveContainer: wasActiveContainer)
 
         Task { @MainActor in
+            SettingsStore.shared.removeContainerFromOrder(containerId)
             try? PasswordManagerService.shared.deleteEntries(for: containerId)
             LinoPasskeyAuthenticator.shared.deletePasskeys(for: containerId)
 

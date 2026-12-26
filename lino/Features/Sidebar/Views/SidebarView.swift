@@ -107,7 +107,12 @@ private struct SidebarBodyView: View {
     @Environment(\.theme) private var theme
     @Environment(\.window) var window: NSWindow?
 
-    @Query(sort: \TabContainer.createdAt, order: .forward) var containers: [TabContainer]
+    @Query(sort: \TabContainer.createdAt, order: .forward) var rawContainers: [TabContainer]
+    @State private var spaceOrder: [UUID] = SettingsStore.shared.spaceOrder
+
+    private var containers: [TabContainer] {
+        SettingsStore.sortedContainers(rawContainers, order: spaceOrder)
+    }
 
     #if DEBUG && canImport(Inject)
     @ObserveInjection var inject
@@ -176,6 +181,11 @@ private struct SidebarBodyView: View {
                 return
             }
             openWindow(id: "settings")
+        }
+        .onReceive(SettingsStore.shared.$spaceOrder.removeDuplicates()) { nextOrder in
+            if spaceOrder != nextOrder {
+                spaceOrder = nextOrder
+            }
         }
         .enableInjectionIfDebug()
     }

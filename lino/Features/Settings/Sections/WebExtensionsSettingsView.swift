@@ -9,8 +9,13 @@ struct ExtensionsHubSettingsView: View {
     @EnvironmentObject private var toastManager: ToastManager
     @AppStorage(SettingsContentView.selectedExtensionsSubtabDefaultsKey)
     private var subtabRawValue: String = ExtensionsSettingsSubtab.extensions.rawValue
-    @Query(sort: \TabContainer.createdAt, order: .forward) private var containers: [TabContainer]
+    @Query(sort: \TabContainer.createdAt, order: .forward) private var rawContainers: [TabContainer]
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var selectedSpaceID: UUID?
+
+    private var containers: [TabContainer] {
+        settings.sortedContainers(rawContainers)
+    }
 
     private var selectedSubtab: ExtensionsSettingsSubtab {
         ExtensionsSettingsSubtab(rawValue: subtabRawValue) ?? .extensions
