@@ -696,25 +696,13 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
             return
         }
 
-        // Fallback for sites without `<meta name="theme-color">`: fire-and-forget JS header probe,
-        // deferred while scrolling so layout probes never land mid-scroll.
+        // Fallback for sites without `<meta name="theme-color">`: fire-and-forget on-demand JS header probe,
+        // deferred while scrolling so layout probes never land mid-scroll and zero theme JS ships on every load.
         page.performWhenNotScrolling { [weak self, weak page] in
             guard let self, let page, let tab = self.tab,
                   tab.maybeIsActive, !tab.colorUpdated, !page.isLoading
             else { return }
-            let postColorJS = """
-            (function(){
-                try {
-                    if (typeof window.__linoPostThemeColor === 'function') {
-                        window.__linoPostThemeColor();
-                    } else if (typeof window.__linoExtractThemeColor === 'function' && window.__linoBridge) {
-                        var c = window.__linoExtractThemeColor();
-                        if (c) window.__linoBridge.postMessage('themeColor', c);
-                    }
-                } catch (_) {}
-            })();
-            """
-            page.evaluateJavaScript(postColorJS, completion: nil)
+            page.evaluateJavaScript(LinoBrowserScripts.themeColorFallbackScript, completion: nil)
         }
     }
 

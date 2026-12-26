@@ -17,22 +17,20 @@ struct OnboardingRootView: View {
                 OnboardingInitializationView(viewModel: viewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity.combined(with: .scale(scale: 0.99)))
+            } else if viewModel.isCoverPage {
+                CoverStepView(onStart: {
+                    viewModel.goNext()
+                })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else {
                 VStack(spacing: 0) {
                     topChrome
                         .frame(height: 46)
 
-                    if viewModel.isCoverPage {
-                        CoverStepView(onStart: {
-                            viewModel.goNext()
-                        })
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                    } else {
-                        setupTwoBandView
-                            .transition(.opacity)
-                    }
+                    setupTwoBandView
                 }
+                .transition(.opacity)
             }
         }
         .frame(width: 920, height: 620)

@@ -176,6 +176,7 @@ final class BrowserShellViewController: NSViewController {
         backgroundEffectView.state = .followsWindowActiveState
 
         backgroundTintView.wantsLayer = true
+        backgroundTintView.layerContentsRedrawPolicy = .never
 
         sidebarHostingController = NSHostingController(rootView: buildSidebarRoot())
         sidebarHostingController.safeAreaRegions = []
@@ -229,8 +230,26 @@ final class BrowserShellViewController: NSViewController {
         sidebarEdgeTriggerView.onHoverEntered = { [weak self] in
             guard let self, self.services.sidebarManager.isSidebarHidden else { return }
             self.overlayState.isMouseOverSidebar = true
-            self.overlayState.showFloatingSidebar = true
-            self.syncWindowOverlayVisibility()
+            if !self.overlayState.isOverlayMounted {
+                // Mount host one tick before flipping `showFloatingSidebar` so SwiftUI runs its slide-in transition.
+                self.overlayState.isOverlayMounted = true
+                if self.windowOverlayHostingView.frame != self.view.bounds {
+                    self.windowOverlayHostingView.frame = self.view.bounds
+                }
+                self.windowOverlayHostingView.isHidden = false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    guard self.services.sidebarManager.isSidebarHidden, self.overlayState.isMouseOverSidebar else {
+                        self.syncWindowOverlayVisibility()
+                        return
+                    }
+                    self.overlayState.showFloatingSidebar = true
+                    self.syncWindowOverlayVisibility()
+                }
+            } else {
+                self.overlayState.showFloatingSidebar = true
+                self.syncWindowOverlayVisibility()
+            }
         }
 
         urlBarEdgeTriggerView.isHidden = true
@@ -240,8 +259,28 @@ final class BrowserShellViewController: NSViewController {
                   self.services.sidebarManager.sidebarPosition != .primary
             else { return }
             self.overlayState.isMouseOverURLBar = true
-            self.overlayState.showFloatingURLBar = true
-            self.syncWindowOverlayVisibility()
+            if !self.overlayState.isOverlayMounted {
+                self.overlayState.isOverlayMounted = true
+                if self.windowOverlayHostingView.frame != self.view.bounds {
+                    self.windowOverlayHostingView.frame = self.view.bounds
+                }
+                self.windowOverlayHostingView.isHidden = false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    guard self.services.toolbarManager.isToolbarHidden,
+                          self.services.sidebarManager.sidebarPosition != .primary,
+                          self.overlayState.isMouseOverURLBar
+                    else {
+                        self.syncWindowOverlayVisibility()
+                        return
+                    }
+                    self.overlayState.showFloatingURLBar = true
+                    self.syncWindowOverlayVisibility()
+                }
+            } else {
+                self.overlayState.showFloatingURLBar = true
+                self.syncWindowOverlayVisibility()
+            }
         }
 
         view.addSubview(backgroundEffectView)
@@ -398,6 +437,14 @@ final class BrowserShellViewController: NSViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in
                 self?.injectSidebarMouseShield(visible: visible)
+                self?.syncWindowOverlayVisibility()
+            }
+            .store(in: &cancellables)
+
+        overlayState.$isResizingFloatingSidebar
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
                 self?.syncWindowOverlayVisibility()
             }
             .store(in: &cancellables)
@@ -741,11 +788,17 @@ final class BrowserShellViewController: NSViewController {
                 views.append(view)
             }
         }
+        if !views.isEmpty, backgroundMediaHostView.frame != view.bounds {
+            backgroundMediaHostView.frame = view.bounds
+        }
         backgroundMediaHostView.sync(contentViews: views)
     }
 
     private func syncToastOverlayVisibility() {
         let shouldHide = ToastManager.shared.toasts.isEmpty
+        if !shouldHide, toastOverlayHostingView.frame != view.bounds {
+            toastOverlayHostingView.frame = view.bounds
+        }
         if toastOverlayHostingView.isHidden != shouldHide {
             toastOverlayHostingView.isHidden = shouldHide
         }
@@ -776,7 +829,7 @@ final class BrowserShellViewController: NSViewController {
         let hasDialogs = !services.dialogManager.dialogs.isEmpty
         let sidebarCollapsed = services.sidebarManager.isSidebarHidden
         let floatingURLBarEnabled = services.toolbarManager.isToolbarHidden && services.sidebarManager.sidebarPosition != .primary
-        let hasFloatingSidebarOpen = sidebarCollapsed && overlayState.showFloatingSidebar
+        let hasFloatingSidebarOpen = sidebarCollapsed && (overlayState.showFloatingSidebar || overlayState.isResizingFloatingSidebar)
         let hasFloatingURLBarOpen = floatingURLBarEnabled && overlayState.showFloatingURLBar
 
         let activeID = services.tabManager.activeTab?.id
@@ -811,12 +864,22 @@ final class BrowserShellViewController: NSViewController {
         overlayHideWorkItem?.cancel()
         overlayHideWorkItem = nil
         if needsOverlay {
+            if !overlayState.isOverlayMounted {
+                overlayState.isOverlayMounted = true
+            }
+            if windowOverlayHostingView.frame != view.bounds {
+                windowOverlayHostingView.frame = view.bounds
+            }
             if windowOverlayHostingView.isHidden {
                 windowOverlayHostingView.isHidden = false
             }
-        } else if !windowOverlayHostingView.isHidden {
+        } else if !windowOverlayHostingView.isHidden || overlayState.isOverlayMounted {
             let workItem = DispatchWorkItem { [weak self] in
-                self?.windowOverlayHostingView.isHidden = true
+                guard let self else { return }
+                self.windowOverlayHostingView.isHidden = true
+                if self.overlayState.isOverlayMounted {
+                    self.overlayState.isOverlayMounted = false
+                }
             }
             overlayHideWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
@@ -906,7 +969,7 @@ final class BrowserShellViewController: NSViewController {
         let needsOverlay = (services.appState.showLauncher && services.tabManager.activeTab != nil)
             || services.appState.isFloatingTabSwitchVisible
             || !services.dialogManager.dialogs.isEmpty
-            || (sidebarCollapsed && overlayState.showFloatingSidebar)
+            || (sidebarCollapsed && (overlayState.showFloatingSidebar || overlayState.isResizingFloatingSidebar))
             || (services.toolbarManager.isToolbarHidden
                 && services.sidebarManager.sidebarPosition != .primary
                 && overlayState.showFloatingURLBar)
@@ -920,6 +983,9 @@ final class BrowserShellViewController: NSViewController {
             }()
         if !needsOverlay {
             windowOverlayHostingView.isHidden = true
+            if overlayState.isOverlayMounted {
+                overlayState.isOverlayMounted = false
+            }
         }
     }
 
@@ -941,16 +1007,16 @@ final class BrowserShellViewController: NSViewController {
         if backgroundTintView.frame != bounds {
             backgroundTintView.frame = bounds
         }
-        if backgroundMediaHostView.frame != bounds {
+        if !backgroundMediaHostView.isHidden, backgroundMediaHostView.frame != bounds {
             backgroundMediaHostView.frame = bounds
         }
         if splitViewController.view.frame != bounds {
             splitViewController.view.frame = bounds
         }
-        if windowOverlayHostingView.frame != bounds {
+        if !windowOverlayHostingView.isHidden, windowOverlayHostingView.frame != bounds {
             windowOverlayHostingView.frame = bounds
         }
-        if toastOverlayHostingView.frame != bounds {
+        if !toastOverlayHostingView.isHidden, toastOverlayHostingView.frame != bounds {
             toastOverlayHostingView.frame = bounds
         }
         // Cover the web card only — never the sidebar — so chrome clicks cannot be eaten.
@@ -971,6 +1037,16 @@ final class BrowserShellViewController: NSViewController {
 private final class EdgeHoverTriggerNSView: NSView {
     var onHoverEntered: (() -> Void)?
     private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        layerContentsRedrawPolicy = .never
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -1024,8 +1100,10 @@ private final class ShellRootNSView: NSView {
 
 @MainActor
 private final class WindowOverlayUIState: ObservableObject {
+    @Published var isOverlayMounted = false
     @Published var showFloatingSidebar = false
     @Published var isMouseOverSidebar = false
+    @Published var isResizingFloatingSidebar = false
     @Published var showFloatingURLBar = false
     @Published var isMouseOverURLBar = false
 }
@@ -1045,9 +1123,23 @@ private struct ToastOverlaySwiftUIView: View {
 }
 
 /// Consolidated SwiftUI overlay layer for modal / floating / dialog / PiP chrome.
-/// Hidden (`isHidden = true`) at the AppKit level whenever none of these are active.
-/// Hosted in `PassThroughHostingView` so clear regions never block the sidebar / web content.
+/// Hidden (`isHidden = true`) and unmounted (`isOverlayMounted == false`) whenever idle so
+/// routine tab switches, media updates, and window resizes never invalidate an invisible overlay tree.
 private struct WindowOverlaysSwiftUIView: View {
+    @ObservedObject var overlayState: WindowOverlayUIState
+    let mediaLayoutState: MediaPiPLayoutState
+
+    var body: some View {
+        if overlayState.isOverlayMounted {
+            WindowOverlaysMountedContentView(
+                overlayState: overlayState,
+                mediaLayoutState: mediaLayoutState
+            )
+        }
+    }
+}
+
+private struct WindowOverlaysMountedContentView: View {
     @ObservedObject var overlayState: WindowOverlayUIState
     let mediaLayoutState: MediaPiPLayoutState
     @EnvironmentObject private var appState: AppState
@@ -1074,7 +1166,8 @@ private struct WindowOverlaysSwiftUIView: View {
                 if sidebarManager.isSidebarHidden {
                     FloatingSidebarOverlay(
                         showFloatingSidebar: $overlayState.showFloatingSidebar,
-                        isMouseOverSidebar: $overlayState.isMouseOverSidebar
+                        isMouseOverSidebar: $overlayState.isMouseOverSidebar,
+                        isResizing: $overlayState.isResizingFloatingSidebar
                     )
                 }
 

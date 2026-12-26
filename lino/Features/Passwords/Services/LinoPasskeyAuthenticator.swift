@@ -172,11 +172,66 @@ final class LinoPasskeyAuthenticator: ObservableObject {
         self.passkeys = loadMetadataFromDisk()
     }
 
-    var isTouchIDAvailable: Bool {
+    private nonisolated static let touchIDCacheLock = NSLock()
+    private nonisolated(unsafe) static var cachedTouchIDAvailability: (value: Bool, expiresAt: CFAbsoluteTime)?
+    private nonisolated(unsafe) static var touchIDRefreshInFlight = false
+    private nonisolated static let touchIDCacheTTL: TimeInterval = 60.0
+
+    /// Evaluates `LAContext` availability once off the main thread so new-tab creation never
+    /// blocks on synchronous `coreauthd` XPC (~10-67 ms) or touches disk passkey metadata.
+    nonisolated static func prewarmPlatformAuthenticatorAvailability() {
+        touchIDCacheLock.lock()
+        let now = CFAbsoluteTimeGetCurrent()
+        if touchIDRefreshInFlight {
+            touchIDCacheLock.unlock()
+            return
+        }
+        if let cached = cachedTouchIDAvailability, cached.expiresAt > now {
+            touchIDCacheLock.unlock()
+            return
+        }
+        touchIDRefreshInFlight = true
+        touchIDCacheLock.unlock()
+
+        DispatchQueue.global(qos: .utility).async {
+            let available = evaluateTouchIDAvailabilitySync()
+            touchIDCacheLock.lock()
+            cachedTouchIDAvailability = (available, CFAbsoluteTimeGetCurrent() + touchIDCacheTTL)
+            touchIDRefreshInFlight = false
+            touchIDCacheLock.unlock()
+        }
+    }
+
+    nonisolated static func cachedPlatformAuthenticatorAvailable() -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        touchIDCacheLock.lock()
+        if let cached = cachedTouchIDAvailability {
+            let value = cached.value
+            let expired = cached.expiresAt <= now
+            touchIDCacheLock.unlock()
+            if expired {
+                prewarmPlatformAuthenticatorAvailability()
+            }
+            return value
+        }
+        touchIDCacheLock.unlock()
+
+        let available = evaluateTouchIDAvailabilitySync()
+        touchIDCacheLock.lock()
+        cachedTouchIDAvailability = (available, CFAbsoluteTimeGetCurrent() + touchIDCacheTTL)
+        touchIDCacheLock.unlock()
+        return available
+    }
+
+    private nonisolated static func evaluateTouchIDAvailabilitySync() -> Bool {
         let context = LAContext()
         var error: NSError?
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
             || context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    }
+
+    var isTouchIDAvailable: Bool {
+        Self.cachedPlatformAuthenticatorAvailable()
     }
 
     var usesSecureEnclave: Bool {

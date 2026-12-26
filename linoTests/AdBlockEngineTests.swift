@@ -1,6 +1,7 @@
 import ContentBlockerConverter
 import FilterEngine
 import Foundation
+import JavaScriptCore
 @testable import Lino
 import WebKit
 import XCTest
@@ -166,7 +167,7 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertTrue(sanitized.contains("example.com#$#.ad"))
     }
 
-    func testExtendedCSSEventTrackerReusePatchPreventsListenerLeak() {
+    func testExtendedCSSEventTrackerReusePatchPreventsListenerLeak() throws {
         guard let data = AdBlockStorage.loadBundledAdBlockResource(named: "extended-css.min", extension: "js"),
               let raw = String(data: data, encoding: .utf8)
         else {
@@ -189,6 +190,18 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertTrue(patched.contains("_linoNextAt"), "Adaptive execution-time backoff must be installed")
         XCTAssertTrue(patched.contains("new Set(t)"), "O(1) Set lookup + disconnected node pruning must be installed")
         XCTAssertTrue(patched.contains("!s.node.isConnected"))
+        XCTAssertTrue(patched.contains("_linoAffectedMap"), "O(1) WeakMap affectedElements lookup must be installed")
+        XCTAssertTrue(patched.contains("_am2&&s.node&&_am2.delete(s.node)"), "WeakMap must delete connected nodes on revert so recycled SPA elements are never stuck hidden")
+        XCTAssertTrue(patched.contains("e.domMutationObserver||(e.domMutationObserver="), "domMutationObserver must be reused across scan cycles")
+        XCTAssertTrue(patched.contains("if(document.hidden)"), "Hidden tabs must skip ExtendedCss rescans")
+        XCTAssertTrue(patched.contains("_linoVisHooked"), "Hidden-tab skip must resume via one-shot visibilitychange listener")
+
+        let jsCtx = try XCTUnwrap(JSContext())
+        var parseErr: String?
+        jsCtx.exceptionHandler = { _, exc in parseErr = exc?.toString() }
+        let encodedPatched = try XCTUnwrap(String(data: JSONEncoder().encode(patched), encoding: .utf8))
+        _ = jsCtx.evaluateScript("new Function(\(encodedPatched))")
+        XCTAssertNil(parseErr, "Patched extended-css.min.js must parse cleanly in JSC: \(parseErr ?? "")")
         XCTAssertFalse(patched.contains("__linoAbInteractUntil"))
         XCTAssertTrue(
             AdBlockScriptletRuntime.isPathologicalCSSSelectorRule(
@@ -351,6 +364,15 @@ final class AdBlockEngineTests: XCTestCase {
             [
                 "trigger": ["url-filter": ".*", "if-domain": ["*allow-b.com"]],
                 "action": ["type": "ignore-previous-rules"]
+            ],
+            // Specific-URL allowlist exceptions sharing identical url-filter -> coalesced across if-domain
+            [
+                "trigger": ["url-filter": "^[^:]+://+([^:/]+\\.)?googletagmanager\\.com\\/gtm\\.js", "if-domain": ["*site1.com"]],
+                "action": ["type": "ignore-previous-rules"]
+            ],
+            [
+                "trigger": ["url-filter": "^[^:]+://+([^:/]+\\.)?googletagmanager\\.com\\/gtm\\.js", "if-domain": ["*site2.com", "*site1.com"]],
+                "action": ["type": "ignore-previous-rules"]
             ]
         ]
 
@@ -361,7 +383,7 @@ final class AdBlockEngineTests: XCTestCase {
         let outData = try XCTUnwrap(result.json.data(using: .utf8))
         let outRules = try XCTUnwrap(JSONSerialization.jsonObject(with: outData) as? [[String: Any]])
         XCTAssertEqual(result.ruleCount, outRules.count)
-        XCTAssertEqual(outRules.count, 4)
+        XCTAssertEqual(outRules.count, 5)
 
         // 0: unscoped global CSS dropped; domain-scoped non-:has() CSS converted to URL-trie prefix & scoped to ["document"]
         XCTAssertEqual((outRules[0]["action"] as? [String: Any])?["selector"] as? String, "div[data-ad=\"1\"] > span.promo")
@@ -384,6 +406,9 @@ final class AdBlockEngineTests: XCTestCase {
         // 3: post-block allowlist exceptions coalesced without restricting resource-type
         XCTAssertNil((outRules[3]["trigger"] as? [String: Any])?["resource-type"])
         XCTAssertEqual((outRules[3]["trigger"] as? [String: Any])?["if-domain"] as? [String], ["*allow-a.com", "*allow-b.com"])
+
+        // 4: specific-URL allowlist exceptions sharing identical url-filter coalesced & deduplicated
+        XCTAssertEqual((outRules[4]["trigger"] as? [String: Any])?["if-domain"] as? [String], ["*site1.com", "*site2.com"])
 
         // All `:has(...)` and unbucketed attribute-substring selectors are pruned while normal domain selectors stay intact.
         XCTAssertTrue(AdBlockFilterUpdater.isPathologicalDomainCSSSelector(
@@ -648,5 +673,87 @@ final class AdBlockEngineTests: XCTestCase {
         let obsSource = try XCTUnwrap(AdBlockScriptletRuntime.shared.buildScriptSource(for: obsConfig, pageURL: obsURL))
         XCTAssertTrue(obsSource.contains("window.__linoAbScrollUntil"))
         XCTAssertTrue(obsSource.contains("addEventListener('scroll'"))
+        XCTAssertTrue(obsSource.contains("_linoNRecs"), "Node-text MutationObserver scriptlets must coalesce DOM mutation batches")
+        XCTAssertTrue(obsSource.contains("_linoNStop"), "Node-text MutationObserver scriptlets must honor disconnect/timeout without leaking")
+
+        let obsCtx = try XCTUnwrap(JSContext())
+        var obsParseErr: String?
+        obsCtx.exceptionHandler = { _, exc in obsParseErr = exc?.toString() }
+        let encodedObsSource = try XCTUnwrap(String(data: JSONEncoder().encode(obsSource), encoding: .utf8))
+        _ = obsCtx.evaluateScript("new Function(\(encodedObsSource))")
+        XCTAssertNil(obsParseErr, "Patched node-text scriptlet bundle must parse cleanly without SyntaxError: \(obsParseErr ?? "")")
+
+        // 3. Verify patched extended-css.min.js parses and executes cleanly in live WKWebView,
+        // including recycled SPA DOM nodes (hide -> revert -> re-hide -> re-revert via _linoAffectedMap).
+        let extRules = "ext-live.example#?#div.card:contains(Sponsored)"
+        let extObj = try WebExtension(
+            containerURL: engineDir.appendingPathComponent("ext-live"),
+            version: SafariVersion.autodetect()
+        )
+        _ = try extObj.buildFilterEngine(rules: extRules)
+        let extURL = try XCTUnwrap(URL(string: "https://ext-live.example/"))
+        let extConfig = try XCTUnwrap(extObj.lookup(pageUrl: extURL, topUrl: nil))
+        let extBuilt = try XCTUnwrap(AdBlockScriptletRuntime.shared.buildUserScripts(for: extConfig, pageURL: extURL))
+        let extScript = try XCTUnwrap(extBuilt.scripts.first(where: { $0.injectionTime == .atDocumentEnd }))
+
+        let exp = expectation(description: "live extended-css execution")
+        var hiddenDisplay: String?
+        var evalError: Error?
+        DispatchQueue.main.async {
+            let cfg = WKWebViewConfiguration()
+            cfg.userContentController.addUserScript(extScript)
+            let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: cfg)
+            wv.loadHTMLString(
+                "<!doctype html><html><body><div class='card' id='ad'>Sponsored Post</div><div class='card' id='ok'>Real Post</div></body></html>",
+                baseURL: extURL
+            )
+            func poll(_ remaining: Int) {
+                wv.evaluateJavaScript(
+                    "(function(){var a=document.getElementById('ad'),b=document.getElementById('ok');if(!a||!b)return 'WAIT';return getComputedStyle(a).display+'|'+getComputedStyle(b).display;})()"
+                ) { val, err in
+                    let str = val as? String
+                    if str == "none|block" || remaining <= 0 {
+                        hiddenDisplay = str
+                        evalError = err
+                        exp.fulfill()
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            poll(remaining - 1)
+                        }
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                poll(35)
+            }
+        }
+        wait(for: [exp], timeout: 6)
+        XCTAssertNil(evalError)
+        XCTAssertEqual(hiddenDisplay, "none|block")
+    }
+
+    func testAllPatchedCoreLibsScriptletsParseCleanlyInJavaScriptCore() throws {
+        struct CoreLibsPayload: Decodable {
+            struct Entry: Decodable {
+                let names: [String]
+                let scriptlet: String
+            }
+            let scriptlets: [Entry]
+        }
+
+        let gzData = try XCTUnwrap(AdBlockStorage.loadBundledAdBlockResource(named: "scriptlets.corelibs", extension: "json.gz"))
+        let jsonData = try XCTUnwrap(AdBlockStorage.gunzip(gzData))
+        let payload = try JSONDecoder().decode(CoreLibsPayload.self, from: jsonData)
+        XCTAssertFalse(payload.scriptlets.isEmpty)
+
+        let ctx = try XCTUnwrap(JSContext())
+        for entry in payload.scriptlets {
+            let patched = AdBlockScriptletRuntime.applyScriptletPerformancePatches(to: entry.scriptlet)
+            var syntaxErr: String?
+            ctx.exceptionHandler = { _, exc in syntaxErr = exc?.toString() }
+            let encoded = try XCTUnwrap(String(data: JSONEncoder().encode(patched), encoding: .utf8))
+            _ = ctx.evaluateScript("new Function(\(encoded))")
+            XCTAssertNil(syntaxErr, "Scriptlet \(entry.names.first ?? "?") failed JS parse: \(syntaxErr ?? "")")
+        }
     }
 }

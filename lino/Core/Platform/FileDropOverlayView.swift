@@ -35,6 +35,7 @@ final class FileDropOverlayView: NSView {
         super.init(frame: frameRect)
         autoresizingMask = [.width, .height]
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         layer?.backgroundColor = NSColor.clear.cgColor
         registerForDraggedTypes(Self.fileTypes)
     }

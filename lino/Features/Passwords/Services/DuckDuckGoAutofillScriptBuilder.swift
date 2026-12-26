@@ -93,19 +93,23 @@ enum DuckDuckGoAutofillScriptBuilder {
         """
         patched = patched.replacingOccurrences(of: clickTarget, with: clickReplacement)
 
-        // 2. Skip non-text-input DOM subtrees (and active-scroll churn) in MutationObserver so scrolling feeds never rescan.
+        // 2. Skip non-text-input DOM subtrees (and active-scroll churn) in MutationObserver so scrolling feeds never rescan,
+        // and hoist removed-node form checks out of the per-MutationRecord loop so large React/Ember batches are O(F) not O(M*F).
         let mutObsScrollGateTarget = """
               __publicField(this, "mutObs", new MutationObserver((mutationList) => {
                 if (this.rescanAll) {
         """
         let mutObsScrollGateReplacement = """
               __publicField(this, "mutObs", new MutationObserver((mutationList) => {
-                if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil) return;
+                if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil && (!__linoLastSubmitLikeAt || Date.now() - __linoLastSubmitLikeAt >= 10000)) return;
                 if (this.rescanAll) {
         """
         patched = patched.replacingOccurrences(of: mutObsScrollGateTarget, with: mutObsScrollGateReplacement)
 
         let mutObsTarget = """
+                const outgoing = [];
+                for (const mutationRecord of mutationList) {
+                  if (mutationRecord.type === "childList") {
                     for (const addedNode of mutationRecord.addedNodes) {
                       if (!(addedNode instanceof HTMLElement)) continue;
                       if (addedNode.nodeName === "DDG-AUTOFILL") continue;
@@ -116,53 +120,24 @@ enum DuckDuckGoAutofillScriptBuilder {
                 this.enqueue(outgoing);
         """
         let mutObsReplacement = """
-                    if (mutationRecord.removedNodes.length > 0 && this.forms.size > 0) {
-                      for (const trackedForm of [...this.forms.values()]) {
-                        for (const trackedInput of [...trackedForm.inputs.credentials, ...trackedForm.inputs.identities]) {
-                          if (!trackedInput.isConnected && trackedInput instanceof HTMLInputElement && trackedInput.type !== "password" && trackedInput.value) {
-                            const sub = getInputSubtype(trackedInput);
-                            if (sub === "username" || sub === "emailAddress" || sub === "phone") {
-                              const trimmedVal = trackedInput.value.trim();
-                              if (trimmedVal.length > 0 && trimmedVal.length < 120) {
-                                window.__linoPageStagedUsername = trimmedVal;
-                                window.__linoPageStagedUsernameAt = Date.now();
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                    if (mutationRecord.removedNodes.length > 0 && this.forms.size > 0 && __linoLastSubmitLikeAt && Date.now() - __linoLastSubmitLikeAt < 10000) {
-                      for (const trackedForm of [...this.forms.values()]) {
-                        if (trackedForm.submitHandlerExecuted || !trackedForm.shouldPromptToStoreData) continue;
-                        const pwRemoved = [...trackedForm.inputs.credentials].some((el) => getInputSubtype(el) === "password" && !el.isConnected);
-                        const userRemoved = [...trackedForm.inputs.credentials, ...trackedForm.inputs.identities].some((el) => (getInputSubtype(el) === "username" || getInputSubtype(el) === "emailAddress") && !el.isConnected);
-                        if (!trackedForm.form.isConnected || pwRemoved || userRemoved) {
-                          const pendingValues = trackedForm.getValuesReadyForStorage();
-                          if (pendingValues?.credentials?.password) {
-                            trackedForm.submitHandler("form removed after interaction");
-                          } else if (pendingValues?.credentials?.username && trackedForm.device.settings.featureToggles.partial_form_saves) {
-                            window.__linoPageStagedUsername = pendingValues.credentials.username;
-                            window.__linoPageStagedUsernameAt = Date.now();
-                            trackedForm.submitHandler("username step removed after interaction");
-                          }
-                          if (!trackedForm.form.isConnected) {
-                            trackedForm.destroy();
-                          }
-                        }
-                      }
-                    }
-                    if (this.forms.size > 0 && __linoLastSubmitLikeAt && Date.now() - __linoLastSubmitLikeAt < 10000 && __linoLastHref && location.href !== __linoLastHref) {
-                      __linoCheckPendingSubmissions("spa route change after interaction");
-                      __linoLastHref = location.href;
-                    }
-                    for (const addedNode of mutationRecord.addedNodes) {
+                const outgoing = [];
+                let anyRemoved = false;
+                const hasInputsInDoc = document.getElementsByTagName("input").length > 0;
+                for (let mIdx = 0; mIdx < mutationList.length; mIdx++) {
+                  const mutationRecord = mutationList[mIdx];
+                  if (mutationRecord.type === "childList") {
+                    if (mutationRecord.removedNodes.length > 0) anyRemoved = true;
+                    const addedNodes = mutationRecord.addedNodes;
+                    if (!addedNodes.length) continue;
+                    for (let aIdx = 0; aIdx < addedNodes.length; aIdx++) {
+                      const addedNode = addedNodes[aIdx];
                       if (!(addedNode instanceof HTMLElement)) continue;
                       if (addedNode.nodeName === "DDG-AUTOFILL") continue;
                       if (addedNode.tagName === "INPUT") {
                         const tp = (addedNode.type || "text").toLowerCase();
                         if (tp === "checkbox" || tp === "radio" || tp === "hidden" || tp === "button" || tp === "submit" || tp === "range") continue;
                       } else if (!addedNode.shadowRoot) {
+                        if (!hasInputsInDoc) continue;
                         const ins = addedNode.getElementsByTagName("input");
                         if (ins.length === 0) continue;
                         let hasEligible = false;
@@ -179,9 +154,216 @@ enum DuckDuckGoAutofillScriptBuilder {
                     }
                   }
                 }
+                if (anyRemoved && this.forms.size > 0) {
+                  const recentSubmit = Boolean(__linoLastSubmitLikeAt && Date.now() - __linoLastSubmitLikeAt < 10000);
+                  for (const trackedForm of [...this.forms.values()]) {
+                    let pwRemoved = false;
+                    let userRemoved = false;
+                    for (const trackedInput of trackedForm.inputs.credentials) {
+                      if (!trackedInput.isConnected && trackedInput instanceof HTMLInputElement) {
+                        const sub = getInputSubtype(trackedInput);
+                        if (sub === "password") {
+                          pwRemoved = true;
+                        } else if (sub === "username" || sub === "emailAddress" || sub === "phone") {
+                          userRemoved = true;
+                          if (trackedInput.value) {
+                            const trimmedVal = trackedInput.value.trim();
+                            if (trimmedVal.length > 0 && trimmedVal.length < 120) {
+                              window.__linoPageStagedUsername = trimmedVal;
+                              window.__linoPageStagedUsernameAt = Date.now();
+                            }
+                          }
+                        }
+                      }
+                    }
+                    for (const trackedInput of trackedForm.inputs.identities) {
+                      if (!trackedInput.isConnected && trackedInput instanceof HTMLInputElement && trackedInput.type !== "password") {
+                        const sub = getInputSubtype(trackedInput);
+                        if (sub === "username" || sub === "emailAddress" || sub === "phone") {
+                          userRemoved = true;
+                          if (trackedInput.value) {
+                            const trimmedVal = trackedInput.value.trim();
+                            if (trimmedVal.length > 0 && trimmedVal.length < 120) {
+                              window.__linoPageStagedUsername = trimmedVal;
+                              window.__linoPageStagedUsernameAt = Date.now();
+                            }
+                          }
+                        }
+                      }
+                    }
+                    const formDisconnected = !trackedForm.form.isConnected;
+                    if (recentSubmit && !trackedForm.submitHandlerExecuted && trackedForm.shouldPromptToStoreData && (formDisconnected || pwRemoved || userRemoved)) {
+                      const pendingValues = trackedForm.getValuesReadyForStorage();
+                      if (pendingValues?.credentials?.password) {
+                        trackedForm.submitHandler("form removed after interaction");
+                      } else if (pendingValues?.credentials?.username && trackedForm.device.settings.featureToggles.partial_form_saves) {
+                        window.__linoPageStagedUsername = pendingValues.credentials.username;
+                        window.__linoPageStagedUsernameAt = Date.now();
+                        trackedForm.submitHandler("username step removed after interaction");
+                      }
+                    }
+                    if (formDisconnected) {
+                      trackedForm.destroy();
+                    }
+                  }
+                }
+                if (this.forms.size > 0 && __linoLastSubmitLikeAt && Date.now() - __linoLastSubmitLikeAt < 10000 && __linoLastHref && location.href !== __linoLastHref) {
+                  __linoCheckPendingSubmissions("spa route change after interaction");
+                  __linoLastHref = location.href;
+                }
                 if (outgoing.length > 0) this.enqueue(outgoing);
         """
         patched = patched.replacingOccurrences(of: mutObsTarget, with: mutObsReplacement)
+
+        // 2b. Raise scanner bufferSize from 50 -> 250 and defer processChangedElements during active scroll
+        // so dynamic SPA feeds never flip into full-document `rescanAll` querySelectorAll sweeps.
+        let scannerBufferTarget = """
+            bufferSize: 50,
+        """
+        let scannerBufferReplacement = """
+            bufferSize: 250,
+        """
+        patched = patched.replacingOccurrences(of: scannerBufferTarget, with: scannerBufferReplacement)
+
+        let enqueueTimerTarget = """
+              clearTimeout(this.debounceTimer);
+              this.debounceTimer = setTimeout(() => {
+                window.performance?.mark?.("scanner:init:start");
+                this.processChangedElements();
+                this.changedElements.clear();
+                this.rescanAll = false;
+                window.performance?.mark?.("scanner:init:end");
+                logPerformance("scanner");
+              }, this.options.debounceTimePeriod);
+        """
+        let enqueueTimerReplacement = """
+              clearTimeout(this.debounceTimer);
+              const runDeferredScan = () => {
+                if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil && (!__linoLastSubmitLikeAt || Date.now() - __linoLastSubmitLikeAt >= 10000)) {
+                  clearTimeout(this.debounceTimer);
+                  this.debounceTimer = setTimeout(runDeferredScan, Math.max(250, Math.ceil(__linoAfScrollUntil - performance.now()) + 80));
+                  return;
+                }
+                window.performance?.mark?.("scanner:init:start");
+                this.processChangedElements();
+                this.changedElements.clear();
+                this.rescanAll = false;
+                window.performance?.mark?.("scanner:init:end");
+                logPerformance("scanner");
+              };
+              this.debounceTimer = setTimeout(runDeferredScan, this.options.debounceTimePeriod);
+        """
+        patched = patched.replacingOccurrences(of: enqueueTimerTarget, with: enqueueTimerReplacement)
+
+        let processChangedTarget = """
+            processChangedElements() {
+              if (this.rescanAll) {
+                this.findEligibleInputs(document);
+                return;
+              }
+        """
+        let processChangedReplacement = """
+            processChangedElements() {
+              if (this.rescanAll) {
+                if (document.getElementsByTagName("input").length === 0) return;
+                this.findEligibleInputs(document);
+                return;
+              }
+        """
+        patched = patched.replacingOccurrences(of: processChangedTarget, with: processChangedReplacement)
+
+        // 2c. Eliminate OverlayController._mutObs leak + O(N) `el.contains(input)` per removed node,
+        // make tooltip scroll listeners passive, and disconnect HTMLTooltip's PerformanceObserver on remove().
+        let overlayMutObsTarget = """
+              this._mutObs = new MutationObserver((mutationList) => {
+                for (const mutationRecord of mutationList) {
+                  mutationRecord.removedNodes.forEach((el) => {
+                    if (el.contains(input)) {
+                      this.removeTooltip("mutation observer");
+                    }
+                  });
+                }
+              });
+              this._mutObs.observe(document.body, { childList: true, subtree: true });
+        """
+        let overlayMutObsReplacement = """
+              this._mutObs?.disconnect();
+              this._mutObs = new MutationObserver(() => {
+                if (!input.isConnected) {
+                  this.removeTooltip("mutation observer");
+                }
+              });
+              this._mutObs.observe(document.body, { childList: true, subtree: true });
+        """
+        patched = patched.replacingOccurrences(of: overlayMutObsTarget, with: overlayMutObsReplacement)
+
+        let overlayScrollTarget = """
+            _attachListeners() {
+              window.addEventListener("scroll", this);
+              window.addEventListener("keydown", this, true);
+              window.addEventListener("input", this);
+            }
+            _removeListeners() {
+              window.removeEventListener("scroll", this);
+              window.removeEventListener("keydown", this, true);
+              window.removeEventListener("input", this);
+            }
+        """
+        let overlayScrollReplacement = """
+            _attachListeners() {
+              window.addEventListener("scroll", this, { passive: true });
+              window.addEventListener("keydown", this, true);
+              window.addEventListener("input", this);
+            }
+            _removeListeners() {
+              window.removeEventListener("scroll", this, { passive: true });
+              window.removeEventListener("keydown", this, true);
+              window.removeEventListener("input", this);
+            }
+        """
+        patched = patched.replacingOccurrences(of: overlayScrollTarget, with: overlayScrollReplacement)
+
+        let htmlTooltipPerfObsTarget = """
+            setupSizeListener() {
+              const observer = new PerformanceObserver(() => {
+                this.setSize();
+              });
+              observer.observe({ entryTypes: ["layout-shift", "paint"] });
+            }
+        """
+        let htmlTooltipPerfObsReplacement = """
+            setupSizeListener() {
+              this._sizePerfObs?.disconnect();
+              const observer = new PerformanceObserver(() => {
+                this.setSize();
+              });
+              observer.observe({ entryTypes: ["layout-shift", "paint"] });
+              this._sizePerfObs = observer;
+            }
+        """
+        patched = patched.replacingOccurrences(of: htmlTooltipPerfObsTarget, with: htmlTooltipPerfObsReplacement)
+
+        let htmlTooltipRemoveTarget = """
+              window.removeEventListener("scroll", this, { capture: true });
+              this.resObs.disconnect();
+              this.mutObs.disconnect();
+        """
+        let htmlTooltipRemoveReplacement = """
+              window.removeEventListener("scroll", this, { capture: true, passive: true });
+              this.resObs.disconnect();
+              this.mutObs.disconnect();
+              this._sizePerfObs?.disconnect();
+              this._sizePerfObs = null;
+        """
+        patched = patched.replacingOccurrences(of: htmlTooltipRemoveTarget, with: htmlTooltipRemoveReplacement)
+
+        let htmlTooltipScrollAddTarget = """
+              window.addEventListener("scroll", this, { capture: true });
+        """
+        let htmlTooltipScrollAddReplacement = """
+              window.addEventListener("scroll", this, { capture: true, passive: true });
+        """
+        patched = patched.replacingOccurrences(of: htmlTooltipScrollAddTarget, with: htmlTooltipScrollAddReplacement)
 
         // 3. Yield initial scan slightly past first paint / hydration instead of 1ms timeout.
         let idleTarget = """
@@ -231,6 +413,14 @@ enum DuckDuckGoAutofillScriptBuilder {
               "pointerdown",
               (event) => {
                 if (forms.size === 0) return;
+                let anyValuedForm = false;
+                for (const f of forms.values()) {
+                  if (!f.submitHandlerExecuted && f.shouldPromptToStoreData && f.hasValues()) {
+                    anyValuedForm = true;
+                    break;
+                  }
+                }
+                if (!anyValuedForm) return;
                 const realTarget = pierceShadowTree(event);
                 if (realTarget instanceof Element) {
                   const clickable = realTarget.closest('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="image"], [onclick], [class*="btn" i], [class*="button" i]') || realTarget;
@@ -281,7 +471,14 @@ enum DuckDuckGoAutofillScriptBuilder {
         let perfObsReplacement = """
             const observer = new PerformanceObserver((list) => {
               if (forms.size === 0) return;
-              const formsArray = [...forms.values()];
+              let filledForm = null;
+              for (const f of forms.values()) {
+                if (!f.submitHandlerExecuted && f.shouldPromptToStoreData && f.hasValues()) {
+                  filledForm = f;
+                  break;
+                }
+              }
+              if (!filledForm) return;
               const recentSubmit = Boolean(__linoLastSubmitLikeAt && Date.now() - __linoLastSubmitLikeAt < 6000);
               const entries = list.getEntries().filter(
                 (entry) => {
@@ -291,11 +488,10 @@ enum DuckDuckGoAutofillScriptBuilder {
                 }
               );
               if (!entries.length) return;
-              const filledForm = formsArray.find((form) => form.hasValues());
               const activeEl = getActiveElement();
               const isTypingInInput = activeEl instanceof HTMLInputElement && !["submit", "button", "image"].includes((activeEl.type || "").toLowerCase());
               if (isTypingInInput && !recentSubmit) return;
-              filledForm?.submitHandler("performance observer");
+              filledForm.submitHandler("performance observer");
             });
             observer.observe({ entryTypes: ["resource"] });
             window.addEventListener("pagehide", () => __linoCheckPendingSubmissions("pagehide after interaction"));
@@ -518,17 +714,24 @@ enum DuckDuckGoAutofillScriptBuilder {
         let formMutObsReplacement = """
               this.mutObs = new MutationObserver((records) => {
                 if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil && (!__linoLastSubmitLikeAt || Date.now() - __linoLastSubmitLikeAt >= 10000)) return;
-                const anythingRemoved = records.some((record) => record.removedNodes.length > 0);
+                let anythingRemoved = false;
+                for (let i = 0; i < records.length; i++) {
+                  if (records[i].removedNodes.length > 0) { anythingRemoved = true; break; }
+                }
                 if (anythingRemoved) {
-                  for (const trackedInput of [...this.inputs.credentials, ...this.inputs.identities, ...this.inputs.unknown]) {
-                    if (!trackedInput.isConnected && trackedInput instanceof HTMLInputElement && trackedInput.value && trackedInput.type !== "password") {
-                      const sub = getInputSubtype(trackedInput);
-                      if (sub === "username" || sub === "emailAddress" || sub === "phone" || (sub === "unknown" && !safeRegexTest(/captcha|otp|code|invite|referral|coupon|search|验证码|校验码|动态码|邀请码/i, (trackedInput.name || "") + " " + (trackedInput.id || "") + " " + (trackedInput.placeholder || "")))) {
-                        const trimmedVal = trackedInput.value.trim();
-                        if (trimmedVal.length > 0 && trimmedVal.length < 120) {
-                          this._linoStagedUsername = trimmedVal;
-                          window.__linoPageStagedUsername = trimmedVal;
-                          window.__linoPageStagedUsernameAt = Date.now();
+                  let anyInputDisconnected = false;
+                  for (const trackedInput of this.inputs.all) {
+                    if (!trackedInput.isConnected) {
+                      anyInputDisconnected = true;
+                      if (trackedInput instanceof HTMLInputElement && trackedInput.value && trackedInput.type !== "password") {
+                        const sub = getInputSubtype(trackedInput);
+                        if (sub === "username" || sub === "emailAddress" || sub === "phone" || (sub === "unknown" && !safeRegexTest(/captcha|otp|code|invite|referral|coupon|search|验证码|校验码|动态码|邀请码/i, (trackedInput.name || "") + " " + (trackedInput.id || "") + " " + (trackedInput.placeholder || "")))) {
+                          const trimmedVal = trackedInput.value.trim();
+                          if (trimmedVal.length > 0 && trimmedVal.length < 120) {
+                            this._linoStagedUsername = trimmedVal;
+                            window.__linoPageStagedUsername = trimmedVal;
+                            window.__linoPageStagedUsernameAt = Date.now();
+                          }
                         }
                       }
                     }
@@ -537,7 +740,7 @@ enum DuckDuckGoAutofillScriptBuilder {
                     this.destroy();
                     return;
                   }
-                  if ([...this.inputs.all].some((input2) => !input2.isConnected)) {
+                  if (anyInputDisconnected) {
                     this.mutObs.disconnect();
                     window.requestIdleCallback(() => {
                       this.formAnalyzer = new FormAnalyzer_default(this.form, this.device.settings.siteSpecificFeature, input, this.matching);
@@ -687,7 +890,7 @@ enum DuckDuckGoAutofillScriptBuilder {
                 }
                 if (element.parentElement) {
                   element = element.parentElement;
-                  if (element === document.body) {
+                  if (element === document.body || element.childElementCount > 40) {
                     return bestMultiInputContainer || input;
                   }
                   if (element.childElementCount > 1) {
@@ -1125,14 +1328,15 @@ enum DuckDuckGoAutofillScriptBuilder {
         if(tp!=='text'&&tp!=='tel'&&tp!=='url'&&tp!=='search'&&tp!=='number'&&tp!=='')return false;
         var a=(el.getAttribute('autocomplete')||'').toLowerCase();
         if(/username|password|email|webauthn/.test(a))return true;
+        if(tp==='search'||el.getAttribute('role')==='searchbox'||(el.closest&&el.closest('[role="search"]')))return false;
         var m=(el.getAttribute('name')||'')+' '+(el.id||'')+' '+(el.getAttribute('placeholder')||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'');
         if(kw.test(m))return true;
         if(el.labels){for(var i=0;i<el.labels.length;i++){if(kw.test((el.labels[i].textContent||'').slice(0,80)))return true;}}
         var r=el.getRootNode&&el.getRootNode();
-        var s=el.form||(el.closest&&el.closest('form,[role="dialog"],[role="tabpanel"],dialog,main,section'))||(r&&r.host?r:null);
+        var s=el.form||(el.closest&&el.closest('form,[role="dialog"],[role="tabpanel"],dialog'))||(r&&r.host?r:null);
         if(!s){var p=el.parentElement;for(var d=0;d<4&&p&&p!==document.body&&p!==document.documentElement;d++,p=p.parentElement)s=p;}
         if(s&&s.querySelector&&s.querySelector('input[type="password"],input[autocomplete*="password" i]'))return true;
-        if(tp==='text'&&el.getAttribute('role')!=='searchbox'){try{var sec=window.getComputedStyle(el).webkitTextSecurity;if(sec&&sec!=='none')return true;}catch(_){}}
+        if(tp==='text'){try{var sec=window.getComputedStyle(el).webkitTextSecurity;if(sec&&sec!=='none')return true;}catch(_){}}
         return false;
         }
         if(document.getElementsByTagName('input').length>0&&document.querySelector('input[type="password"]')){requestRuntime(null,false);}else{

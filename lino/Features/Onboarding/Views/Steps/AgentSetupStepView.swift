@@ -7,6 +7,8 @@ struct AgentSetupStepView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @EnvironmentObject private var toastManager: ToastManager
     @State private var copiedPrompt = false
+    @State private var isHoveringMenu = false
+    @State private var isHoveringCopy = false
 
     private var colors: OnboardingColors { OnboardingColors(colorScheme: colorScheme) }
 
@@ -44,12 +46,18 @@ struct AgentSetupStepView: View {
     }
 
     private var adBlockCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(settings.adBlocking ? theme.accent : colors.textSecondary)
+
                 Text("Ad Blocking")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(colors.textPrimary)
+
                 Spacer()
+
                 Toggle("", isOn: Binding(
                     get: { settings.adBlocking },
                     set: { newValue in
@@ -63,32 +71,43 @@ struct AgentSetupStepView: View {
                 .tint(theme.accent)
             }
 
+            Spacer(minLength: 10)
+
             Text("Native WebKit content rules run locally without extensions")
                 .font(.system(size: 12))
+                .lineSpacing(2)
                 .foregroundStyle(colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
+                .frame(minHeight: 26, alignment: .center)
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .frame(height: 112)
-        .background(colors.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(height: 98)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(colors.surface)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(colors.hairline, lineWidth: 1)
+                .stroke(colors.hairline, lineWidth: 0.75)
         )
     }
 
     private var agentCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(settings.agentInterfaceEnabled ? theme.accent : colors.textSecondary)
+
                 Text("Allow AI Agents to control Lino")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(colors.textPrimary)
                     .lineLimit(1)
+
                 Spacer()
+
                 Toggle("", isOn: Binding(
                     get: { settings.agentInterfaceEnabled },
                     set: { newValue in
@@ -102,6 +121,8 @@ struct AgentSetupStepView: View {
                 .tint(theme.accent)
             }
 
+            Spacer(minLength: 10)
+
             if settings.agentInterfaceEnabled {
                 HStack(spacing: 8) {
                     agentModeMenu
@@ -111,20 +132,23 @@ struct AgentSetupStepView: View {
             } else {
                 Text("Lets local AI agents interact with pages in an isolated Space")
                     .font(.system(size: 12))
+                    .lineSpacing(2)
                     .foregroundStyle(colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 26, alignment: .center)
             }
-
-            Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .frame(height: 112)
-        .background(colors.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(height: 98)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(colors.surface)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(colors.hairline, lineWidth: 1)
+                .stroke(colors.hairline, lineWidth: 0.75)
         )
     }
 
@@ -137,6 +161,7 @@ struct AgentSetupStepView: View {
                 return L10n.string("Follow Active Space")
             }
         }()
+        let chip = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return Menu {
             Button(L10n.string("Ask Every Time (Recommended)")) {
@@ -146,29 +171,34 @@ struct AgentSetupStepView: View {
                 settings.agentDefaultSpaceMode = .active
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(colors.textPrimary)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .medium))
                     .foregroundStyle(colors.textMuted)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .frame(height: 26)
             .background(
-                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(colors.recessed)
+                chip.fill(isHoveringMenu ? colors.hairlineStrong : colors.recessed)
             )
+            .overlay(chip.stroke(colors.hairline, lineWidth: 0.5))
+            .animation(.easeOut(duration: 0.12), value: isHoveringMenu)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
+        .onHover { isHoveringMenu = $0 }
     }
 
     private var copySetupPromptButton: some View {
-        Button {
+        let chip = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        return Button {
             performHapticFeedback(pattern: .generic)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(setupPromptText, forType: .string)
@@ -180,20 +210,22 @@ struct AgentSetupStepView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: copiedPrompt ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .medium))
                 Text(copiedPrompt ? L10n.string("Copied") : L10n.string("Copy Setup Prompt"))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(copiedPrompt ? colors.positive : colors.textPrimary)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
             .background(
-                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(colors.recessed)
+                chip.fill(isHoveringCopy ? colors.hairlineStrong : colors.recessed)
             )
+            .overlay(chip.stroke(colors.hairline, lineWidth: 0.5))
+            .animation(.easeOut(duration: 0.12), value: isHoveringCopy)
         }
         .buttonStyle(SubtlePressStyle())
+        .onHover { isHoveringCopy = $0 }
         .help(L10n.string("Copy Setup Prompt"))
     }
 }

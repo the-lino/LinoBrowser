@@ -256,7 +256,7 @@ struct LinoTests {
         #expect(emailSuggestions.emailSuggestions == [emailSuggestion])
     }
 
-    @Test func storesPrivacySettingsPerSpaceIndependently() {
+    @Test @MainActor func storesPrivacySettingsPerSpaceIndependently() {
         let store = SettingsStore.shared
         let firstContainerID = UUID()
         let secondContainerID = UUID()
@@ -281,7 +281,7 @@ struct LinoTests {
         #expect(store.privacySettings(for: secondContainerID) == baselineSecondSettings)
     }
 
-    @Test func removingContainerSettingsResetsSpacePrivacyOverrides() {
+    @Test @MainActor func removingContainerSettingsResetsSpacePrivacyOverrides() {
         let store = SettingsStore.shared
         let containerID = UUID()
         let baselineSettings = store.privacySettings(for: containerID)
@@ -459,7 +459,8 @@ struct LinoTests {
         #expect(navScript?.source.contains("hashchange") == true)
         #expect(navScript?.source.contains("watchRemoval") == false)
         #expect(navScript?.source.contains("trackedMediaElements") == true)
-        #expect(navScript?.source.contains("ensureScrollListener") == true)
+        #expect(navScript?.source.contains("addEventListener('scroll'") == false)
+        #expect(navScript?.source.contains("pendingReplaceStateOnly") == true)
         #expect(navScript?.source.contains("addEventListener('mouseover'") == false)
     }
 

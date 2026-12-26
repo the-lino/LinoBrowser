@@ -762,6 +762,7 @@ private final class SVGFaviconRasterizer {
 
     private var webView: WKWebView?
     private var idleCleanupTask: Task<Void, Never>?
+    private var activeRasterizations = 0
 
     private func ensureWebView() -> WKWebView {
         if let webView {
@@ -769,6 +770,7 @@ private final class SVGFaviconRasterizer {
         }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.processPool = BrowserEngine.shared.processPool(isPrivate: true)
         config.suppressesIncrementalRendering = true
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 64, height: 64), configuration: config)
         self.webView = view
@@ -779,15 +781,32 @@ private final class SVGFaviconRasterizer {
         idleCleanupTask?.cancel()
         idleCleanupTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 15_000_000_000)
-            guard !Task.isCancelled else { return }
-            self?.webView = nil
+            guard !Task.isCancelled,
+                  let self,
+                  self.activeRasterizations == 0,
+                  let view = self.webView
+            else { return }
+            self.webView = nil
+            let closeSelector = NSSelectorFromString("_close")
+            if let method = class_getInstanceMethod(type(of: view), closeSelector) {
+                typealias CloseFn = @convention(c) (AnyObject, Selector) -> Void
+                unsafeBitCast(method_getImplementation(method), to: CloseFn.self)(view, closeSelector)
+            }
         }
     }
 
     func rasterize(svgData: Data) async -> Data? {
+        activeRasterizations += 1
+        idleCleanupTask?.cancel()
+        idleCleanupTask = nil
         let base64 = svgData.base64EncodedString()
         let view = ensureWebView()
-        defer { scheduleIdleCleanup() }
+        defer {
+            activeRasterizations -= 1
+            if activeRasterizations == 0 {
+                scheduleIdleCleanup()
+            }
+        }
 
         let js = """
         return await new Promise((resolve) => {

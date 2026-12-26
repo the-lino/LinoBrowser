@@ -126,8 +126,8 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
 }
 
 struct AdBlockMetadata: Codable, Equatable {
-    /// v13: v12 + prune pathological `.+` and 6+-char-class DFA-exploding `url-filter` rules.
-    static let currentCompilerVersion = 13
+    /// v14: v13 + losslessly coalesce contiguous `if-domain` `block` / `ignore-previous-rules` rules.
+    static let currentCompilerVersion = 14
 
     var compilerVersion: Int
     var lastUpdated: Date?

@@ -40,6 +40,7 @@ struct FloatingTabSwitcher: View {
             closeFloatingTabSwitch()
         }
         .onAppear {
+            keyModifierListener.beginMonitoringModifiers()
             let tabs = recentTabs
             preloadSnapshots(for: tabs)
             if !tabs.isEmpty {
@@ -52,6 +53,7 @@ struct FloatingTabSwitcher: View {
             }
         }
         .onDisappear {
+            keyModifierListener.endMonitoringModifiers()
             stopMouseMonitor()
         }
         .onChange(of: appState.isFloatingTabSwitchVisible) { _, isVisible in

@@ -27,13 +27,13 @@ struct SubtlePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.94 : 1.0)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
-/// Refined native Lino primary CTA button — single crisp icon/keycap (never double-icon),
-/// subtle hover sheen, tactile press scale, and concentric radius matching Lino's UI.
+/// Flat, crisp native Lino primary CTA button matching `LinoButton` — solid `theme.accent`,
+/// explicit continuous corners, optical icon-side padding, and clean flat return keycap.
 struct OnboardingPrimaryCTA: View {
     let label: String
     var showReturnKey: Bool = true
@@ -42,49 +42,52 @@ struct OnboardingPrimaryCTA: View {
     let action: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
     @State private var isHovered = false
 
+    private var isChinese: Bool { locale.language.languageCode?.identifier == "zh" }
     private var height: CGFloat { isLarge ? 42 : 34 }
-    private var hPadding: CGFloat { isLarge ? 22 : 16 }
-    private var radius: CGFloat { isLarge ? 11 : 9 }
+    private var cornerRadius: CGFloat { isLarge ? 10 : 8.5 }
+    private var leadingPadding: CGFloat { isLarge ? 20 : 15 }
+    private var trailingPadding: CGFloat {
+        if !showReturnKey { return leadingPadding }
+        return isLarge ? 14 : 11
+    }
+    private var contentSpacing: CGFloat { isLarge ? 8 : 7 }
     private var fontSize: CGFloat { isLarge ? 14 : 13 }
+    private var keycapSize: CGFloat { 18 }
+    private var keycapRadius: CGFloat { 4.5 }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let keycapShape = RoundedRectangle(cornerRadius: keycapRadius, style: .continuous)
+
         Button {
             performHapticFeedback(pattern: haptic)
             action()
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: contentSpacing) {
                 Text(LocalizedStringKey(label))
                     .font(.system(size: fontSize, weight: .medium))
+                    .tracking(isChinese ? 0.2 : -0.1)
                     .foregroundStyle(.white)
 
                 if showReturnKey {
                     Image(systemName: "return")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 18, height: 18)
-                        .background(Color.white.opacity(0.16))
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .frame(width: keycapSize, height: keycapSize)
+                        .background(keycapShape.fill(Color.white.opacity(0.16)))
                 }
             }
-            .padding(.horizontal, hPadding)
+            .padding(.leading, leadingPadding)
+            .padding(.trailing, trailingPadding)
             .frame(height: height)
             .background(
-                ConditionallyConcentricRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(theme.accent)
-                    .brightness(isHovered ? 0.04 : 0)
+                shape.fill(isHovered ? theme.accent.opacity(0.88) : theme.accent)
             )
-            .overlay(
-                ConditionallyConcentricRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(Color.white.opacity(0.16), lineWidth: 0.75)
-            )
-            .shadow(
-                color: Color.black.opacity(isHovered ? 0.16 : 0.10),
-                radius: isHovered ? 10 : 6,
-                y: isHovered ? 4 : 2
-            )
-            .animation(.easeOut(duration: 0.14), value: isHovered)
+            .contentShape(shape)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(SubtlePressStyle())
         .onHover { isHovered = $0 }

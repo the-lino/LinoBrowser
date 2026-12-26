@@ -418,16 +418,20 @@ enum BrowserEnvironmentScriptBuilder {
                     const patchIntl = (name, requiresNew) => wrapCtor(win.Intl, name, (Orig, target) => ({
                         construct(t, args, nt) {
                             if (isDefaultLocale(args[0])) {
-                                const next = slice(args);
-                                next[0] = targetLocale;
+                                let next;
+                                if (args.length <= 1) next = [targetLocale];
+                                else if (args.length === 2) next = [targetLocale, args[1]];
+                                else { next = slice(args); next[0] = targetLocale; }
                                 return Reflect.construct(t, next, target(nt));
                             }
                             return Reflect.construct(t, args, target(nt));
                         },
                         apply(t, thisArg, args) {
                             if (!requiresNew && isDefaultLocale(args[0])) {
-                                const next = slice(args);
-                                next[0] = targetLocale;
+                                let next;
+                                if (args.length <= 1) next = [targetLocale];
+                                else if (args.length === 2) next = [targetLocale, args[1]];
+                                else { next = slice(args); next[0] = targetLocale; }
                                 return Reflect.apply(t, thisArg, next);
                             }
                             return Reflect.apply(t, thisArg, args);
@@ -541,12 +545,14 @@ enum BrowserEnvironmentScriptBuilder {
                     const defaultDTFOpts = { timeZone: targetTZ };
                     const OrigDTF = win.Intl.DateTimeFormat;
                     const prepareDTFArgs = (args) => {
-                        args = slice(args);
-                        if (targetLocale !== undefined && isDefaultLocale(args[0])) args[0] = targetLocale;
+                        const loc = (targetLocale !== undefined && isDefaultLocale(args[0])) ? targetLocale : args[0];
                         const opts = args[1];
-                        if (!opts) args[1] = defaultDTFOpts;
-                        else if (!opts.timeZone) args[1] = Object.assign({}, opts, defaultDTFOpts);
-                        return args;
+                        const effOpts = !opts ? defaultDTFOpts : (opts.timeZone ? opts : Object.assign({}, opts, defaultDTFOpts));
+                        if (args.length <= 2) return [loc, effOpts];
+                        const next = slice(args);
+                        next[0] = loc;
+                        next[1] = effOpts;
+                        return next;
                     };
                     wrapCtor(win.Intl, 'DateTimeFormat', (Orig, target) => ({
                         construct(t, args, nt) { return Reflect.construct(t, prepareDTFArgs(args), target(nt)); },
@@ -1044,8 +1050,18 @@ enum BrowserEnvironmentScriptBuilder {
                         });
                     });
                     if (win.CSSStyleDeclaration && win.CSSStyleDeclaration.prototype) {
+                        let lastFontIn = '';
+                        let lastFontOut = '';
                         patchAccessor(win.CSSStyleDeclaration.prototype, 'fontFamily', null, (set) => function(v) {
-                            return set.call(this, sanitizeFontList(v));
+                            if (v != null) {
+                                const str = typeof v === 'string' ? v : String(v);
+                                if (str === lastFontIn) return set.call(this, lastFontOut);
+                                const out = sanitizeFontList(str);
+                                lastFontIn = str;
+                                lastFontOut = out;
+                                return set.call(this, out);
+                            }
+                            return set.call(this, v);
                         });
                     }
                     if (win.FontFaceSet && win.FontFaceSet.prototype) {

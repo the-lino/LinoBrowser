@@ -6,6 +6,7 @@ struct FloatingSidebarOverlay: View {
 
     @Binding var showFloatingSidebar: Bool
     @Binding var isMouseOverSidebar: Bool
+    var isResizing: Binding<Bool> = .constant(false)
 
     @State private var dragWidth: CGFloat?
 
@@ -51,6 +52,16 @@ struct FloatingSidebarOverlay: View {
                 dragWidth == nil ? .spring(response: 0.24, dampingFraction: 0.88) : nil,
                 value: showFloatingSidebar
             )
+            .onChange(of: dragWidth != nil) { _, resizing in
+                if isResizing.wrappedValue != resizing {
+                    isResizing.wrappedValue = resizing
+                }
+            }
+            .onDisappear {
+                if isResizing.wrappedValue {
+                    isResizing.wrappedValue = false
+                }
+            }
         }
     }
 

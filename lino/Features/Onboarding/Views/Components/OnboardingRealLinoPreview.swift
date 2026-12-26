@@ -425,7 +425,6 @@ struct OnboardingRealLinoPreview: View {
     @State private var launcherDemoInput: String = ""
     @State private var launcherDemoMatch: LauncherMatch?
     @State private var launcherDemoShowTabHint: Bool = false
-    @State private var launcherDemoFocused: Bool = false
     @State private var agentCursorState = AgentCursorState(
         point: CGPoint(x: 640, y: 230),
         status: "Reading page",
@@ -438,9 +437,6 @@ struct OnboardingRealLinoPreview: View {
     @State private var showFloatingPiPCard = false
     @State private var showNewSpaceDialog = false
     @State private var plusButtonPulse = false
-
-    @StateObject private var demoLauncherVM = LauncherViewModel()
-    @FocusState private var demoLauncherFocusState: Bool
 
     private var colors: OnboardingColors { OnboardingColors(colorScheme: colorScheme) }
     private let searchEngineService = SearchEngineService()
@@ -758,26 +754,22 @@ struct OnboardingRealLinoPreview: View {
                 realMediaShortcutsCanvas
             }
 
-            // Calm ⌘S badge during appearance sidebar fold demo
+            // Calm ⌘S hint during appearance sidebar fold demo
             if viewModel.currentStep == .appearance, showFocusKeycapBadge {
                 VStack {
                     Spacer()
                     HStack(spacing: 6) {
-                        PreviewKeycap(label: "⌘", highlighted: sandbox.isSidebarCollapsed)
-                        PreviewKeycap(label: "S", highlighted: sandbox.isSidebarCollapsed)
+                        HStack(spacing: 3) {
+                            PreviewKeycap(label: "⌘", highlighted: sandbox.isSidebarCollapsed)
+                            PreviewKeycap(label: "S", highlighted: sandbox.isSidebarCollapsed)
+                        }
                         Text(sandbox.isSidebarCollapsed ? L10n.string("Sidebar hidden") : L10n.string("Sidebar visible"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(colors.textPrimary)
-                            .padding(.leading, 4)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(colors.textSecondary)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule(style: .continuous).fill(colors.surface))
-                    .overlay(Capsule(style: .continuous).stroke(colors.hairlineStrong, lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.14), radius: 14, y: 6)
                     .padding(.bottom, 22)
                 }
-                .transition(.opacity.combined(with: .offset(y: 8)))
+                .transition(.opacity.combined(with: .offset(y: 6)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -819,45 +811,94 @@ struct OnboardingRealLinoPreview: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Real LauncherMain & SearchEngineCapsule Canvas (.searchEngine)
+    // MARK: - Search Engine Preview Canvas (.searchEngine)
 
     private var realLauncherDemoCanvas: some View {
         ZStack(alignment: .top) {
             realHomeCanvas
-                .opacity(0.28)
-                .blur(radius: 1.5)
+                .opacity(0.16)
 
-            Color.black.opacity(colors.isDark ? 0.24 : 0.12)
+            Color.black.opacity(colors.isDark ? 0.22 : 0.08)
 
             VStack(spacing: 14) {
-                // Authentic LauncherMain powered by real SearchEngineCapsule
-                LauncherMain(
-                    text: $launcherDemoInput,
-                    match: $launcherDemoMatch,
-                    isFocused: $demoLauncherFocusState,
-                    autoFocus: false,
-                    onTabPress: {},
-                    onSubmit: { _ in },
-                    viewModel: demoLauncherVM
-                )
-                .frame(width: 620)
-                .allowsHitTesting(false)
+                previewLauncherBar
+                    .frame(width: 620)
+                    .allowsHitTesting(false)
 
-                HStack(spacing: 8) {
-                    PreviewKeycap(label: "⌘", highlighted: false)
-                    PreviewKeycap(label: "T", highlighted: false)
+                HStack(spacing: 6) {
+                    HStack(spacing: 3) {
+                        PreviewKeycap(label: "⌘", highlighted: true)
+                        PreviewKeycap(label: "T", highlighted: true)
+                    }
+                    Text("·")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(colors.textMuted)
                     Text(L10n.string("Type alias +"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(colors.textSecondary)
-                    PreviewKeycap(label: "Tab", highlighted: launcherDemoShowTabHint)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(colors.textSecondary.opacity(0.85))
+                    PreviewKeycap(
+                        label: "Tab",
+                        highlighted: launcherDemoShowTabHint || launcherDemoMatch != nil
+                    )
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Capsule(style: .continuous).fill(colors.surface))
-                .overlay(Capsule(style: .continuous).stroke(colors.hairlineStrong, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
             }
-            .padding(.top, 78)
+            .padding(.top, 82)
+        }
+    }
+
+    private var previewLauncherBar: some View {
+        HStack(alignment: .center, spacing: 11) {
+            previewLauncherLeadingIcon
+                .frame(width: 20, height: 20)
+                .animation(.easeOut(duration: 0.16), value: launcherDemoMatch?.text)
+
+            Text(
+                launcherDemoInput.isEmpty
+                    ? L10n.string("Search the web or enter url...")
+                    : launcherDemoInput
+            )
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(
+                launcherDemoInput.isEmpty
+                    ? Color(.placeholderTextColor)
+                    : colors.textPrimary
+            )
+            .lineLimit(1)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background {
+            ZStack {
+                BlurEffectView(material: .popover, blendingMode: .withinWindow)
+                theme.launcherMainBackground
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(
+                color: Color.black.opacity(colors.isDark ? 0.24 : 0.08),
+                radius: 16, x: 0, y: 6
+            )
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(theme.foreground.opacity(0.08), lineWidth: 0.75)
+        )
+    }
+
+    @ViewBuilder
+    private var previewLauncherLeadingIcon: some View {
+        if let match = launcherDemoMatch, !match.icon.isEmpty, NSImage(named: match.icon) != nil {
+            Image(match.icon)
+                .resizable()
+                .scaledToFit()
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+        } else {
+            Image(systemName: "magnifyingglass")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 16, height: 16)
+                .foregroundStyle(Color(.placeholderTextColor))
         }
     }
 
@@ -1162,15 +1203,15 @@ struct OnboardingRealLinoPreview: View {
                 .background(theme.background)
             }
 
-            // Copied URL Toast matching Lino's CopiedURLOverlay on ⌘⇧C
+            // Copied URL hint matching Lino's CopiedURLOverlay on ⌘⇧C
             if showCopiedToast {
                 VStack {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 14))
+                            .font(.system(size: 13))
                             .foregroundStyle(colors.positive)
                         Text(L10n.string("URL Copied"))
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(colors.textPrimary)
                         HStack(spacing: 3) {
                             PreviewKeycap(label: "⌘", highlighted: true)
@@ -1178,11 +1219,6 @@ struct OnboardingRealLinoPreview: View {
                             PreviewKeycap(label: "C", highlighted: true)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(Capsule(style: .continuous).fill(colors.surface))
-                    .overlay(Capsule(style: .continuous).stroke(colors.hairlineStrong, lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.14), radius: 14, y: 6)
                     .padding(.top, 56)
 
                     Spacer()
@@ -1201,13 +1237,14 @@ struct OnboardingRealLinoPreview: View {
                         previewSwitcherCard(title: "SwiftUI Animation Guide", host: "developer.apple.com", selected: true)
                         previewSwitcherCard(title: "Kyoto Trip Notes", host: "maps.apple.com", selected: false)
                     }
-                    HStack(spacing: 5) {
-                        PreviewKeycap(label: "⌃", highlighted: true)
-                        PreviewKeycap(label: "Tab", highlighted: true)
+                    HStack(spacing: 6) {
+                        HStack(spacing: 3) {
+                            PreviewKeycap(label: "⌃", highlighted: true)
+                            PreviewKeycap(label: "Tab", highlighted: true)
+                        }
                         Text(L10n.string("Quick Tab Switcher"))
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 12, weight: .regular))
                             .foregroundStyle(colors.textSecondary)
-                            .padding(.leading, 4)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -1506,19 +1543,14 @@ private struct PreviewKeycap: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundStyle(highlighted ? .white : colors.textPrimary)
-            .padding(.horizontal, 7.5)
-            .frame(minWidth: 25, minHeight: 24)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(highlighted ? .white : colors.textPrimary.opacity(0.85))
+            .padding(.horizontal, 6)
+            .frame(minWidth: 22, minHeight: 20)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(highlighted ? theme.accent : colors.surface)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(highlighted ? theme.accent : colors.recessed)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(highlighted ? Color.white.opacity(0.22) : colors.hairlineStrong, lineWidth: 0.75)
-            )
-            .scaleEffect(highlighted ? 0.94 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.8), value: highlighted)
+            .animation(.easeOut(duration: 0.15), value: highlighted)
     }
 }

@@ -303,7 +303,7 @@ struct PasswordAutofillTests {
 
         // Verify runtime performance patches applied cleanly to the bundled autofill script
         #expect(!script.contains("if (trigger !== \"pointerdown\")"))
-        #expect(script.contains("if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil) return;"))
+        #expect(script.contains("if (__linoAfScrollUntil && performance.now() < __linoAfScrollUntil && (!__linoLastSubmitLikeAt || Date.now() - __linoLastSubmitLikeAt >= 10000)) return;"))
         #expect(script.contains("const ins = addedNode.getElementsByTagName(\"input\");"))
         #expect(script.contains("if (outgoing.length > 0) this.enqueue(outgoing);"))
         #expect(script.contains("}, 120);"))

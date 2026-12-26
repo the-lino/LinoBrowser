@@ -6,9 +6,9 @@
 import SwiftUI
 
 struct SidebarHeader: View {
+    let isFullscreen: Bool
+
     @Environment(\.theme) private var theme
-    @EnvironmentObject var appState: AppState
-    @EnvironmentObject var tabManager: TabManager
     @EnvironmentObject var sidebarManager: SidebarManager
     @EnvironmentObject var toolbarManager: ToolbarManager
 
@@ -18,74 +18,13 @@ struct SidebarHeader: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if sidebarManager.sidebarPosition != .secondary, !appState.isFullscreen {
-                WindowControls(isFullscreen: appState.isFullscreen)
+            if sidebarManager.sidebarPosition != .secondary, !isFullscreen {
+                WindowControls(isFullscreen: isFullscreen)
                     .frame(height: 30)
             }
 
             if toolbarManager.isToolbarHidden {
-                HStack(spacing: 0) {
-                    if sidebarManager.sidebarPosition == .primary {
-                        URLBarButton(
-                            systemName: sidebarIcon,
-                            isEnabled: true,
-                            foregroundColor: theme.foreground.opacity(0.7),
-                            action: { sidebarManager.toggleSidebar() }
-                        )
-                        .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
-                        Spacer()
-                    }
-
-                    URLBarButton(
-                        systemName: "chevron.left",
-                        isEnabled: tabManager.activeTab?.canGoBack ?? false,
-                        foregroundColor: theme.foreground.opacity(0.7),
-                        action: {
-                            if let activeTab = tabManager.activeTab {
-                                activeTab.goBack()
-                            }
-                        }
-                    )
-                    .linoShortcutHelp("Go Back", for: KeyboardShortcuts.Navigation.back)
-
-                    URLBarButton(
-                        systemName: "chevron.right",
-                        isEnabled: tabManager.activeTab?.canGoForward ?? false,
-                        foregroundColor: theme.foreground.opacity(0.7),
-                        action: {
-                            if let activeTab = tabManager.activeTab {
-                                activeTab.goForward()
-                            }
-                        }
-                    )
-                    .linoShortcutHelp("Go Forward", for: KeyboardShortcuts.Navigation.forward)
-
-                    URLBarButton(
-                        systemName: "arrow.clockwise",
-                        isEnabled: tabManager.activeTab != nil,
-                        foregroundColor: theme.foreground.opacity(0.7),
-                        action: {
-                            if let activeTab = tabManager.activeTab {
-                                activeTab.reload()
-                            }
-                        }
-                    )
-                    .linoShortcutHelp("Reload This Page", for: KeyboardShortcuts.Navigation.reload)
-
-                    if sidebarManager.sidebarPosition == .secondary {
-                        Spacer()
-                        SidebarSettingsButton()
-                        URLBarButton(
-                            systemName: sidebarIcon,
-                            isEnabled: true,
-                            foregroundColor: theme.foreground.opacity(0.7),
-                            action: { sidebarManager.toggleSidebar() }
-                        )
-                        .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
-                    } else {
-                        SidebarSettingsButton()
-                    }
-                }
+                SidebarHiddenToolbarNavButtons(sidebarIcon: sidebarIcon)
             } else {
                 Spacer()
                 SidebarSettingsButton()
@@ -94,6 +33,80 @@ struct SidebarHeader: View {
         .padding(.leading, 18)
         .padding(.trailing, 10)
         .frame(height: 38)
+    }
+}
+
+/// Only mounted when the top URL bar is hidden so `SidebarHeader` never subscribes to `TabManager`
+/// during normal browsing.
+private struct SidebarHiddenToolbarNavButtons: View {
+    let sidebarIcon: String
+    @Environment(\.theme) private var theme
+    @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var sidebarManager: SidebarManager
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if sidebarManager.sidebarPosition == .primary {
+                URLBarButton(
+                    systemName: sidebarIcon,
+                    isEnabled: true,
+                    foregroundColor: theme.foreground.opacity(0.7),
+                    action: { sidebarManager.toggleSidebar() }
+                )
+                .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
+                Spacer()
+            }
+
+            URLBarButton(
+                systemName: "chevron.left",
+                isEnabled: tabManager.activeTab?.canGoBack ?? false,
+                foregroundColor: theme.foreground.opacity(0.7),
+                action: {
+                    if let activeTab = tabManager.activeTab {
+                        activeTab.goBack()
+                    }
+                }
+            )
+            .linoShortcutHelp("Go Back", for: KeyboardShortcuts.Navigation.back)
+
+            URLBarButton(
+                systemName: "chevron.right",
+                isEnabled: tabManager.activeTab?.canGoForward ?? false,
+                foregroundColor: theme.foreground.opacity(0.7),
+                action: {
+                    if let activeTab = tabManager.activeTab {
+                        activeTab.goForward()
+                    }
+                }
+            )
+            .linoShortcutHelp("Go Forward", for: KeyboardShortcuts.Navigation.forward)
+
+            URLBarButton(
+                systemName: "arrow.clockwise",
+                isEnabled: tabManager.activeTab != nil,
+                foregroundColor: theme.foreground.opacity(0.7),
+                action: {
+                    if let activeTab = tabManager.activeTab {
+                        activeTab.reload()
+                    }
+                }
+            )
+            .linoShortcutHelp("Reload This Page", for: KeyboardShortcuts.Navigation.reload)
+
+            if sidebarManager.sidebarPosition == .secondary {
+                Spacer()
+                SidebarSettingsButton()
+                URLBarButton(
+                    systemName: sidebarIcon,
+                    isEnabled: true,
+                    foregroundColor: theme.foreground.opacity(0.7),
+                    action: { sidebarManager.toggleSidebar() }
+                )
+                .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
+            } else {
+                SidebarSettingsButton()
+            }
+        }
     }
 }
 

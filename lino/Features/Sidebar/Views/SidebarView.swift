@@ -388,7 +388,7 @@ private struct SidebarTopChromeSlot: View {
     var body: some View {
         Group {
             if showsSidebarHeader {
-                SidebarHeader()
+                SidebarHeader(isFullscreen: isFullscreen)
             } else {
                 Spacer().frame(height: 8)
             }
@@ -404,9 +404,21 @@ private struct SidebarTopChromeSlot: View {
 }
 
 /// Isolates media session observation inside the bottom sidebar slot so 1Hz video/audio
-/// ticks and tab switches never re-evaluate `SidebarView` or `NSPageView`.
+/// ticks never re-evaluate `SidebarView` or `NSPageView`, and tab switches never evaluate
+/// when no media is active.
 private struct SidebarDockedMediaContainer: View {
     @EnvironmentObject private var media: MediaController
+    let window: NSWindow?
+
+    var body: some View {
+        if media.isVisible {
+            SidebarDockedMediaActiveContainer(media: media, window: window)
+        }
+    }
+}
+
+private struct SidebarDockedMediaActiveContainer: View {
+    @ObservedObject var media: MediaController
     @EnvironmentObject private var tabManager: TabManager
     let window: NSWindow?
 
@@ -416,7 +428,7 @@ private struct SidebarDockedMediaContainer: View {
             guard let activeId else { return true }
             return session.tabID != activeId
         }
-        return media.isVisible && !others.isEmpty
+        return !others.isEmpty
     }
 
     var body: some View {

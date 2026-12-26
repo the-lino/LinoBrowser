@@ -69,10 +69,10 @@ struct TabMemoryPolicy: Equatable {
                 pinnedFavIdleTimeout: is8GB ? 45 * 60 : (is16GB ? 90 * 60 : 180 * 60),
                 backgroundSoftBudgetBytes: is8GB ? 1400 * mib : (is16GB ? 3 * gib : (is32GB ? 6 * gib : 10 * gib)),
                 backgroundHardCeilingBytes: is8GB ? 2200 * mib : (is16GB ? 4500 * mib : (is32GB ? 8500 * mib : 14 * gib)),
-                softBudgetMinIdleSeconds: 15 * 60,
+                softBudgetMinIdleSeconds: is8GB ? 5 * 60 : 15 * 60,
                 hardCeilingMinIdleSeconds: 20 * 60,
                 runawayTabFootprintBytes: is8GB ? 850 * mib : (is16GB ? 1200 * mib : 1800 * mib),
-                runawayMinIdleSeconds: 15 * 60,
+                runawayMinIdleSeconds: is8GB ? 5 * 60 : 15 * 60,
                 vmAvailableSoftFloorBytes: is8GB ? 900 * mib : (is16GB ? 1500 * mib : 2500 * mib),
                 vmAvailableCriticalFloorBytes: is8GB ? 350 * mib : (is16GB ? 600 * mib : 1000 * mib),
                 swapSoftCeilingBytes: is8GB ? 2500 * mib : 4 * gib
@@ -103,10 +103,10 @@ struct TabMemoryPolicy: Equatable {
                 pinnedFavIdleTimeout: is8GB ? 30 * 60 : (is16GB ? 60 * 60 : 120 * 60),
                 backgroundSoftBudgetBytes: is8GB ? 900 * mib : (is16GB ? 2 * gib : (is32GB ? 4 * gib : 6 * gib)),
                 backgroundHardCeilingBytes: is8GB ? 1400 * mib : (is16GB ? 2800 * mib : (is32GB ? 5500 * mib : 8 * gib)),
-                softBudgetMinIdleSeconds: 8 * 60,
+                softBudgetMinIdleSeconds: is8GB ? 3 * 60 : 8 * 60,
                 hardCeilingMinIdleSeconds: 10 * 60,
                 runawayTabFootprintBytes: is8GB ? 600 * mib : (is16GB ? 900 * mib : 1400 * mib),
-                runawayMinIdleSeconds: 10 * 60,
+                runawayMinIdleSeconds: is8GB ? 3 * 60 : 10 * 60,
                 vmAvailableSoftFloorBytes: is8GB ? 1300 * mib : (is16GB ? 2200 * mib : 3500 * mib),
                 vmAvailableCriticalFloorBytes: is8GB ? 500 * mib : (is16GB ? 900 * mib : 1400 * mib),
                 swapSoftCeilingBytes: is8GB ? 1200 * mib : 2500 * mib
@@ -1456,6 +1456,7 @@ class TabManager: ObservableObject {
         let settings = SettingsStore.shared
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let activePID: pid_t? = activeTab?.browserPage?.webContentProcessID.flatMap { $0 > 0 ? $0 : nil }
         let performFreeze = freezeAction ?? { tab in
             tab.browserPage?.freezePageIfEligible() ?? false
         }
@@ -1465,6 +1466,7 @@ class TabManager: ObservableObject {
             for tab in container.tabs where tab.isWebViewReady {
                 if tab.id == activeTab?.id { continue }
                 if tab.isLoading || tab.isPlayingMedia || tab.isFrozen { continue }
+                if let activePID, let pid = tab.browserPage?.webContentProcessID, pid == activePID { continue }
                 if tab.browserPage?.isCapturingMedia == true { continue }
                 if activeOpenerIDs.contains(tab.id) { continue }
                 if AgentActivityTracker.shared.isTabProtectedFromEviction(tab.id, now: now) { continue }

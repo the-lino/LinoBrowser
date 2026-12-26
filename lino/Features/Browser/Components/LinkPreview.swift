@@ -48,6 +48,7 @@ final class LinkPreviewPillNSView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         // Keep hidden when idle so no transparent CALayer sits over WKWebView during scrolling.
         isHidden = true
         setupLayers()

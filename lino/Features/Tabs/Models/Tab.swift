@@ -31,6 +31,13 @@ final class TabHoverState: ObservableObject {
     @Published var hoveredLinkURL: String?
 }
 
+/// Isolated from `Tab` so focusing/blurring webpage inputs never triggers `Tab.objectWillChange`
+/// or rebuilds `URLBar` on the input-focus frame.
+final class TabPasswordOverlayState: ObservableObject {
+    @Published var passwordOverlayState: PasswordAutofillOverlayState?
+    @Published var passwordTriggerOverlayState: PasswordAutofillOverlayState?
+}
+
 // MARK: - Tab
 
 @Model
@@ -108,8 +115,23 @@ class Tab: ObservableObject, Identifiable {
     @Transient var savedInteractionState: Any?
     @Transient var navigationState = TabNavigationState()
     @Transient var passwordCoordinator: PasswordAutofillCoordinator?
-    @Transient @Published var passwordOverlayState: PasswordAutofillOverlayState?
-    @Transient @Published var passwordTriggerOverlayState: PasswordAutofillOverlayState?
+    @Transient let passwordOverlayModel = TabPasswordOverlayState()
+    @Transient var passwordOverlayState: PasswordAutofillOverlayState? {
+        get { passwordOverlayModel.passwordOverlayState }
+        set {
+            if passwordOverlayModel.passwordOverlayState != newValue {
+                passwordOverlayModel.passwordOverlayState = newValue
+            }
+        }
+    }
+    @Transient var passwordTriggerOverlayState: PasswordAutofillOverlayState? {
+        get { passwordOverlayModel.passwordTriggerOverlayState }
+        set {
+            if passwordOverlayModel.passwordTriggerOverlayState != newValue {
+                passwordOverlayModel.passwordTriggerOverlayState = newValue
+            }
+        }
+    }
     @Transient @Published var pendingPasswordSave: PendingPasswordSaveState?
     @Transient @Published var isPasswordSavePopoverPresented: Bool = false
     @Transient @Published var pendingUserscriptInstall: PendingUserscriptInstallState?

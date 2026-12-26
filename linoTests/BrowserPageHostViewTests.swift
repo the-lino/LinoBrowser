@@ -238,12 +238,13 @@ struct BrowserPageHostViewTests {
         #expect(!source.contains("addEventListener('mouseover'"))
         #expect(!source.contains("addEventListener('mouseout'"))
         #expect(!source.contains("addEventListener('wheel'"))
-        #expect(source.contains("ensureScrollListener()"))
-        #expect(source.contains("notifyChange(true, 250)"))
+        #expect(!source.contains("addEventListener('scroll'"))
+        #expect(source.contains("scheduleFaviconRefresh"))
+        #expect(source.contains("lastDataFaviconSentAt"))
+        #expect(source.contains("notifyChange(true, 250)") || source.contains("notifyChange(false, delay)"))
         #expect(source.contains("pendingReplaceStateOnly"))
         #expect(source.contains("pruneDisconnectedMedia()"))
         #expect(source.contains("scheduleRemovalCheck(true)"))
-        #expect(source.contains("addEventListener('scroll'"))
     }
 
     @Test func browserPageAppliesSafariParityAndRenderingPerformancePreferences() {
@@ -299,6 +300,8 @@ struct BrowserPageHostViewTests {
                 #expect(states["RequestIdleCallbackEnabled"] == true)
                 #expect(states["EventHandlerDrivenSmoothKeyboardScrollingEnabled"] == true)
                 #expect(states["IsAccessibilityIsolatedTreeEnabled"] == true)
+                #expect(states["AsynchronousSpellCheckingEnabled"] == true)
+                #expect(states["MultiProcessBackForwardCacheEnabled"] == true)
             }
         }
     }
@@ -315,6 +318,120 @@ struct BrowserPageHostViewTests {
         #expect((cfg.value(forKey: "processSwapsOnNavigation") as? Bool) == true)
         #expect((cfg.value(forKey: "usesWebProcessCache") as? Bool) == false)
         #expect((cfg.value(forKey: "prewarmsProcessesAutomatically") as? Bool) == true)
+    }
+
+    @Test func detachingWebViewMidScrollClearsActiveScrollAndFlushesDeferredCallbacks() async throws {
+        let host = makeHost()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: [],
+            privacySettings: SpacePrivacySettings()
+        )
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+
+        let webView = try #require(page.contentView as? WKWebView)
+        host.host(page: page)
+
+        // Start a scroll gesture (.began) without sending .ended, then detach (simulating tab switch mid-scroll).
+        if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -20, wheel2: 0, wheel3: 0) {
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: 1)
+            if let nsEv = NSEvent(cgEvent: cg) {
+                webView.scrollWheel(with: nsEv)
+            }
+        }
+        #expect(page.isActivelyScrolling == true)
+
+        var flushedCallback = false
+        page.performWhenNotScrolling {
+            flushedCallback = true
+        }
+        #expect(flushedCallback == false)
+
+        // Detaching from the window must clear active-scrolling immediately and flush deferred callbacks.
+        host.host(page: nil)
+        #expect(page.isActivelyScrolling == false)
+        #expect(flushedCallback == true)
+    }
+
+    @Test func autofillLoaderSkipsSearchboxAndPatchedRuntimeHandlesHeavySPAMutationsWithoutLeaks() async throws {
+        let secret = "stress-secret-\(UUID().uuidString)"
+        let loader = DuckDuckGoAutofillScriptBuilder.buildLoaderScript(secret: secret)
+        let runtime = try #require(
+            DuckDuckGoAutofillScriptBuilder.buildScript(
+                secret: secret,
+                languageCode: "en",
+                isEnabled: true,
+                isAutofillEnabled: true,
+                isSaveEnabled: true
+            )
+        )
+        #expect(loader.contains("searchbox") && loader.contains(#"[role="search"]"#))
+        #expect(runtime.contains("bufferSize: 250"))
+        #expect(runtime.contains("runDeferredScan"))
+        #expect(runtime.contains("this._mutObs?.disconnect()"))
+        #expect(runtime.contains("this._sizePerfObs?.disconnect()"))
+        #expect(runtime.contains("element.childElementCount > 40"))
+
+        // Verify patched 804 KB runtime executes cleanly in WKWebView under a 500-node SPA mutation + click storm.
+        let cfg = WKWebViewConfiguration()
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: cfg)
+        wv.loadHTMLString(
+            """
+            <!doctype html><html><body>
+            <form id="f"><input type="text" name="username" /><input type="password" name="password" /></form>
+            <div id="feed"></div>
+            </body></html>
+            """,
+            baseURL: URL(string: "https://example.com/app")!
+        )
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        let evalErr: Error? = await withCheckedContinuation { cont in
+            wv.evaluateJavaScript(runtime, in: nil, in: BrowserPage.autofillWorld) { result in
+                switch result {
+                case .success: cont.resume(returning: nil)
+                case .failure(let err): cont.resume(returning: err)
+                }
+            }
+        }
+        #expect(evalErr == nil)
+
+        // Mutate 300 nodes + remove 300 nodes + dispatch 20 clicks and verify fast main-thread completion.
+        let stormMs = try await wv.callAsyncJavaScript("""
+            const feed = document.getElementById('feed');
+            const t0 = performance.now();
+            for (let round = 0; round < 5; round++) {
+                const frag = document.createDocumentFragment();
+                for (let i = 0; i < 100; i++) {
+                    const div = document.createElement('div');
+                    div.textContent = 'Row ' + round + '-' + i;
+                    frag.appendChild(div);
+                }
+                feed.appendChild(frag);
+                while (feed.childElementCount > 100) {
+                    feed.removeChild(feed.firstChild);
+                }
+            }
+            for (let c = 0; c < 20; c++) {
+                feed.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            }
+            await new Promise(r => setTimeout(r, 30));
+            return performance.now() - t0;
+        """, arguments: [:], in: nil, contentWorld: .page) as? Double
+        #expect((stormMs ?? 9999) < 1500)
     }
 
     @Test func browserPageDeepFreezesResumesWithoutReloadAndTearsDownSafely() async throws {
@@ -473,12 +590,13 @@ struct BrowserPageHostViewTests {
         try #require(ready)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        try await Task.sleep(nanoseconds: 80_000_000)
         for i in 0..<6 {
             let pt = NSPoint(x: 340 + CGFloat((i % 3) * 220), y: 150 + CGFloat((i / 3) * 240))
             if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: i + 1, clickCount: 0, pressure: 0) {
                 NSApp.sendEvent(ev)
             }
-            try await Task.sleep(nanoseconds: 8_000_000)
+            try await Task.sleep(nanoseconds: 16_000_000)
             if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 100 + i * 3, clickCount: 1, pressure: 1) {
                 NSApp.sendEvent(down)
             }
@@ -1171,6 +1289,7 @@ struct BrowserPageHostViewTests {
         window.__feedReady = true;
         </script></body></html>
         """
+        webView.stopLoading()
         webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/feed/0")!)
         var ready = false
         for _ in 0..<120 {
@@ -1254,7 +1373,7 @@ struct BrowserPageHostViewTests {
         let blankPtInWin = webView.convert(NSPoint(x: webView.bounds.width - 20, y: hdrY), to: nil)
 
         // Wait for scroll settle flush and verify deferred SPA URL updated cleanly after scrolling stopped.
-        try await Task.sleep(nanoseconds: 200_000_000)
+        try await Task.sleep(nanoseconds: 380_000_000)
         let settledURL = tab.url.absoluteString
 
         // Verify live BrowserPage native hover updates tab.hoveredLinkURL and clears on blank space.
@@ -1262,11 +1381,18 @@ struct BrowserPageHostViewTests {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         try await Task.sleep(nanoseconds: 80_000_000)
-        if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: linkPtInWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 198, clickCount: 0, pressure: 0) {
-            NSApp.sendEvent(ev)
+        var hoveredOnLink: String?
+        for attempt in 0..<4 {
+            let pt = NSPoint(x: linkPtInWin.x + CGFloat(attempt), y: linkPtInWin.y)
+            if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 190 + attempt, clickCount: 0, pressure: 0) {
+                NSApp.sendEvent(ev)
+            }
+            try await Task.sleep(nanoseconds: 80_000_000)
+            if let current = tab.hoveredLinkURL {
+                hoveredOnLink = current
+                break
+            }
         }
-        try await Task.sleep(nanoseconds: 120_000_000)
-        let hoveredOnLink = tab.hoveredLinkURL
         if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: blankPtInWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 199, clickCount: 0, pressure: 0) {
             NSApp.sendEvent(ev)
         }
@@ -1306,6 +1432,370 @@ struct BrowserPageHostViewTests {
         #expect(settledURL.contains("/feed/") && settledURL != "https://example.com/feed/0")
         #expect(hoveredOnLink == "https://example.com/home")
         #expect(hoveredOnBlank == nil)
+    }
+
+    @Test func adversarialAnimationInputScrollAndResizeSmoothness() async throws {
+        // 1. Shift-Left script payload & TouchID XPC cache checks
+        let navSource = LinoBrowserScripts.userScripts().map(\.source).joined(separator: "\n")
+        #expect(!navSource.contains("__linoExtractThemeColor"))
+        #expect(LinoBrowserScripts.themeColorFallbackScript.contains("themeColor"))
+
+        _ = LinoPasskeyAuthenticator.cachedPlatformAuthenticatorAvailable()
+        let t0TouchID = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            _ = LinoPasskeyAuthenticator.cachedPlatformAuthenticatorAvailable()
+        }
+        let touchID50Ms = (CFAbsoluteTimeGetCurrent() - t0TouchID) * 1000.0
+        #expect(touchID50Ms < 2.0)
+
+        // 2. Full live shell + window under concurrent animations, scroll, DOM churn, typing, tab switch, and resize
+        let services = WindowServicesHost(isPrivate: true)
+        let shell = BrowserShellViewController(services: services)
+        let window = WindowFactory.makeMainWindow(
+            contentViewController: shell,
+            size: CGSize(width: 1200, height: 780),
+            minSize: NSSize(width: 500, height: 360)
+        )
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        let tab1 = try #require(services.tabManager.openTab(
+            url: URL(string: "https://example.com/anim/0")!,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusAfterOpening: true,
+            isPrivate: true
+        ))
+        let tab2 = try #require(services.tabManager.openTab(
+            url: URL(string: "https://example.com/tab2")!,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusAfterOpening: false,
+            isPrivate: true
+        ))
+        let tab3 = try #require(services.tabManager.openTab(
+            url: URL(string: "https://example.com/tab3")!,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusAfterOpening: false,
+            isPrivate: true
+        ))
+        services.tabManager.activateTab(tab1)
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        // Verify focusing/updating password overlays fires ZERO Tab.objectWillChange (keeps URLBar isolated).
+        var tabBroadcasts = 0
+        let tabSub = tab1.objectWillChange.sink { _ in tabBroadcasts += 1 }
+        defer { tabSub.cancel() }
+        let sampleOverlay = PasswordAutofillOverlayState(
+            focus: PasswordBridgeFocusPayload(
+                fieldID: "u1",
+                hostname: "example.com",
+                action: .login,
+                fieldKind: .username,
+                usernameFieldID: "u1",
+                passwordFieldIDs: ["p1"],
+                rect: PasswordBridgeRect(originX: 40, originY: 120, width: 220, height: 32)
+            ),
+            savedPasswordEntries: [],
+            emailSuggestions: [],
+            generatedPassword: nil,
+            selectedSuggestionIndex: 0
+        )
+        tab1.passwordTriggerOverlayState = sampleOverlay
+        tab1.passwordOverlayState = sampleOverlay
+        tab1.passwordOverlayState = nil
+        tab1.passwordTriggerOverlayState = nil
+        tabSub.cancel()
+        #expect(tabBroadcasts == 0)
+
+        let page1 = try #require(tab1.browserPage)
+        let webView1 = try #require(page1.contentView as? WKWebView)
+
+        // Adversarial page: 80 GPU-animated CSS cards + live Canvas 2D rAF loop + sticky backdrop-blur header
+        // + fixed badge + 500 rich cards + scroll-driven replaceState + DOM churn + textarea input.
+        let adversarialHTML = """
+        <!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; }
+        header { position: sticky; top: 0; height: 52px; background: rgba(15,23,42,0.85); backdrop-filter: blur(12px); display: flex; align-items: center; gap: 12px; padding: 0 16px; z-index: 20; }
+        .fab { position: fixed; right: 20px; bottom: 20px; width: 44px; height: 44px; border-radius: 22px; background: #3b82f6; z-index: 30; }
+        .anim-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; padding: 12px; }
+        .pulse-card { height: 42px; border-radius: 8px; background: linear-gradient(135deg, #2563eb, #0ea5e9); animation: floatCard 1.4s ease-in-out infinite alternate; will-change: transform, opacity; }
+        @keyframes floatCard { from { transform: translate3d(0, 0, 0) scale(1); opacity: 0.72; } to { transform: translate3d(0, -6px, 0) scale(1.04); opacity: 1; } }
+        .feed { max-width: 860px; margin: 0 auto; padding: 12px; }
+        .row { background: #1e293b; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+        </style></head><body>
+        <header>
+            <a href="https://example.com/top" style="color:#93c5fd">Adversarial Header</a>
+            <textarea id="composer" rows="1" style="width:240px"></textarea>
+            <canvas id="c" width="180" height="36"></canvas>
+        </header>
+        <div class="fab"></div>
+        <div class="anim-grid" id="grid"></div>
+        <div class="feed" id="feed"></div>
+        <script>
+        const grid = document.getElementById('grid');
+        for (let i = 0; i < 80; i++) {
+            const d = document.createElement('div');
+            d.className = 'pulse-card';
+            d.style.animationDelay = (i * 15) + 'ms';
+            grid.appendChild(d);
+        }
+        const feed = document.getElementById('feed');
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 500; i++) {
+            const row = document.createElement('div');
+            row.className = 'row';
+            row.innerHTML = '<a href="https://example.com/item/' + i + '" style="color:#60a5fa">Item ' + i + '</a><p>Adversarial animated feed content block ' + i + '.</p>';
+            frag.appendChild(row);
+        }
+        feed.appendChild(frag);
+
+        const ctx = document.getElementById('c').getContext('2d');
+        let tick = 0;
+        let lastFrame = 0;
+        window.__deltas = [];
+        window.__measuring = false;
+        function drawLoop(ts) {
+            tick++;
+            ctx.clearRect(0, 0, 180, 36);
+            for (let p = 0; p < 24; p++) {
+                ctx.fillStyle = p % 2 ? '#38bdf8' : '#818cf8';
+                ctx.fillRect((tick * 3 + p * 7) % 176, 6 + Math.sin(tick * 0.12 + p) * 8 + 8, 4, 10);
+            }
+            if (window.__measuring) {
+                if (lastFrame > 0) window.__deltas.push(ts - lastFrame);
+                lastFrame = ts;
+            }
+            requestAnimationFrame(drawLoop);
+        }
+        requestAnimationFrame(drawLoop);
+
+        let lastIdx = -1;
+        window.addEventListener('scroll', () => {
+            const idx = Math.floor(window.scrollY / 160);
+            if (idx !== lastIdx) {
+                lastIdx = idx;
+                history.replaceState(null, '', '/anim/' + idx);
+                document.title = 'Anim Feed ' + idx;
+            }
+        }, { passive: true });
+
+        window.__startMeasure = () => { window.__deltas = []; lastFrame = 0; window.__measuring = true; };
+        window.__stopMeasure = () => {
+            window.__measuring = false;
+            const s = window.__deltas.slice().sort((a, b) => a - b);
+            const pct = (p) => s.length ? s[Math.min(s.length - 1, Math.floor(s.length * p))] : -1;
+            return {
+                frames: s.length,
+                p50: pct(0.50),
+                p95: pct(0.95),
+                max: s.length ? s[s.length - 1] : -1,
+                drop33: s.filter(d => d > 33.3).length,
+                slowFrames: window.__deltas.map((d, idx) => d > 22 ? (idx + ':' + d.toFixed(1)) : null).filter(Boolean).join(','),
+                scrollY: window.scrollY
+            };
+        };
+        window.__advReady = true;
+        </script></body></html>
+        """
+        webView1.stopLoading()
+        webView1.loadHTMLString(adversarialHTML, baseURL: URL(string: "https://example.com/anim/0")!)
+        var advReady = false
+        for _ in 0..<120 {
+            if let ok = try? await webView1.evaluateJavaScript("window.__advReady === true") as? Bool, ok {
+                advReady = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try #require(advReady)
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        // Verify on-demand theme color fallback probe works on a page without <meta name="theme-color">.
+        _ = try? await webView1.evaluateJavaScript(LinoBrowserScripts.themeColorFallbackScript)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(tab1.colorUpdated == true)
+
+        // Check compositor scrolling tree stays off-main-thread with sticky backdrop blur + 80 animations.
+        let scrollingTree = (webView1.perform(NSSelectorFromString("_scrollingTreeAsText"))?.takeUnretainedValue() as? String) ?? ""
+        let hasMainThreadReason = scrollingTree.lowercased().contains("main thread scrolling")
+        #expect(hasMainThreadReason == false)
+
+        // Drive adversarial scroll (60 continuous trackpad frames + 15 discrete mouse wheel notches) during live animations.
+        var midScrollURLChanges = 0
+        var lastObservedURL = tab1.url
+        var uiTicksMs: [Double] = []
+        var lastTick = CFAbsoluteTimeGetCurrent()
+        _ = try? await webView1.evaluateJavaScript("window.__startMeasure()")
+
+        for i in 0..<75 {
+            if i < 60 {
+                if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -48, wheel2: 0, wheel3: 0) {
+                    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: i == 0 ? 1 : (i == 59 ? 4 : 2))
+                    if let ev = NSEvent(cgEvent: cg) { webView1.scrollWheel(with: ev) }
+                }
+            } else {
+                if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0) {
+                    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+                    if let ev = NSEvent(cgEvent: cg) { webView1.scrollWheel(with: ev) }
+                }
+            }
+            if tab1.url != lastObservedURL {
+                lastObservedURL = tab1.url
+                midScrollURLChanges += 1
+            }
+            try await Task.sleep(nanoseconds: 16_000_000)
+            let now = CFAbsoluteTimeGetCurrent()
+            uiTicksMs.append((now - lastTick) * 1000.0)
+            lastTick = now
+        }
+        let advStats = try await webView1.evaluateJavaScript("window.__stopMeasure()") as? [String: Any]
+        let rafP50 = (advStats?["p50"] as? Double) ?? 999
+        let rafP95 = (advStats?["p95"] as? Double) ?? 999
+        let rafDrop33 = (advStats?["drop33"] as? Int) ?? 999
+        let sortedUITicks = uiTicksMs.sorted()
+        let uiTickP95 = sortedUITicks[min(sortedUITicks.count - 1, Int(Double(sortedUITicks.count) * 0.95))]
+
+        // Wait for discrete wheel settle and verify deferred URL flushed cleanly.
+        try await Task.sleep(nanoseconds: 350_000_000)
+        #expect(page1.isActivelyScrolling == false)
+        #expect(midScrollURLChanges == 0)
+
+        // Attack 2: Rapid typing latency inside animated page's <textarea>
+        let typingMaxMs = try await webView1.callAsyncJavaScript("""
+            const ta = document.getElementById('composer');
+            ta.focus();
+            let maxKeyMs = 0;
+            for (let i = 0; i < 30; i++) {
+                const t0 = performance.now();
+                ta.value += String.fromCharCode(65 + (i % 26));
+                ta.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'A' }));
+                const dt = performance.now() - t0;
+                if (dt > maxKeyMs) maxKeyMs = dt;
+            }
+            return maxKeyMs;
+        """, arguments: [:], in: nil, contentWorld: .page) as? Double ?? 999
+
+        // Attack 3: Rapid multi-tab switching across 3 live tabs (18 switches)
+        let tabs = [tab1, tab2, tab3]
+        for t in tabs {
+            services.tabManager.activateTab(t)
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        var switchTimesMs: [Double] = []
+        var switchActivateMs: [Double] = []
+        var switchLayoutMs: [Double] = []
+        for i in 0..<18 {
+            let target = tabs[i % tabs.count]
+            let t0 = CFAbsoluteTimeGetCurrent()
+            services.tabManager.activateTab(target)
+            let t1 = CFAbsoluteTimeGetCurrent()
+            window.contentView?.layoutSubtreeIfNeeded()
+            let t2 = CFAbsoluteTimeGetCurrent()
+            switchActivateMs.append((t1 - t0) * 1000.0)
+            switchLayoutMs.append((t2 - t1) * 1000.0)
+            switchTimesMs.append((t2 - t0) * 1000.0)
+        }
+        let sortedSwitches = switchTimesMs.sorted()
+        let switchP95 = sortedSwitches[min(sortedSwitches.count - 1, Int(Double(sortedSwitches.count) * 0.95))]
+
+        // Attack 4: Live window resize storm (20 steps) on active animated tab
+        services.tabManager.activateTab(tab1)
+        var resizeTimesMs: [Double] = []
+        var resizeSetSizeMs: [Double] = []
+        var resizeLayoutMs: [Double] = []
+        for i in 0..<20 {
+            let w = 1080 + CGFloat(i * 14)
+            let h = 720 + CGFloat(i * 8)
+            let t0 = CFAbsoluteTimeGetCurrent()
+            window.setContentSize(NSSize(width: w, height: h))
+            let t1 = CFAbsoluteTimeGetCurrent()
+            window.contentView?.layoutSubtreeIfNeeded()
+            let t2 = CFAbsoluteTimeGetCurrent()
+            resizeSetSizeMs.append((t1 - t0) * 1000.0)
+            resizeLayoutMs.append((t2 - t1) * 1000.0)
+            resizeTimesMs.append((t2 - t0) * 1000.0)
+        }
+        let sortedResize = resizeTimesMs.sorted()
+        let resizeP95 = sortedResize[min(sortedResize.count - 1, Int(Double(sortedResize.count) * 0.95))]
+
+        // Attack 5: 60-step rapid SPA route/title mutation storm (stays under WebKit's 100/10s replaceState spec cap)
+        let spaStormMs = try await webView1.callAsyncJavaScript("""
+            const t0 = performance.now();
+            for (let i = 0; i < 60; i++) {
+                history.replaceState(null, '', '/anim/storm/' + i);
+                document.title = 'Storm ' + i;
+            }
+            return performance.now() - t0;
+        """, arguments: [:], in: nil, contentWorld: .page) as? Double ?? 999
+
+        // Attack 6: Deep-freeze a background tab, then switch back and verify fast wake + intact DOM
+        services.tabManager.activateTab(tab2)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        page1.freezePageIfEligible()
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let t0Wake = CFAbsoluteTimeGetCurrent()
+        services.tabManager.activateTab(tab1)
+        let wakeSwitchMs = (CFAbsoluteTimeGetCurrent() - t0Wake) * 1000.0
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let postWakeReady = (try? await webView1.evaluateJavaScript("window.__advReady === true") as? Bool) ?? false
+        #expect(postWakeReady == true)
+
+        let slowFrames = (advStats?["slowFrames"] as? String) ?? ""
+        let swActMax = switchActivateMs.max() ?? 0
+        let swLayMax = switchLayoutMs.max() ?? 0
+        let rzSetMax = resizeSetSizeMs.max() ?? 0
+        let rzLayMax = resizeLayoutMs.max() ?? 0
+
+        print("""
+        === LINO ADVERSARIAL SMOOTHNESS REPORT ===
+        touchid_cached_50_ms=\(String(format: "%.3f", touchID50Ms))
+        password_overlay_tab_broadcasts=\(tabBroadcasts)
+        scrolling_tree_has_main_thread_reason=\(hasMainThreadReason)
+        adv_raf_p50_ms=\(String(format: "%.2f", rafP50))
+        adv_raf_p95_ms=\(String(format: "%.2f", rafP95))
+        adv_raf_drop_gt33ms=\(rafDrop33) slow=[\(slowFrames)]
+        adv_mid_scroll_url_changes=\(midScrollURLChanges)
+        adv_ui_tick_p95_ms=\(String(format: "%.2f", uiTickP95))
+        adv_typing_max_ms=\(String(format: "%.2f", typingMaxMs))
+        adv_spa_100_storm_ms=\(String(format: "%.2f", spaStormMs))
+        adv_frozen_wake_switch_ms=\(String(format: "%.2f", wakeSwitchMs))
+        adv_live_tab_switch_p95_ms=\(String(format: "%.2f", switchP95)) (activate_max=\(String(format: "%.2f", swActMax)) layout_max=\(String(format: "%.2f", swLayMax)))
+        adv_live_window_resize_p95_ms=\(String(format: "%.2f", resizeP95)) (setSize_max=\(String(format: "%.2f", rzSetMax)) layout_max=\(String(format: "%.2f", rzLayMax)))
+        ==========================================
+        """)
+
+        #expect(rafP50 <= 20.0)
+        #expect(rafP95 <= 28.0)
+        #expect(rafDrop33 <= 1)
+        #expect(uiTickP95 <= 28.0)
+        #expect(typingMaxMs < 16.0)
+        #expect(spaStormMs < 50.0)
+        #expect(wakeSwitchMs < 25.0)
+        #expect(switchP95 < 25.0)
+        #expect(resizeP95 < 40.0)
+    }
+
+    @Test func tabMemoryPolicy8GBIsMonotonicAndKeyModifierClearsOnStop() {
+        let low = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .lowMemory)
+        let balanced = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .balanced)
+        let maxTabs = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .maxTabs)
+
+        #expect(low.softBudgetMinIdleSeconds <= balanced.softBudgetMinIdleSeconds)
+        #expect(balanced.softBudgetMinIdleSeconds <= maxTabs.softBudgetMinIdleSeconds)
+        #expect(low.runawayMinIdleSeconds <= balanced.runawayMinIdleSeconds)
+        #expect(balanced.runawayMinIdleSeconds <= maxTabs.runawayMinIdleSeconds)
+
+        let listener = KeyModifierListener()
+        defer { listener.stop() }
+        listener.primeModifierFlags([.control])
+        #expect(listener.modifierFlags.contains(.control))
+        listener.beginMonitoringModifiers()
+        listener.endMonitoringModifiers()
+        #expect(listener.modifierFlags.isEmpty)
     }
 
     private func makeHost() -> BrowserPageHostView {

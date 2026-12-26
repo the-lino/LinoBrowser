@@ -20,6 +20,7 @@ private struct ContainerContentWidthPreferenceKey: PreferenceKey {
 
 private final class ContainerSwitcherController: ObservableObject {
     weak var targetWindow: NSWindow?
+    weak var switcherView: NSView?
     var onScroll: ((NSEvent) -> NSEvent?)?
     private var monitor: Any?
     private var edgeScrollTimer: Timer?
@@ -90,6 +91,112 @@ private final class ContainerSwitcherController: ObservableObject {
 }
 
 struct ContainerSwitcher: View {
+    var allowsReordering: Bool = true
+    let onContainerSelected: (TabContainer) -> Void
+
+    @Environment(\.windowServices) private var windowServices
+
+    static func openTabCount(in container: TabContainer) -> Int {
+        ContainerSwitcherBody.openTabCount(in: container)
+    }
+
+    static func targetReorderDestination(
+        draggedID: UUID,
+        orderedIDs: [UUID],
+        slotFrames: [UUID: CGRect],
+        desiredCenterX: CGFloat
+    ) -> UUID? {
+        ContainerSwitcherBody.targetReorderDestination(
+            draggedID: draggedID,
+            orderedIDs: orderedIDs,
+            slotFrames: slotFrames,
+            desiredCenterX: desiredCenterX
+        )
+    }
+
+    static func shouldConsumeScrollEvent(
+        eventWindow: NSWindow?,
+        ownerWindow: NSWindow?,
+        hasWindowServices: Bool
+    ) -> Bool {
+        ContainerSwitcherBody.shouldConsumeScrollEvent(
+            eventWindow: eventWindow,
+            ownerWindow: ownerWindow,
+            hasWindowServices: hasWindowServices
+        )
+    }
+
+    var body: some View {
+        if let services = windowServices {
+            IsolatedContainerSwitcherWrapper(
+                allowsReordering: allowsReordering,
+                services: services,
+                onContainerSelected: onContainerSelected
+            )
+        } else {
+            StandaloneContainerSwitcherWrapper(
+                allowsReordering: allowsReordering,
+                onContainerSelected: onContainerSelected
+            )
+        }
+    }
+}
+
+/// Production Space switcher: subscribes ONLY to `activeContainer?.id` (never `activeTab`) so
+/// tab switches never re-evaluate the Space switcher's nested `GeometryReader`s or `PreferenceKey`s.
+private struct IsolatedContainerSwitcherWrapper: View {
+    let allowsReordering: Bool
+    let services: WindowServicesHost
+    let onContainerSelected: (TabContainer) -> Void
+
+    @State private var activeContainerID: UUID?
+
+    init(
+        allowsReordering: Bool,
+        services: WindowServicesHost,
+        onContainerSelected: @escaping (TabContainer) -> Void
+    ) {
+        self.allowsReordering = allowsReordering
+        self.services = services
+        self.onContainerSelected = onContainerSelected
+        _activeContainerID = State(initialValue: services.tabManager.activeContainer?.id)
+    }
+
+    var body: some View {
+        ContainerSwitcherBody(
+            allowsReordering: allowsReordering,
+            tabManager: services.tabManager,
+            resolveDialogManager: { services.dialogManager },
+            activeContainerID: activeContainerID,
+            onContainerSelected: onContainerSelected
+        )
+        .onReceive(services.tabManager.$activeContainer.map(\.?.id).removeDuplicates()) { nextID in
+            if activeContainerID != nextID {
+                activeContainerID = nextID
+            }
+        }
+    }
+}
+
+private struct StandaloneContainerSwitcherWrapper: View {
+    let allowsReordering: Bool
+    let onContainerSelected: (TabContainer) -> Void
+
+    @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var dialogManager: DialogManager
+
+    var body: some View {
+        ContainerSwitcherBody(
+            allowsReordering: allowsReordering,
+            tabManager: tabManager,
+            resolveDialogManager: { self.dialogManager },
+            activeContainerID: tabManager.activeContainer?.id,
+            onContainerSelected: onContainerSelected
+        )
+    }
+}
+
+private struct ContainerSwitcherBody: View {
     private enum DragMode: Equatable {
         case none
         case scrolling
@@ -106,13 +213,14 @@ struct ContainerSwitcher: View {
     private static let edgeAutoScrollStep: CGFloat = 4
 
     var allowsReordering: Bool = true
+    let tabManager: TabManager
+    let resolveDialogManager: () -> DialogManager
+    let activeContainerID: UUID?
     let onContainerSelected: (TabContainer) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.window) private var window: NSWindow?
     @Environment(\.windowServices) private var windowServices
-    @EnvironmentObject var tabManager: TabManager
-    @EnvironmentObject var dialogManager: DialogManager
     @EnvironmentObject var privacyMode: PrivacyMode
     @Query(sort: \TabContainer.createdAt, order: .forward) var rawContainers: [TabContainer]
 
@@ -192,9 +300,8 @@ struct ContainerSwitcher: View {
             .onAppear {
                 viewportWidth = currentViewportWidth
                 controller.targetWindow = windowServices?.window ?? window
-                installScrollWheelMonitor()
                 userScrolledAwayFromActive = false
-                pendingRevealContainerID = tabManager.activeContainer?.id
+                pendingRevealContainerID = activeContainerID
                 flushPendingReveal(animated: false)
             }
             .onChange(of: currentViewportWidth) { _, newWidth in
@@ -210,6 +317,11 @@ struct ContainerSwitcher: View {
             }
         }
         .frame(height: ContainerConstants.UI.normalButtonWidth)
+        .background(
+            ContainerSwitcherAnchorView { view in
+                controller.switcherView = view
+            }
+        )
         .onPreferenceChange(ContainerContentWidthPreferenceKey.self) { newWidth in
             contentWidth = newWidth
             clampScrollOffset()
@@ -221,14 +333,19 @@ struct ContainerSwitcher: View {
         }
         .onHover { hovering in
             isSwitcherHovered = hovering
-            if !hovering {
+            if hovering {
+                // Attach the scroll-wheel monitor only while hovering the Space bar so webpage
+                // scrolling never routes 60-120 Hz wheel events through a Swift local monitor.
+                installScrollWheelMonitor()
+            } else {
+                controller.stopScrollMonitor()
                 controller.cancelHoverExit()
                 withAnimation(.easeOut(duration: 0.12)) {
                     hoveredContainer = nil
                 }
             }
         }
-        .onChange(of: tabManager.activeContainer?.id) { _, activeID in
+        .onChange(of: activeContainerID) { _, activeID in
             userScrolledAwayFromActive = false
             pendingRevealContainerID = activeID
             flushPendingReveal(animated: true)
@@ -244,6 +361,7 @@ struct ContainerSwitcher: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            controller.stopScrollMonitor()
             controller.cancelHoverExit()
             isSwitcherHovered = false
             hoveredContainer = nil
@@ -260,7 +378,7 @@ struct ContainerSwitcher: View {
 
     @ViewBuilder
     private func containerButton(for container: TabContainer, orderedContainers: [TabContainer]) -> some View {
-        let isActive = tabManager.activeContainer?.id == container.id
+        let isActive = activeContainerID == container.id
         let isHovered = hoveredContainer == container.id && dragMode == .none
         let isDraggingThis = dragMode == .reordering(container.id)
         let fontSize: CGFloat = container.emoji == ContainerConstants.defaultEmoji ? 24 : 12
@@ -338,6 +456,7 @@ struct ContainerSwitcher: View {
         .contextMenu {
             if !privacyMode.isPrivate {
                 Button("Edit Container") {
+                    let dialogManager = resolveDialogManager()
                     dialogManager.show { id in
                         EditContainerModal(
                             container: container,
@@ -354,7 +473,7 @@ struct ContainerSwitcher: View {
                 }
                 Divider()
                 Button("Delete Container") {
-                    dialogManager.confirm(
+                    resolveDialogManager().confirm(
                         title: L10n.format("Delete \"%@\"?", container.name),
                         message: L10n.string("All tabs and history in this space will be permanently removed."),
                         icon: .spaceCards,
@@ -730,7 +849,7 @@ struct ContainerSwitcher: View {
 
     private func requestRevealActiveIfTracking(animated: Bool) {
         guard !userScrolledAwayFromActive, dragMode == .none,
-              let activeID = tabManager.activeContainer?.id
+              let activeID = activeContainerID
         else { return }
         pendingRevealContainerID = activeID
         flushPendingReveal(animated: animated, clearPending: false)
@@ -770,6 +889,20 @@ struct ContainerSwitcher: View {
     private func installScrollWheelMonitor() {
         let hasWindowServices = windowServices != nil
         controller.onScroll = { [weak windowServices, weak controller] event in
+            // Self-heal before checking `canScroll` so a dropped `.onHover(false)` (e.g. after
+            // `.contextMenu` or sidebar collapse) uninstalls the local monitor even when all Spaces fit.
+            if let switcherView = controller?.switcherView {
+                let localPoint = switcherView.convert(event.locationInWindow, from: nil)
+                if switcherView.isHiddenOrHasHiddenAncestor
+                    || switcherView.window !== event.window
+                    || !switcherView.bounds.contains(localPoint)
+                {
+                    isSwitcherHovered = false
+                    hoveredContainer = nil
+                    controller?.stopScrollMonitor()
+                    return event
+                }
+            }
             guard isSwitcherHovered, canScroll, dragMode == .none else { return event }
             let ownerWindow = windowServices?.window ?? controller?.targetWindow
             guard Self.shouldConsumeScrollEvent(
@@ -788,5 +921,33 @@ struct ContainerSwitcher: View {
             return nil
         }
         controller.startScrollMonitor()
+    }
+}
+
+private struct ContainerSwitcherAnchorView: NSViewRepresentable {
+    let onAttach: (NSView) -> Void
+
+    final class PassThroughAnchorNSView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            layerContentsRedrawPolicy = .never
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassThroughAnchorNSView()
+        onAttach(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        onAttach(nsView)
     }
 }

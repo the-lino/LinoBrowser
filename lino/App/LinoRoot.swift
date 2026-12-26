@@ -176,6 +176,7 @@ final class WindowServicesHost: ObservableObject {
                   !self.appState.isFloatingTabSwitchVisible
             else { return false }
             if event.keyCode == 48, event.modifierFlags.contains(.control) {
+                self.keyModifierListener.primeModifierFlags(event.modifierFlags)
                 DispatchQueue.main.async {
                     self.appState.isFloatingTabSwitchVisible = true
                 }

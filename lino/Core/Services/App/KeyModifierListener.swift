@@ -37,18 +37,10 @@ final class KeyModifierListener: ObservableObject {
     @Published var modifierFlags = NSEvent.ModifierFlags([])
 
     private var flagsMonitor: Any?
+    private var flagsMonitorRefCount = 0
     private var keyDownMonitor: Any?
 
     init() {
-        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            guard let self else { return event }
-            let normalized = event.modifierFlags.intersection(Self.relevantMask)
-            if self.modifierFlags != normalized {
-                self.modifierFlags = normalized
-            }
-            return event
-        }
-
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if self.handleGlobalKeyDown(event) {
@@ -62,10 +54,57 @@ final class KeyModifierListener: ObservableObject {
         stop()
     }
 
+    /// Lazily installs the `.flagsChanged` local event monitor only while a consumer (e.g.
+    /// `FloatingTabSwitcher`) needs live modifier tracking, keeping routine typing free of
+    /// per-Shift/Cmd `@Published` updates.
+    func beginMonitoringModifiers() {
+        flagsMonitorRefCount += 1
+        let current = NSEvent.modifierFlags.intersection(Self.relevantMask)
+        if modifierFlags != current {
+            modifierFlags = current
+        }
+        guard flagsMonitor == nil else { return }
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self else { return event }
+            let normalized = event.modifierFlags.intersection(Self.relevantMask)
+            if self.modifierFlags != normalized {
+                self.modifierFlags = normalized
+            }
+            return event
+        }
+    }
+
+    /// Records the modifier snapshot from a triggering keyDown event (e.g. Ctrl+Tab) before the
+    /// switcher mounts, so a fast Ctrl release before `beginMonitoringModifiers()` still transitions.
+    func primeModifierFlags(_ flags: NSEvent.ModifierFlags) {
+        let normalized = flags.intersection(Self.relevantMask)
+        if modifierFlags != normalized {
+            modifierFlags = normalized
+        }
+    }
+
+    func endMonitoringModifiers() {
+        guard flagsMonitorRefCount > 0 else { return }
+        flagsMonitorRefCount -= 1
+        if flagsMonitorRefCount == 0 {
+            if let flagsMonitor {
+                NSEvent.removeMonitor(flagsMonitor)
+                self.flagsMonitor = nil
+            }
+            if !modifierFlags.isEmpty {
+                modifierFlags = []
+            }
+        }
+    }
+
     func stop() {
+        flagsMonitorRefCount = 0
         if let flagsMonitor {
             NSEvent.removeMonitor(flagsMonitor)
             self.flagsMonitor = nil
+        }
+        if !modifierFlags.isEmpty {
+            modifierFlags = []
         }
         if let keyDownMonitor {
             NSEvent.removeMonitor(keyDownMonitor)

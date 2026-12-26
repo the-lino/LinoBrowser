@@ -2,14 +2,39 @@ import AppKit
 import SwiftUI
 
 struct NewContainerButton: View {
-    @State private var isHovering = false
+    @Environment(\.windowServices) private var windowServices
 
-    @Environment(\.theme) private var theme
+    var body: some View {
+        if let services = windowServices {
+            NewContainerButtonBody(
+                resolveDialogManager: { services.dialogManager },
+                tabManager: services.tabManager
+            )
+        } else {
+            StandaloneNewContainerButton()
+        }
+    }
+}
+
+private struct StandaloneNewContainerButton: View {
     @EnvironmentObject var dialogManager: DialogManager
     @EnvironmentObject var tabManager: TabManager
 
     var body: some View {
+        NewContainerButtonBody(resolveDialogManager: { self.dialogManager }, tabManager: tabManager)
+    }
+}
+
+private struct NewContainerButtonBody: View {
+    let resolveDialogManager: () -> DialogManager
+    let tabManager: TabManager
+
+    @State private var isHovering = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         Button(action: {
+            let dialogManager = resolveDialogManager()
             let usedEmojis = Set(tabManager.fetchContainers().map(\.emoji))
             let initialEmoji = ContainerConstants.randomSpaceEmoji(excluding: usedEmojis)
             dialogManager.show { id in

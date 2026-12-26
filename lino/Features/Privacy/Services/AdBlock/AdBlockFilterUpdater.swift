@@ -441,16 +441,104 @@ final class AdBlockFilterUpdater {
         }
 
         flushPendingCSS()
+        let coalesced = coalesceContiguousIfDomainRules(optimized)
 
         guard let encodedData = try? JSONSerialization.data(
-            withJSONObject: optimized,
+            withJSONObject: coalesced,
             options: [.withoutEscapingSlashes]
         ),
             let encoded = String(data: encodedData, encoding: .utf8)
         else {
             return (rawJSON, rules.count)
         }
-        return (encoded, optimized.count)
+        return (encoded, coalesced.count)
+    }
+
+    /// Losslessly coalesces contiguous `ignore-previous-rules` or `block` rules that have identical
+    /// triggers apart from `if-domain` (merging and deduplicating domain lists). Cuts compiled
+    /// `WKContentRuleList` DFA binaries by ~20-25% (e.g. 548x `adsbygoogle.js` exceptions -> 1 rule),
+    /// reducing page-fault stalls during subresource loads on memory-constrained Macs.
+    private static func coalesceContiguousIfDomainRules(_ rules: [[String: Any]]) -> [[String: Any]] {
+        guard rules.count > 1 else { return rules }
+        var result: [[String: Any]] = []
+        result.reserveCapacity(rules.count)
+
+        var idx = 0
+        while idx < rules.count {
+            let actionType = (rules[idx]["action"] as? [String: Any])?["type"] as? String ?? ""
+            var end = idx + 1
+            while end < rules.count,
+                  ((rules[end]["action"] as? [String: Any])?["type"] as? String ?? "") == actionType
+            {
+                end += 1
+            }
+
+            if (actionType == "ignore-previous-rules" || actionType == "block") && (end - idx) > 1 {
+                var groupOrder: [String] = []
+                var groupTrigger: [String: [String: Any]] = [:]
+                var groupAction: [String: [String: Any]] = [:]
+                var groupDomains: [String: [String]] = [:]
+                var groupDomainSet: [String: Set<String>] = [:]
+
+                for i in idx..<end {
+                    let rule = rules[i]
+                    guard let trigger = rule["trigger"] as? [String: Any],
+                          let action = rule["action"] as? [String: Any],
+                          let domains = trigger["if-domain"] as? [String],
+                          !domains.isEmpty,
+                          trigger["unless-domain"] == nil
+                    else {
+                        result.append(rule)
+                        continue
+                    }
+
+                    var keyTrigger = trigger
+                    keyTrigger.removeValue(forKey: "if-domain")
+                    guard let keyData = try? JSONSerialization.data(
+                        withJSONObject: keyTrigger,
+                        options: [.sortedKeys, .withoutEscapingSlashes]
+                    ),
+                        let key = String(data: keyData, encoding: .utf8)
+                    else {
+                        result.append(rule)
+                        continue
+                    }
+
+                    if groupTrigger[key] == nil {
+                        groupOrder.append(key)
+                        groupTrigger[key] = keyTrigger
+                        groupAction[key] = action
+                        var unique: [String] = []
+                        var seen = Set<String>()
+                        unique.reserveCapacity(domains.count)
+                        for d in domains where seen.insert(d).inserted {
+                            unique.append(d)
+                        }
+                        groupDomains[key] = unique
+                        groupDomainSet[key] = seen
+                    } else {
+                        for d in domains {
+                            if groupDomainSet[key]?.insert(d).inserted == true {
+                                groupDomains[key]?.append(d)
+                            }
+                        }
+                    }
+                }
+
+                for key in groupOrder {
+                    guard var tr = groupTrigger[key],
+                          let act = groupAction[key],
+                          let doms = groupDomains[key]
+                    else { continue }
+                    tr["if-domain"] = doms
+                    result.append(["trigger": tr, "action": act])
+                }
+            } else {
+                result.append(contentsOf: rules[idx..<end])
+            }
+            idx = end
+        }
+        return result
     }
 
     /// Identifies `url-filter` patterns that cause WebKit `DFABytecodeCompiler` state explosions

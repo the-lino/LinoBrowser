@@ -1138,7 +1138,19 @@ class SettingsStore: ObservableObject {
         if filteredOrder.count != storedOrder.count {
             removedCount += storedOrder.count - filteredOrder.count
             if userDefaults == nil {
-                spaceOrder = filteredOrder
+                if Thread.isMainThread {
+                    spaceOrder = filteredOrder
+                } else {
+                    // Remove only the known-orphaned UUIDs on main so a newly created or reordered Space is never clobbered.
+                    let orphanedIDs = Set(storedOrder).subtracting(validContainerIDs)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        let liveFiltered = self.spaceOrder.filter { !orphanedIDs.contains($0) }
+                        if liveFiltered.count != self.spaceOrder.count {
+                            self.spaceOrder = liveFiltered
+                        }
+                    }
+                }
             } else {
                 store.set(filteredOrder.map(\.uuidString), forKey: spaceOrderKey)
             }

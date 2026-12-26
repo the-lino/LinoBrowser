@@ -210,6 +210,7 @@ final class BrowserEngine {
         DispatchQueue.global(qos: .utility).async {
             DuckDuckGoAutofillScriptBuilder.prewarm()
         }
+        LinoPasskeyAuthenticator.prewarmPlatformAuthenticatorAvailability()
         if let spaceID {
             _ = makeProfile(identifier: spaceID, isPrivate: false)
             AdBlockEngine.shared.prewarm(for: SettingsStore.shared.privacySettings(for: spaceID))

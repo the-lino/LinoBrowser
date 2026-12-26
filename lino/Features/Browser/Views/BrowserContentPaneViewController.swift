@@ -323,6 +323,8 @@ final class BrowserContentPaneViewController: NSViewController {
     private var agentCursorHostingView: NonInteractiveHostingView<AnyView>!
 
     private let cornerRadiusBox = BrowserContentCornerRadiusBox()
+    private let homeVisibility = HomeOverlayVisibilityState()
+    private let transientOverlayVisibility = TransientOverlayVisibilityState()
     private let urlBarHeight: CGFloat = 38
     private var cancellables: Set<AnyCancellable> = []
     private var activeTabCancellables: Set<AnyCancellable> = []
@@ -383,9 +385,11 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func setupHierarchy() {
         cardClipView.wantsLayer = true
+        cardClipView.layerContentsRedrawPolicy = .never
         cardClipView.layer?.cornerCurve = .continuous
 
         webViewportView.wantsLayer = true
+        webViewportView.layerContentsRedrawPolicy = .never
         webViewportView.layer?.isOpaque = true
 
         agentEdgeGlowView.isHidden = true
@@ -434,7 +438,10 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func buildHomeRoot() -> AnyView {
         services.wrapWithEnvironment(
-            HomeView(cornerRadiusBox: cornerRadiusBox),
+            GatedHomeOverlayView(
+                visibility: homeVisibility,
+                cornerRadiusBox: cornerRadiusBox
+            ),
             window: hostWindow,
             cornerRadius: currentCornerRadius
         )
@@ -442,7 +449,7 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func buildTransientOverlayRoot() -> AnyView {
         services.wrapWithEnvironment(
-            WebTransientOverlayView(),
+            WebTransientOverlayView(visibility: transientOverlayVisibility),
             window: hostWindow,
             cornerRadius: currentCornerRadius
         )
@@ -557,8 +564,8 @@ final class BrowserContentPaneViewController: NSViewController {
             .store(in: &activeTabCancellables)
 
             Publishers.CombineLatest(
-                tab.$passwordOverlayState.map { $0 != nil }.removeDuplicates(),
-                tab.$passwordTriggerOverlayState.map { $0 != nil }.removeDuplicates()
+                tab.passwordOverlayModel.$passwordOverlayState.map { $0 != nil }.removeDuplicates(),
+                tab.passwordOverlayModel.$passwordTriggerOverlayState.map { $0 != nil }.removeDuplicates()
             )
             .dropFirst()
             .receive(on: DispatchQueue.main)
@@ -571,17 +578,29 @@ final class BrowserContentPaneViewController: NSViewController {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] url in
-                    self?.linkPreviewView.update(text: url)
+                    self?.updateLinkPreview(text: url)
                 }
                 .store(in: &activeTabCancellables)
 
-            linkPreviewView.update(text: tab.hoverState.hoveredLinkURL)
+            updateLinkPreview(text: tab.hoverState.hoveredLinkURL)
         } else {
-            linkPreviewView.update(text: nil)
+            updateLinkPreview(text: nil)
         }
 
         syncActivePage()
         syncAgentVisualOverlays()
+    }
+
+    private func updateLinkPreview(text url: String?) {
+        if let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let webBounds = webViewportView.bounds
+            let previewWidth = min(480, max(120, webBounds.width - 16))
+            let previewFrame = NSRect(x: 8, y: 8, width: previewWidth, height: 34)
+            if linkPreviewView.frame != previewFrame {
+                linkPreviewView.frame = previewFrame
+            }
+        }
+        linkPreviewView.update(text: url)
     }
 
     // MARK: - Synchronization
@@ -596,6 +615,13 @@ final class BrowserContentPaneViewController: NSViewController {
         let activeTab = services.tabManager.activeTab
         let hasActiveTab = activeTab != nil
 
+        let shouldShowHome = !hasActiveTab
+        if homeVisibility.isVisible != shouldShowHome {
+            homeVisibility.isVisible = shouldShowHome
+        }
+        if !hasActiveTab, homeHostingView.frame != cardClipView.bounds {
+            homeHostingView.frame = cardClipView.bounds
+        }
         homeHostingView.isHidden = hasActiveTab
         webViewportView.isHidden = !hasActiveTab
 
@@ -618,6 +644,9 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func syncWebTransientOverlayVisibility() {
         guard let tab = services.tabManager.activeTab else {
+            if transientOverlayVisibility.isVisible {
+                transientOverlayVisibility.isVisible = false
+            }
             transientOverlayHostingView.isHidden = true
             return
         }
@@ -628,7 +657,13 @@ final class BrowserContentPaneViewController: NSViewController {
             || tab.passwordOverlayState != nil
             || services.appState.showFinderIn == tab.id
 
+        if transientOverlayVisibility.isVisible != needsOverlay {
+            transientOverlayVisibility.isVisible = needsOverlay
+        }
         let nextHidden = !needsOverlay
+        if !nextHidden, transientOverlayHostingView.frame != webViewportView.bounds {
+            transientOverlayHostingView.frame = webViewportView.bounds
+        }
         if transientOverlayHostingView.isHidden != nextHidden {
             transientOverlayHostingView.isHidden = nextHidden
             onTransientOverlayVisibilityDidChange?()
@@ -649,6 +684,9 @@ final class BrowserContentPaneViewController: NSViewController {
         if showGlow != lastEdgeGlowVisible {
             lastEdgeGlowVisible = showGlow
             if showGlow {
+                if agentEdgeGlowView.frame != webViewportView.bounds {
+                    agentEdgeGlowView.frame = webViewportView.bounds
+                }
                 agentEdgeGlowView.isHidden = false
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.25
@@ -667,6 +705,9 @@ final class BrowserContentPaneViewController: NSViewController {
 
         let showCursor = settings.agentInterfaceEnabled && isAgentActive
         if showCursor {
+            if agentCursorHostingView.frame != webViewportView.bounds {
+                agentCursorHostingView.frame = webViewportView.bounds
+            }
             if lastAgentCursorTabID != activeTabID {
                 lastAgentCursorTabID = activeTabID
                 agentCursorHostingView.rootView = buildAgentCursorRoot(tabID: activeTabID)
@@ -757,7 +798,7 @@ final class BrowserContentPaneViewController: NSViewController {
             cardClipView.frame = cardFrame
         }
         let cardBounds = cardClipView.bounds
-        if homeHostingView.frame != cardBounds {
+        if !homeHostingView.isHidden, homeHostingView.frame != cardBounds {
             homeHostingView.frame = cardBounds
         }
 
@@ -792,20 +833,22 @@ final class BrowserContentPaneViewController: NSViewController {
         if pageHostView.frame != webBounds {
             pageHostView.frame = webBounds
         }
-        if agentEdgeGlowView.frame != webBounds {
+        if !agentEdgeGlowView.isHidden, agentEdgeGlowView.frame != webBounds {
             agentEdgeGlowView.frame = webBounds
         }
-        if agentCursorHostingView.frame != webBounds {
+        if !agentCursorHostingView.isHidden, agentCursorHostingView.frame != webBounds {
             agentCursorHostingView.frame = webBounds
         }
-        if transientOverlayHostingView.frame != webBounds {
+        if !transientOverlayHostingView.isHidden, transientOverlayHostingView.frame != webBounds {
             transientOverlayHostingView.frame = webBounds
         }
 
-        let previewWidth = min(480, max(120, webBounds.width - 16))
-        let previewFrame = NSRect(x: 8, y: 8, width: previewWidth, height: 34)
-        if linkPreviewView.frame != previewFrame {
-            linkPreviewView.frame = previewFrame
+        if !linkPreviewView.isHidden {
+            let previewWidth = min(480, max(120, webBounds.width - 16))
+            let previewFrame = NSRect(x: 8, y: 8, width: previewWidth, height: 34)
+            if linkPreviewView.frame != previewFrame {
+                linkPreviewView.frame = previewFrame
+            }
         }
 
         if cardFrameChanged {
@@ -825,21 +868,24 @@ final class BrowserContentPaneViewController: NSViewController {
     }
 
     private func handleMouseEvent(_ event: NSEvent) -> NSEvent? {
+        if event.type == .leftMouseDown {
+            guard AgentActivityTracker.shared.hasAnyActiveVisualTab,
+                  let activeTab = services.tabManager.activeTab,
+                  let page = activeTab.browserPage,
+                  isEventInContentView(event, contentView: page.contentView)
+            else {
+                return event
+            }
+            AgentActivityTracker.shared.dismissIdleVisualState(for: activeTab.id)
+            return event
+        }
+
         guard let activeTab = services.tabManager.activeTab,
               let page = activeTab.browserPage
         else {
             return event
         }
         let contentView = page.contentView
-
-        if event.type == .leftMouseDown {
-            if AgentActivityTracker.shared.hasAnyActiveVisualTab,
-               isEventInContentView(event, contentView: contentView)
-            {
-                AgentActivityTracker.shared.dismissIdleVisualState(for: activeTab.id)
-            }
-            return event
-        }
 
         guard isEventInContentView(event, contentView: contentView) else {
             return event
@@ -958,6 +1004,7 @@ final class CardShadowNSView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         clipsToBounds = false
         layer?.masksToBounds = false
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -1081,14 +1128,39 @@ private struct ActiveTabURLBarContainer: View {
     }
 }
 
+@MainActor
+private final class HomeOverlayVisibilityState: ObservableObject {
+    @Published var isVisible: Bool = false
+}
+
+/// Unmounts `HomeView` (and its embedded `LauncherView` + `BlurEffectView`) whenever an active
+/// tab is visible so browsing/tab-switches/history updates never invalidate a hidden home tree.
+private struct GatedHomeOverlayView: View {
+    @ObservedObject var visibility: HomeOverlayVisibilityState
+    let cornerRadiusBox: BrowserContentCornerRadiusBox
+
+    var body: some View {
+        if visibility.isVisible {
+            HomeView(cornerRadiusBox: cornerRadiusBox)
+        }
+    }
+}
+
+@MainActor
+private final class TransientOverlayVisibilityState: ObservableObject {
+    @Published var isVisible: Bool = false
+}
+
 /// Only visible when showing `StatusPageView`, initial loading spinner, `FindView`,
-/// or Password Autofill popovers. Hidden (`isHidden = true`) during normal browsing.
+/// or Password Autofill popovers. Unmounts `ActiveTabTransientOverlay` while hidden
+/// so routine `Tab` title/URL/color mutations never re-evaluate an invisible SwiftUI tree.
 private struct WebTransientOverlayView: View {
+    @ObservedObject var visibility: TransientOverlayVisibilityState
     @EnvironmentObject private var tabManager: TabManager
 
     var body: some View {
-        if let tab = tabManager.activeTab {
-            ActiveTabTransientOverlay(tab: tab)
+        if visibility.isVisible, let tab = tabManager.activeTab {
+            ActiveTabTransientOverlay(tab: tab, passwordOverlayModel: tab.passwordOverlayModel)
         }
     }
 }
@@ -1097,6 +1169,7 @@ private struct ActiveTabTransientOverlay: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var appState: AppState
     @ObservedObject var tab: Tab
+    @ObservedObject var passwordOverlayModel: TabPasswordOverlayState
 
     var body: some View {
         ZStack {
@@ -1124,12 +1197,12 @@ private struct ActiveTabTransientOverlay: View {
                 Color.clear
                     .allowsHitTesting(false)
                     .overlay(alignment: .topLeading) {
-                        if let triggerState = tab.passwordTriggerOverlayState {
+                        if let triggerState = passwordOverlayModel.passwordTriggerOverlayState {
                             PasswordAutofillTriggerView(overlay: triggerState, tab: tab)
                         }
                     }
                     .overlay(alignment: .topLeading) {
-                        if let passwordOverlayState = tab.passwordOverlayState {
+                        if let passwordOverlayState = passwordOverlayModel.passwordOverlayState {
                             PasswordAutofillOverlayView(overlay: passwordOverlayState, tab: tab)
                         }
                     }

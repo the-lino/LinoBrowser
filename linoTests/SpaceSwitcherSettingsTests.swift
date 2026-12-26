@@ -348,4 +348,39 @@ struct SpaceSwitcherSettingsTests {
         let fallback = ContainerConstants.randomSpaceEmoji(excluding: Set(ContainerConstants.defaultSpaceEmojis))
         #expect(ContainerConstants.defaultSpaceEmojis.contains(fallback))
     }
+
+    @Test @MainActor func resizeAwareNSViewHitTestsInSuperviewFrameCoordinates() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 500))
+        // Non-zero origin (matching SidebarTopChromeSlot ~42pt + FloatingSidebar 6pt inset).
+        let pageView = ResizeAwareNSView(frame: NSRect(x: 6, y: 42, width: 248, height: 400))
+        parent.addSubview(pageView)
+
+        // Bottom 42pt of pageView lies inside frame (y=42..442) but outside local bounds (y=0..400).
+        #expect(pageView.hitTest(NSPoint(x: 120, y: 430)) === pageView)
+        // Rightmost 6pt of pageView lies inside frame (x=6..254) but outside local bounds (x=0..248).
+        #expect(pageView.hitTest(NSPoint(x: 250, y: 200)) === pageView)
+        // Above pageView frame (in SidebarTopChromeSlot) must return nil.
+        #expect(pageView.hitTest(NSPoint(x: 120, y: 20)) == nil)
+        // Disabled hit-testing must return nil everywhere.
+        pageView.isHitTestingEnabled = false
+        #expect(pageView.hitTest(NSPoint(x: 120, y: 200)) == nil)
+    }
+
+    @Test @MainActor func pageControllerPendingSelectedIndexBlocksStaleDidTransitionTo() async {
+        struct PageItem: Equatable { let id: String }
+        let pages = [PageItem(id: "a"), PageItem(id: "b"), PageItem(id: "c")]
+        let controller = NSPageViewContainerController<PageItem, EmptyView>()
+        controller.pageObjects = pages
+        controller.idFromObject = \.id
+        controller.idToObject = { id in pages.first { $0.id == id } }
+        controller.objectToView = { _ in EmptyView() }
+
+        var emittedIndices: [Int] = []
+        controller.onSelectedIndexChanged = { emittedIndices.append($0) }
+
+        controller.pendingSelectedIndex = 2
+        controller.pageController(controller, didTransitionTo: pages[1])
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        #expect(emittedIndices.isEmpty)
+    }
 }

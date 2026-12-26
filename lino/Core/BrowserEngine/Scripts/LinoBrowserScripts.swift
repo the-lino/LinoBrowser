@@ -64,6 +64,7 @@ enum LinoBrowserScripts {
                 let bestScore = -1;
                 for (let i = 0; i < links.length; i++) {
                     const link = links[i];
+                    observeIconLink(link);
                     const href = link.href;
                     if (!href || (!/^https?:/i.test(href) && !/^data:image\\//i.test(href))) continue;
                     const relTokens = (link.rel || '').toLowerCase().trim().split(/\\s+/);
@@ -116,35 +117,61 @@ enum LinoBrowserScripts {
             }
         }
 
+        const iconAttrObserver = new MutationObserver(scheduleFaviconRefresh);
+        function observeIconLink(el) {
+            if (!el || el.__linoIconObserved) return;
+            el.__linoIconObserved = true;
+            iconAttrObserver.observe(el, { attributes: true, attributeFilter: ['href', 'rel'] });
+        }
         let cachedFaviconHref = extractFaviconHref();
         let faviconDirty = false;
+        let faviconRefreshTimer = null;
+        let lastDataFaviconSentAt = -3000;
         let notifyTimer = null;
         let pendingForce = false;
         let pendingNotifyDelay = 0;
         let pendingReplaceStateOnly = false;
-        let scrollingUntil = 0;
+        let hasSentInitialTitle = false;
+
+        function acceptFaviconCandidate(found) {
+            if (!found || found === cachedFaviconHref) return false;
+            if (/^data:image\\//i.test(found)) {
+                const now = performance.now();
+                if (now - lastDataFaviconSentAt < 3000) {
+                    faviconDirty = true;
+                    if (faviconRefreshTimer === null) {
+                        faviconRefreshTimer = setTimeout(refreshFaviconIfChanged, Math.ceil(3000 - (now - lastDataFaviconSentAt)));
+                    }
+                    return false;
+                }
+                lastDataFaviconSentAt = now;
+            }
+            if (faviconRefreshTimer !== null) {
+                clearTimeout(faviconRefreshTimer);
+                faviconRefreshTimer = null;
+            }
+            cachedFaviconHref = found;
+            return true;
+        }
 
         function refreshFaviconIfChanged() {
+            faviconRefreshTimer = null;
             faviconDirty = false;
-            const found = extractFaviconHref();
-            if (found && found !== cachedFaviconHref) {
-                cachedFaviconHref = found;
+            if (acceptFaviconCandidate(extractFaviconHref())) {
                 pendingReplaceStateOnly = false;
-                notifyChange(true);
+                notifyChange(true, 150);
             }
+        }
+
+        function scheduleFaviconRefresh() {
+            faviconDirty = true;
+            if (faviconRefreshTimer !== null) return;
+            faviconRefreshTimer = setTimeout(refreshFaviconIfChanged, 300);
         }
 
         function flushNotify() {
             notifyTimer = null;
             pendingNotifyDelay = 0;
-            // Defer replaceState-only URL ticks (e.g. Discourse post-number / ChatGPT scroll updates)
-            // until active scrolling pauses so we never trigger DOM queries or SwiftData churn mid-scroll.
-            if (pendingReplaceStateOnly && scrollingUntil && performance.now() < scrollingUntil) {
-                const waitMs = Math.max(120, Math.ceil(scrollingUntil - performance.now()) + 80);
-                pendingNotifyDelay = waitMs;
-                notifyTimer = setTimeout(flushNotify, waitMs);
-                return;
-            }
             const force = pendingForce;
             const replaceStateOnly = pendingReplaceStateOnly;
             pendingForce = false;
@@ -152,11 +179,7 @@ enum LinoBrowserScripts {
             let faviconChanged = false;
             if (!replaceStateOnly && faviconDirty) {
                 faviconDirty = false;
-                const foundFavicon = extractFaviconHref();
-                faviconChanged = !!(foundFavicon && foundFavicon !== cachedFaviconHref);
-                if (faviconChanged) {
-                    cachedFaviconHref = foundFavicon;
-                }
+                faviconChanged = acceptFaviconCandidate(extractFaviconHref());
             }
             if (force || faviconChanged || location.href !== lastHref || document.title !== lastTitle) {
                 lastHref = location.href;
@@ -179,15 +202,11 @@ enum LinoBrowserScripts {
             notifyTimer = setTimeout(flushNotify, delayMs);
         }
 
-        const iconAttrObserver = new MutationObserver(refreshFaviconIfChanged);
-        function observeIconLink(el) {
-            if (!el || el.__linoIconObserved) return;
-            el.__linoIconObserved = true;
-            iconAttrObserver.observe(el, { attributes: true, attributeFilter: ['href', 'rel'] });
-        }
-        document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]').forEach(observeIconLink);
-
-        const titleObserver = new MutationObserver(() => notifyChange());
+        const titleObserver = new MutationObserver(() => {
+            const delay = hasSentInitialTitle ? 250 : 50;
+            hasSentInitialTitle = true;
+            notifyChange(false, delay);
+        });
         function observeTitleElement(el) {
             titleObserver.observe(el, { childList: true });
         }
@@ -217,7 +236,7 @@ enum LinoBrowserScripts {
                         }
                     }
                 }
-                if (iconTouched) refreshFaviconIfChanged();
+                if (iconTouched) scheduleFaviconRefresh();
             });
             headObserver.observe(document.head, { childList: true });
         }
@@ -236,32 +255,14 @@ enum LinoBrowserScripts {
             notifyChange(true);
             return ret;
         };
-        let scrollListenerAttached = false;
-
-        function onPassiveScroll() {
-            const now = performance.now();
-            if (now + 100 > scrollingUntil) {
-                scrollingUntil = now + 180;
-                window.__linoScrollUntil = scrollingUntil;
-            }
-        }
-
-        function ensureScrollListener() {
-            if (scrollListenerAttached) return;
-            scrollListenerAttached = true;
-            // Capture-phase `scroll` covers window + nested scroll containers without registering a
-            // global `wheel` listener (which forces WebKit `Document::updateEventRegions` rounded-rect math every frame).
-            // Lazily attached only if the page invokes `history.replaceState` so normal pages scroll
-            // 100% on WebKit's compositor ScrollingThread with zero Lino JS callbacks per frame.
-            window.addEventListener('scroll', onPassiveScroll, { capture: true, passive: true });
-        }
-
+        // Zero JS scroll listeners: `BrowserPage` natively defers incoming `listener` messages while
+        // `LinoWKWebView.isActivelyScrolling` is true, so Discourse/X/ChatGPT `history.replaceState`
+        // scroll streams never attach a capture-phase JS scroll listener or fire JS callbacks per frame.
         const origReplaceState = history.replaceState;
         history.replaceState = function() {
             const ret = origReplaceState.apply(this, arguments);
-            ensureScrollListener();
             if (notifyTimer === null) pendingReplaceStateOnly = true;
-            notifyChange(true, 250);
+            notifyChange(false, 350);
             return ret;
         };
         pendingForce = true;
@@ -395,16 +396,30 @@ enum LinoBrowserScripts {
 
         function pruneDisconnectedMedia() {
             let anyPlaying = false;
+            let removedAny = false;
             for (const element of trackedMediaElements) {
                 if (!element.isConnected) {
                     trackedMediaElements.delete(element);
-                    post({ type: 'removed' });
+                    removedAny = true;
                 } else if (!element.paused) {
                     anyPlaying = true;
                 }
             }
+            if (removedAny && trackedMediaElements.size === 0) {
+                post({ type: 'removed' });
+            }
             return anyPlaying;
         }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && trackedMediaElements.size > 0) {
+                pruneDisconnectedMedia();
+            }
+        });
+        window.addEventListener('pagehide', () => {
+            stopRemovalCheck();
+            trackedMediaElements.clear();
+        });
 
         function checkRemovedMedia() {
             removalCheckTimer = null;
@@ -424,7 +439,7 @@ enum LinoBrowserScripts {
             scheduleRemovalCheck();
         }
 
-        function attach(element) {
+        function attach(element, skipImmediatePlayEmit = false) {
             if (!element || element.__linoAttached) return;
             element.__linoAttached = true;
             const update = (knownHasVideo) => post(stateFrom(element, knownHasVideo));
@@ -488,7 +503,7 @@ enum LinoBrowserScripts {
                 if (!element.__linoWasPlayed) return;
                 post({ type: 'volume', volume: element.muted ? 0 : element.volume });
             });
-            if (!element.paused && isEligibleMediaElement(element)) {
+            if (!skipImmediatePlayEmit && !element.paused && isEligibleMediaElement(element)) {
                 element.__linoWasPlayed = true;
                 trackPlayedMedia(element);
                 update(element.tagName === 'VIDEO');
@@ -508,7 +523,8 @@ enum LinoBrowserScripts {
             if (event.type === 'volumechange' && target.paused) {
                 return;
             }
-            attach(target);
+            // When triggered from capture-phase `play`, let the target-phase `play` listener emit once.
+            attach(target, event.type === 'play');
         }
 
         document.addEventListener('play', onCapturedMediaEvent, true);
@@ -659,122 +675,85 @@ enum LinoBrowserScripts {
             });
         } catch (_) {}
 
-        let colorCanvas = null;
-        let colorCtx = null;
-        const extractThemeColorFn = function() {
-            try {
-                function parseColor(raw) {
-                    if (!raw || raw === 'transparent') return null;
-                    if (raw.charCodeAt(0) === 35) {
-                        const hex = raw.slice(1);
-                        if (hex.length === 3 || hex.length === 4) {
-                            const r = parseInt(hex[0] + hex[0], 16);
-                            const g = parseInt(hex[1] + hex[1], 16);
-                            const b = parseInt(hex[2] + hex[2], 16);
-                            const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) : 255;
-                            if (!isNaN(r) && !isNaN(g) && !isNaN(b) && a >= 25) return { r, g, b };
-                        } else if (hex.length === 6 || hex.length === 8) {
-                            const r = parseInt(hex.slice(0, 2), 16);
-                            const g = parseInt(hex.slice(2, 4), 16);
-                            const b = parseInt(hex.slice(4, 6), 16);
-                            const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) : 255;
-                            if (!isNaN(r) && !isNaN(g) && !isNaN(b) && a >= 25) return { r, g, b };
-                        }
-                    }
-                    const m = raw.match(/^rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([0-9.]+))?\\s*\\)$/i);
-                    if (m) {
-                        const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-                        if (isNaN(a) || a < 0.1) return null;
-                        return { r: parseInt(m[1], 10), g: parseInt(m[2], 10), b: parseInt(m[3], 10) };
-                    }
-                    if (!colorCanvas) {
-                        colorCanvas = document.createElement('canvas');
-                        colorCanvas.width = 1;
-                        colorCanvas.height = 1;
-                        colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
-                    }
-                    const ctx = colorCtx;
-                    if (!ctx) return null;
-                    ctx.clearRect(0, 0, 1, 1);
-                    ctx.fillStyle = 'rgba(0,0,0,0)';
-                    ctx.fillStyle = raw;
-                    ctx.fillRect(0, 0, 1, 1);
-                    const d = ctx.getImageData(0, 0, 1, 1).data;
-                    if (d[3] < 25) return null;
-                    return { r: d[0], g: d[1], b: d[2] };
-                }
+    })();
+    """
 
-                const metas = document.querySelectorAll('meta[name="theme-color"]');
-                for (let i = 0; i < metas.length; i++) {
-                    const meta = metas[i];
-                    const media = meta.getAttribute('media');
-                    if (media && window.matchMedia && !window.matchMedia(media).matches) continue;
-                    const parsed = parseColor((meta.getAttribute('content') || '').trim());
-                    if (parsed) return parsed;
-                }
-
-                // Never force synchronous layout/hit-test mid-scroll.
-                if (window.__linoScrollUntil && performance.now() < window.__linoScrollUntil) {
-                    return null;
-                }
-
-                const header = document.querySelector('header');
-                if (header) {
-                    const rect = header.getBoundingClientRect();
-                    if (rect.height > 0 && rect.top <= 40) {
-                        const parsed = parseColor(getComputedStyle(header).backgroundColor);
-                        if (parsed) return parsed;
+    /// On-demand fallback header/body color probe evaluated only when WebKit's native
+    /// `webView.themeColor` (`<meta name="theme-color">`) is nil, keeping ~3 KB off every page load.
+    static let themeColorFallbackScript = """
+    (function () {
+        try {
+            let colorCanvas = null;
+            let colorCtx = null;
+            function parseColor(raw) {
+                if (!raw || raw === 'transparent') return null;
+                if (raw.charCodeAt(0) === 35) {
+                    const hex = raw.slice(1);
+                    if (hex.length === 3 || hex.length === 4) {
+                        const r = parseInt(hex[0] + hex[0], 16);
+                        const g = parseInt(hex[1] + hex[1], 16);
+                        const b = parseInt(hex[2] + hex[2], 16);
+                        const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) : 255;
+                        if (!isNaN(r) && !isNaN(g) && !isNaN(b) && a >= 25) return { r, g, b };
+                    } else if (hex.length === 6 || hex.length === 8) {
+                        const r = parseInt(hex.slice(0, 2), 16);
+                        const g = parseInt(hex.slice(2, 4), 16);
+                        const b = parseInt(hex.slice(4, 6), 16);
+                        const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) : 255;
+                        if (!isNaN(r) && !isNaN(g) && !isNaN(b) && a >= 25) return { r, g, b };
                     }
                 }
-
-                if (document.elementFromPoint && window.innerWidth > 0) {
-                    let node = document.elementFromPoint(Math.floor(window.innerWidth / 2), 8);
-                    let depth = 0;
-                    while (node && node.nodeType === 1 && depth < 6) {
-                        const parsed = parseColor(getComputedStyle(node).backgroundColor);
-                        if (parsed) return parsed;
-                        node = node.parentElement;
-                        depth++;
-                    }
+                const m = raw.match(/^rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([0-9.]+))?\\s*\\)$/i);
+                if (m) {
+                    const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                    if (isNaN(a) || a < 0.1) return null;
+                    return { r: parseInt(m[1], 10), g: parseInt(m[2], 10), b: parseInt(m[3], 10) };
                 }
-
-                if (document.body) {
-                    const parsed = parseColor(getComputedStyle(document.body).backgroundColor);
-                    if (parsed) return parsed;
+                if (!colorCanvas) {
+                    colorCanvas = document.createElement('canvas');
+                    colorCanvas.width = 1;
+                    colorCanvas.height = 1;
+                    colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
                 }
-                if (document.documentElement) {
-                    const parsed = parseColor(getComputedStyle(document.documentElement).backgroundColor);
-                    if (parsed) return parsed;
-                }
-                return null;
-            } catch (_) {
-                return null;
+                const ctx = colorCtx;
+                if (!ctx) return null;
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = 'rgba(0,0,0,0)';
+                ctx.fillStyle = raw;
+                ctx.fillRect(0, 0, 1, 1);
+                const d = ctx.getImageData(0, 0, 1, 1).data;
+                if (d[3] < 25) return null;
+                return { r: d[0], g: d[1], b: d[2] };
             }
-        };
-        try {
-            Object.defineProperty(window, '__linoExtractThemeColor', {
-                value: extractThemeColorFn,
-                enumerable: false,
-                configurable: true
-            });
-        } catch (_) {}
 
-        const postThemeColorFn = function () {
-            try {
-                const c = window.__linoExtractThemeColor ? window.__linoExtractThemeColor() : null;
-                if (c && window.__linoBridge && typeof window.__linoBridge.postMessage === 'function') {
-                    window.__linoBridge.postMessage('themeColor', c);
+            let found = null;
+            const header = document.querySelector('header');
+            if (header) {
+                const rect = header.getBoundingClientRect();
+                if (rect.height > 0 && rect.top <= 40) {
+                    found = parseColor(getComputedStyle(header).backgroundColor);
                 }
-            } catch (_) {}
-        };
-        try {
-            Object.defineProperty(window, '__linoPostThemeColor', {
-                value: postThemeColorFn,
-                enumerable: false,
-                configurable: true
-            });
+            }
+            if (!found && document.elementFromPoint && window.innerWidth > 0) {
+                let node = document.elementFromPoint(Math.floor(window.innerWidth / 2), 8);
+                let depth = 0;
+                while (node && node.nodeType === 1 && depth < 6) {
+                    found = parseColor(getComputedStyle(node).backgroundColor);
+                    if (found) break;
+                    node = node.parentElement;
+                    depth++;
+                }
+            }
+            if (!found && document.body) {
+                found = parseColor(getComputedStyle(document.body).backgroundColor);
+            }
+            if (!found && document.documentElement) {
+                found = parseColor(getComputedStyle(document.documentElement).backgroundColor);
+            }
+            if (found && window.__linoBridge && typeof window.__linoBridge.postMessage === 'function') {
+                window.__linoBridge.postMessage('themeColor', found);
+            }
         } catch (_) {}
-
     })();
     """
 }

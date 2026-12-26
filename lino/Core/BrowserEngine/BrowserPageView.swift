@@ -19,6 +19,7 @@ final class BrowserPageHostView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         layer?.isOpaque = true
         // Disable automatic subview resizing so window/sidebar resizes only relayout the active visible WKWebView.
         autoresizesSubviews = false
@@ -221,6 +222,7 @@ final class BackgroundMediaHostView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         autoresizesSubviews = false
         alphaValue = 0.001
         isHidden = true

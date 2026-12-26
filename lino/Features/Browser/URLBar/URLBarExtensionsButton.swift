@@ -59,7 +59,10 @@ struct URLBarExtensionsButton: View {
             .onHover { isHovering = $0 }
             .help(L10n.string("Extensions"))
             .background(
-                ExtensionAnchorSourceView { view in
+                ExtensionAnchorSourceView(
+                    spaceID: tab.container.id,
+                    isPrivate: tab.isPrivate
+                ) { view in
                     anchorView = view
                     if #available(macOS 15.4, *) {
                         WebExtensionManager.shared.registerToolbarAnchorView(
@@ -541,12 +544,29 @@ private struct URLBarUserscriptCommandRow: View {
 }
 
 private struct ExtensionAnchorSourceView: NSViewRepresentable {
+    let spaceID: UUID
+    let isPrivate: Bool
     let onViewCreated: (NSView) -> Void
+
+    final class Coordinator {
+        weak var lastRegisteredView: NSView?
+        weak var lastRegisteredWindow: NSWindow?
+        var lastSpaceID: UUID?
+        var lastIsPrivate: Bool?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.clear.cgColor
+        context.coordinator.lastRegisteredView = view
+        context.coordinator.lastRegisteredWindow = view.window
+        context.coordinator.lastSpaceID = spaceID
+        context.coordinator.lastIsPrivate = isPrivate
         DispatchQueue.main.async {
             onViewCreated(view)
         }
@@ -554,6 +574,16 @@ private struct ExtensionAnchorSourceView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let c = context.coordinator
+        guard c.lastRegisteredView !== nsView
+            || c.lastRegisteredWindow !== nsView.window
+            || c.lastSpaceID != spaceID
+            || c.lastIsPrivate != isPrivate
+        else { return }
+        c.lastRegisteredView = nsView
+        c.lastRegisteredWindow = nsView.window
+        c.lastSpaceID = spaceID
+        c.lastIsPrivate = isPrivate
         DispatchQueue.main.async {
             onViewCreated(nsView)
         }
