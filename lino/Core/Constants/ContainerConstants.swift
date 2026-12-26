@@ -5,6 +5,17 @@ enum ContainerConstants {
     /// Default emoji used when no emoji is selected for a container
     static let defaultEmoji = "•"
 
+    /// Curated default emojis pre-filled when creating a new Space
+    static let defaultSpaceEmojis: [String] = [
+        "🚀", "💼", "📚", "🎨", "🧪", "🌱", "⚡️", "🌊",
+        "🎧", "🧭", "🪐", "🏡", "🛠️", "✨", "🦊", "🎯"
+    ]
+
+    static func randomSpaceEmoji(excluding used: Set<String> = []) -> String {
+        let unused = defaultSpaceEmojis.filter { !used.contains($0) }
+        return (unused.isEmpty ? defaultSpaceEmojis : unused).randomElement() ?? "🚀"
+    }
+
     /// Default time in seconds after which a tab is no longer considered alive
     static let defaultTabAliveTimeout: TimeInterval = 60 * 60 // 1 hour
 
@@ -14,7 +25,6 @@ enum ContainerConstants {
     /// UI constants for container forms and displays
     enum UI {
         static let normalButtonWidth: CGFloat = 28
-        static let compactButtonWidth: CGFloat = 12
         static let popoverWidth: CGFloat = 300
         static let newContainerDialogWidth: CGFloat = 450
         static let newContainerDialogHeight: CGFloat = 380

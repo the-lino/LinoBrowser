@@ -11,6 +11,7 @@ struct ContainerView: View {
     @State private var draggedItem: UUID?
     @State private var scrollGate = SidebarScrollGate()
     @State private var dragCoordinator = TabDragCoordinator()
+    @State private var hasMoreContentBelow = false
 
     var body: some View {
         let grouped = partitionedTabs
@@ -55,6 +56,7 @@ struct ContainerView: View {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if !privacyMode.isPrivate || !grouped.pinned.isEmpty {
                         PinnedTabsList(
+                            containerID: container.id,
                             tabs: grouped.pinned,
                             draggedItem: $draggedItem,
                             scrollGate: scrollGate,
@@ -85,6 +87,31 @@ struct ContainerView: View {
                         onAddNewTab: addNewTab,
                         containers: containers
                     )
+                }
+                .padding(.bottom, 8)
+            }
+            .mask(
+                VStack(spacing: 0) {
+                    Color.black
+                    if hasMoreContentBelow {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black.opacity(0.45), location: 0.6),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 14)
+                    }
+                }
+            )
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentSize.height - (geo.contentOffset.y + geo.visibleRect.height) > 4
+            } action: { _, hasMore in
+                if hasMoreContentBelow != hasMore {
+                    hasMoreContentBelow = hasMore
                 }
             }
             .onScrollPhaseChange { _, newPhase in

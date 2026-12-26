@@ -109,7 +109,7 @@ struct GeneralSettingsView: View {
                 )
 
                 SettingsToggleRow(
-                    title: "Show open tab count in Space switcher",
+                    title: "Show open tab count in sidebar",
                     isOn: $settings.showSpaceTabCount
                 )
 

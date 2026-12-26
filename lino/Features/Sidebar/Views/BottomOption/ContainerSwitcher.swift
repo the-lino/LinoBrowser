@@ -18,20 +18,14 @@ private struct ContainerContentWidthPreferenceKey: PreferenceKey {
     }
 }
 
-private struct TooltipWidthPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 private final class ContainerSwitcherController: ObservableObject {
+    weak var targetWindow: NSWindow?
     var onScroll: ((NSEvent) -> NSEvent?)?
     private var monitor: Any?
     private var edgeScrollTimer: Timer?
     private var edgeScrollDirection: CGFloat = 0
     private var onEdgeScrollTick: ((CGFloat) -> Void)?
+    private var hoverExitWorkItem: DispatchWorkItem?
 
     func startScrollMonitor() {
         guard monitor == nil else { return }
@@ -71,7 +65,20 @@ private final class ContainerSwitcherController: ObservableObject {
         onEdgeScrollTick = nil
     }
 
+    func scheduleHoverExit(delay: TimeInterval = 0.055, action: @escaping () -> Void) {
+        hoverExitWorkItem?.cancel()
+        let item = DispatchWorkItem(block: action)
+        hoverExitWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func cancelHoverExit() {
+        hoverExitWorkItem?.cancel()
+        hoverExitWorkItem = nil
+    }
+
     func stopAll() {
+        cancelHoverExit()
         stopScrollMonitor()
         stopEdgeScroll()
         onScroll = nil
@@ -91,6 +98,8 @@ struct ContainerSwitcher: View {
     }
 
     private static let coordinateSpaceName = "ContainerSwitcherViewport"
+    private static let contentCoordinateSpaceName = "ContainerSwitcherContent"
+    private static let tooltipFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     private static let dragActivationThreshold: CGFloat = 4
     private static let itemSpacing: CGFloat = 2
     private static let edgeAutoScrollInset: CGFloat = 20
@@ -101,19 +110,20 @@ struct ContainerSwitcher: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.window) private var window: NSWindow?
+    @Environment(\.windowServices) private var windowServices
     @EnvironmentObject var tabManager: TabManager
     @EnvironmentObject var dialogManager: DialogManager
     @EnvironmentObject var privacyMode: PrivacyMode
-    @ObservedObject private var settings = SettingsStore.shared
     @Query(sort: \TabContainer.createdAt, order: .forward) var rawContainers: [TabContainer]
 
+    @State private var spaceOrder: [UUID] = SettingsStore.shared.spaceOrder
+    @State private var draftSpaceOrder: [UUID]?
     @State private var hoveredContainer: UUID?
     @State private var isSwitcherHovered = false
     @State private var viewportWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
     @State private var scrollOffset: CGFloat = 0
     @State private var itemFrames: [UUID: CGRect] = [:]
-    @State private var tooltipWidth: CGFloat = 0
     @State private var pendingRevealContainerID: UUID?
     @State private var userScrolledAwayFromActive = false
 
@@ -121,7 +131,12 @@ struct ContainerSwitcher: View {
     @State private var scrollDragStartOffset: CGFloat = 0
     @State private var dragPointerX: CGFloat?
     @State private var dragPointerOffsetFromCenter: CGFloat = 0
+    @GestureState private var isGestureActive = false
     @StateObject private var controller = ContainerSwitcherController()
+
+    private var effectiveSpaceOrder: [UUID] {
+        draftSpaceOrder ?? spaceOrder
+    }
 
     private var maxScrollOffset: CGFloat {
         max(0, contentWidth - viewportWidth)
@@ -131,8 +146,21 @@ struct ContainerSwitcher: View {
         maxScrollOffset > 0.5
     }
 
+    private var contentOriginX: CGFloat {
+        contentOriginX(for: viewportWidth)
+    }
+
+    private func contentOriginX(for width: CGFloat) -> CGFloat {
+        canScroll ? -scrollOffset : max(0, (width - contentWidth) / 2)
+    }
+
+    private func viewportFrame(for containerID: UUID) -> CGRect? {
+        guard let contentFrame = itemFrames[containerID] else { return nil }
+        return contentFrame.offsetBy(dx: contentOriginX, dy: 0)
+    }
+
     var body: some View {
-        let orderedContainers = settings.sortedContainers(rawContainers)
+        let orderedContainers = SettingsStore.sortedContainers(rawContainers, order: effectiveSpaceOrder)
 
         GeometryReader { geometry in
             let currentViewportWidth = geometry.size.width
@@ -144,6 +172,7 @@ struct ContainerSwitcher: View {
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)
+                .coordinateSpace(name: Self.contentCoordinateSpaceName)
                 .background(
                     GeometryReader { contentGeo in
                         Color.clear.preference(
@@ -152,7 +181,7 @@ struct ContainerSwitcher: View {
                         )
                     }
                 )
-                .offset(x: canScroll ? -scrollOffset : max(0, (currentViewportWidth - contentWidth) / 2))
+                .offset(x: contentOriginX(for: currentViewportWidth))
             }
             .frame(width: currentViewportWidth, height: ContainerConstants.UI.normalButtonWidth, alignment: .leading)
             .clipped()
@@ -162,6 +191,7 @@ struct ContainerSwitcher: View {
             .coordinateSpace(name: Self.coordinateSpaceName)
             .onAppear {
                 viewportWidth = currentViewportWidth
+                controller.targetWindow = windowServices?.window ?? window
                 installScrollWheelMonitor()
                 userScrolledAwayFromActive = false
                 pendingRevealContainerID = tabManager.activeContainer?.id
@@ -171,6 +201,9 @@ struct ContainerSwitcher: View {
                 viewportWidth = newWidth
                 clampScrollOffset()
                 requestRevealActiveIfTracking(animated: false)
+            }
+            .onChange(of: window) { _, newWindow in
+                controller.targetWindow = windowServices?.window ?? newWindow
             }
             .onDisappear {
                 controller.stopAll()
@@ -189,13 +222,34 @@ struct ContainerSwitcher: View {
         .onHover { hovering in
             isSwitcherHovered = hovering
             if !hovering {
-                hoveredContainer = nil
+                controller.cancelHoverExit()
+                withAnimation(.easeOut(duration: 0.12)) {
+                    hoveredContainer = nil
+                }
             }
         }
         .onChange(of: tabManager.activeContainer?.id) { _, activeID in
             userScrolledAwayFromActive = false
             pendingRevealContainerID = activeID
             flushPendingReveal(animated: true)
+        }
+        .onChange(of: isGestureActive) { wasActive, isActive in
+            if wasActive, !isActive, dragMode != .none {
+                cancelActiveDrag()
+            }
+        }
+        .onReceive(SettingsStore.shared.$spaceOrder.removeDuplicates()) { nextOrder in
+            if spaceOrder != nextOrder {
+                spaceOrder = nextOrder
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            controller.cancelHoverExit()
+            isSwitcherHovered = false
+            hoveredContainer = nil
+            if dragMode != .none {
+                cancelActiveDrag()
+            }
         }
         .overlay(alignment: .topLeading) {
             hoverTooltipOverlay(orderedContainers: orderedContainers)
@@ -209,58 +263,44 @@ struct ContainerSwitcher: View {
         let isActive = tabManager.activeContainer?.id == container.id
         let isHovered = hoveredContainer == container.id && dragMode == .none
         let isDraggingThis = dragMode == .reordering(container.id)
-        let tabCount = Self.openTabCount(in: container)
-        let showsTabCount = settings.showSpaceTabCount && tabCount > 0
         let fontSize: CGFloat = container.emoji == ContainerConstants.defaultEmoji ? 24 : 12
         let dragOffsetX = visualDragOffsetX(for: container.id)
 
         // Outer slot remains stationary so GeometryReader always measures the true un-offset slot frame.
         ZStack {
-            HStack(spacing: 3) {
-                Text(container.emoji)
-                    .font(.system(size: fontSize))
-                    .foregroundColor(container.emoji == ContainerConstants.defaultEmoji ? .primary : .secondary)
-
-                if showsTabCount {
-                    Text("\(tabCount)")
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(isActive ? theme.foreground.opacity(0.85) : theme.mutedForeground)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, showsTabCount ? 6 : 0)
-            .frame(
-                minWidth: ContainerConstants.UI.normalButtonWidth,
-                minHeight: ContainerConstants.UI.normalButtonWidth,
-                maxHeight: ContainerConstants.UI.normalButtonWidth
-            )
-            .grayscale(!isActive && !isHovered && !isDraggingThis ? 0.5 : 0)
-            .opacity(isDraggingThis ? 0.95 : (!isActive ? 0.55 : 1))
-            .background(
-                isDraggingThis
-                    ? theme.invertedSolidWindowBackgroundColor.opacity(0.22)
-                    : isActive
-                    ? theme.invertedSolidWindowBackgroundColor.opacity(0.15)
-                    : isHovered
-                    ? theme.invertedSolidWindowBackgroundColor.opacity(0.1)
-                    : .clear
-            )
-            .cornerRadius(8)
-            .shadow(
-                color: isDraggingThis ? Color.black.opacity(0.16) : .clear,
-                radius: isDraggingThis ? 4 : 0,
-                y: isDraggingThis ? 2 : 0
-            )
-            .scaleEffect(isDraggingThis ? 1.05 : 1.0)
-            .offset(x: dragOffsetX)
+            Text(container.emoji)
+                .font(.system(size: fontSize))
+                .foregroundColor(container.emoji == ContainerConstants.defaultEmoji ? .primary : .secondary)
+                .frame(
+                    width: ContainerConstants.UI.normalButtonWidth,
+                    height: ContainerConstants.UI.normalButtonWidth
+                )
+                .grayscale(!isActive && !isHovered && !isDraggingThis ? 0.5 : 0)
+                .opacity(isDraggingThis ? 0.95 : (!isActive ? 0.55 : 1))
+                .background(
+                    isDraggingThis
+                        ? theme.invertedSolidWindowBackgroundColor.opacity(0.22)
+                        : isActive
+                        ? theme.invertedSolidWindowBackgroundColor.opacity(0.15)
+                        : isHovered
+                        ? theme.invertedSolidWindowBackgroundColor.opacity(0.1)
+                        : .clear
+                )
+                .cornerRadius(8)
+                .shadow(
+                    color: isDraggingThis ? Color.black.opacity(0.16) : .clear,
+                    radius: isDraggingThis ? 4 : 0,
+                    y: isDraggingThis ? 2 : 0
+                )
+                .scaleEffect(isDraggingThis ? 1.05 : 1.0)
+                .offset(x: dragOffsetX)
         }
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .background(
             GeometryReader { slotGeo in
                 Color.clear.preference(
                     key: ContainerItemFramePreferenceKey.self,
-                    value: [container.id: slotGeo.frame(in: .named(Self.coordinateSpaceName))]
+                    value: [container.id: slotGeo.frame(in: .named(Self.contentCoordinateSpaceName))]
                 )
             }
         )
@@ -268,18 +308,29 @@ struct ContainerSwitcher: View {
         .animation(.easeOut(duration: 0.15), value: isActive || isHovered)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(container.name)
-        .accessibilityValue(showsTabCount ? "\(tabCount)" : "")
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction {
             onContainerSelected(container)
         }
         .onHover { isHovering in
             guard dragMode == .none else { return }
-            withAnimation(.easeOut(duration: 0.12)) {
-                if isHovering {
+            if isHovering {
+                controller.cancelHoverExit()
+                let isSwitchingBetweenItems = hoveredContainer != nil && hoveredContainer != container.id
+                withAnimation(
+                    isSwitchingBetweenItems
+                        ? .spring(response: 0.20, dampingFraction: 0.88)
+                        : .easeOut(duration: 0.14)
+                ) {
                     hoveredContainer = container.id
-                } else if hoveredContainer == container.id {
-                    hoveredContainer = nil
+                }
+            } else if hoveredContainer == container.id {
+                // Brief grace period bridges the 2pt gap between icons so the tooltip glides smoothly instead of flickering.
+                controller.scheduleHoverExit {
+                    guard hoveredContainer == container.id else { return }
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hoveredContainer = nil
+                    }
                 }
             }
         }
@@ -325,46 +376,61 @@ struct ContainerSwitcher: View {
         if dragMode == .none,
            let hoveredID = hoveredContainer,
            let container = orderedContainers.first(where: { $0.id == hoveredID }),
-           let frame = itemFrames[hoveredID],
+           let frame = viewportFrame(for: hoveredID),
            !container.name.isEmpty
         {
-            let desiredX = frame.midX - tooltipWidth / 2
-            let clampedX = min(max(0, desiredX), max(0, viewportWidth - tooltipWidth))
+            let maxPillWidth = max(64, viewportWidth)
+            let textWidth = ceil((container.name as NSString).size(withAttributes: [.font: Self.tooltipFont]).width)
+            let pillWidth = min(maxPillWidth, max(32, textWidth + 18))
+            let desiredX = frame.midX - pillWidth / 2
+            let clampedX = min(max(0, desiredX), max(0, viewportWidth - pillWidth))
+            let isDark = theme.colorScheme == .dark
 
-            Text(container.name)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: max(80, viewportWidth))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(theme.popoverBackground)
-                        .shadow(color: Color.black.opacity(0.18), radius: 6, x: 0, y: 2)
+            ZStack {
+                Text(container.name)
+                    .id(hoveredID)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.95))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 9)
+                    .transition(.opacity)
+            }
+            .frame(width: pillWidth, height: 22)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        isDark
+                            ? Color(white: 0.22, opacity: 0.94)
+                            : Color(white: 0.14, opacity: 0.88)
+                    )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        Color.white.opacity(isDark ? 0.14 : 0.12),
+                        lineWidth: 0.5
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.34 : 0.16),
+                radius: 8,
+                x: 0,
+                y: 3
+            )
+            .offset(x: clampedX, y: -28)
+            .animation(.spring(response: 0.20, dampingFraction: 0.88), value: clampedX)
+            .animation(.spring(response: 0.20, dampingFraction: 0.88), value: pillWidth)
+            .allowsHitTesting(false)
+            .transition(
+                .asymmetric(
+                    insertion: .opacity
+                        .combined(with: .scale(scale: 0.92, anchor: .bottom))
+                        .combined(with: .offset(y: 3)),
+                    removal: .opacity
+                        .combined(with: .offset(y: 2))
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(theme.foreground.opacity(0.1), lineWidth: 0.5)
-                )
-                .background(
-                    GeometryReader { tipGeo in
-                        Color.clear.preference(
-                            key: TooltipWidthPreferenceKey.self,
-                            value: tipGeo.size.width
-                        )
-                    }
-                )
-                .onPreferenceChange(TooltipWidthPreferenceKey.self) { width in
-                    if width > 0 {
-                        tooltipWidth = width
-                    }
-                }
-                .fixedSize()
-                .offset(x: clampedX, y: -30)
-                .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+            )
         }
     }
 
@@ -406,6 +472,9 @@ struct ContainerSwitcher: View {
         orderedContainers: [TabContainer]
     ) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpaceName))
+            .updating($isGestureActive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 handleItemDragChanged(value, for: container, orderedContainers: orderedContainers)
             }
@@ -416,6 +485,9 @@ struct ContainerSwitcher: View {
 
     private var backgroundScrollGesture: some Gesture {
         DragGesture(minimumDistance: Self.dragActivationThreshold, coordinateSpace: .named(Self.coordinateSpaceName))
+            .updating($isGestureActive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 guard canScroll else { return }
                 if dragMode == .none {
@@ -454,7 +526,8 @@ struct ContainerSwitcher: View {
             let isCommandPressed = NSEvent.modifierFlags.contains(.command)
             if allowsReordering, isCommandPressed, !privacyMode.isPrivate, orderedContainers.count > 1 {
                 dragMode = .reordering(container.id)
-                let startCenter = itemFrames[container.id]?.midX ?? value.startLocation.x
+                draftSpaceOrder = orderedContainers.map(\.id)
+                let startCenter = viewportFrame(for: container.id)?.midX ?? value.startLocation.x
                 dragPointerOffsetFromCenter = startCenter - value.startLocation.x
                 dragPointerX = value.location.x
             } else if canScroll {
@@ -490,9 +563,15 @@ struct ContainerSwitcher: View {
             }
         case .reordering(let draggedID):
             reorderIfCrossedNeighbor(draggedID: draggedID, pointerX: value.location.x)
+            let committedOrder = draftSpaceOrder
+            draftSpaceOrder = nil
             withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
                 dragPointerX = nil
                 dragPointerOffsetFromCenter = 0
+            }
+            if let committedOrder, committedOrder != spaceOrder {
+                spaceOrder = committedOrder
+                SettingsStore.shared.spaceOrder = committedOrder
             }
         case .ignored:
             break
@@ -500,10 +579,20 @@ struct ContainerSwitcher: View {
         dragMode = .none
     }
 
+    private func cancelActiveDrag() {
+        controller.stopEdgeScroll()
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+            draftSpaceOrder = nil
+            dragPointerX = nil
+            dragPointerOffsetFromCenter = 0
+        }
+        dragMode = .none
+    }
+
     private func visualDragOffsetX(for containerID: UUID) -> CGFloat {
         guard dragMode == .reordering(containerID),
               let pointerX = dragPointerX,
-              let slotFrame = itemFrames[containerID]
+              let slotFrame = viewportFrame(for: containerID)
         else { return 0 }
         let desiredCenterX = pointerX + dragPointerOffsetFromCenter
         return desiredCenterX - slotFrame.midX
@@ -555,18 +644,32 @@ struct ContainerSwitcher: View {
         return nil
     }
 
-    private func reorderIfCrossedNeighbor(draggedID: UUID, pointerX: CGFloat) {
-        let ordered = settings.sortedContainers(rawContainers)
-        let desiredCenterX = pointerX + dragPointerOffsetFromCenter
+    private func reorderIfCrossedNeighbor(
+        draggedID: UUID,
+        pointerX: CGFloat,
+        originX: CGFloat? = nil
+    ) {
+        let currentOrder = effectiveSpaceOrder
+        let ordered = SettingsStore.sortedContainers(rawContainers, order: currentOrder)
+        let effectiveOriginX = originX ?? contentOriginX
+        let desiredContentCenterX = pointerX + dragPointerOffsetFromCenter - effectiveOriginX
         guard let targetID = Self.targetReorderDestination(
             draggedID: draggedID,
             orderedIDs: ordered.map(\.id),
             slotFrames: itemFrames,
-            desiredCenterX: desiredCenterX
+            desiredCenterX: desiredContentCenterX
         ) else { return }
 
+        guard let nextOrder = SettingsStore.reorderedIDs(
+            for: rawContainers,
+            currentOrder: currentOrder,
+            moving: draggedID,
+            to: targetID
+        ) else { return }
+
+        // Keep live swaps in local draft state during drag so NSPageView does not detach this view mid-drag.
         withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-            settings.reorderContainers(rawContainers, moving: draggedID, to: targetID)
+            draftSpaceOrder = nextOrder
         }
         performHapticFeedback(pattern: .generic)
     }
@@ -597,11 +700,22 @@ struct ContainerSwitcher: View {
                 return
             }
             scrollOffset = nextOffset
-            reorderIfCrossedNeighbor(draggedID: draggedID, pointerX: currentPointerX)
+            reorderIfCrossedNeighbor(draggedID: draggedID, pointerX: currentPointerX, originX: -nextOffset)
         }
     }
 
     // MARK: - Scrolling Helpers
+
+    static func shouldConsumeScrollEvent(
+        eventWindow: NSWindow?,
+        ownerWindow: NSWindow?,
+        hasWindowServices: Bool
+    ) -> Bool {
+        if let ownerWindow {
+            return eventWindow === ownerWindow
+        }
+        return !hasWindowServices
+    }
 
     private func clampedScrollOffset(_ proposed: CGFloat) -> CGFloat {
         min(max(0, proposed), maxScrollOffset)
@@ -625,16 +739,18 @@ struct ContainerSwitcher: View {
     private func flushPendingReveal(animated: Bool, clearPending: Bool = true) {
         guard let targetID = pendingRevealContainerID,
               viewportWidth > 0,
-              let frame = itemFrames[targetID]
+              let contentFrame = itemFrames[targetID]
         else { return }
 
         if canScroll {
             let padding: CGFloat = 6
+            let frameMinX = contentFrame.minX - scrollOffset
+            let frameMaxX = contentFrame.maxX - scrollOffset
             var target = scrollOffset
-            if frame.minX < padding {
-                target = clampedScrollOffset(scrollOffset + (frame.minX - padding))
-            } else if frame.maxX > viewportWidth - padding {
-                target = clampedScrollOffset(scrollOffset + (frame.maxX - (viewportWidth - padding)))
+            if frameMinX < padding {
+                target = clampedScrollOffset(contentFrame.minX - padding)
+            } else if frameMaxX > viewportWidth - padding {
+                target = clampedScrollOffset(contentFrame.maxX - (viewportWidth - padding))
             }
             if abs(target - scrollOffset) > 0.5 {
                 if animated {
@@ -652,9 +768,15 @@ struct ContainerSwitcher: View {
     }
 
     private func installScrollWheelMonitor() {
-        controller.onScroll = { event in
+        let hasWindowServices = windowServices != nil
+        controller.onScroll = { [weak windowServices, weak controller] event in
             guard isSwitcherHovered, canScroll, dragMode == .none else { return event }
-            if let window, event.window !== window {
+            let ownerWindow = windowServices?.window ?? controller?.targetWindow
+            guard Self.shouldConsumeScrollEvent(
+                eventWindow: event.window,
+                ownerWindow: ownerWindow,
+                hasWindowServices: hasWindowServices
+            ) else {
                 return event
             }
             let delta = abs(event.scrollingDeltaX) > 0.1 ? event.scrollingDeltaX : event.scrollingDeltaY

@@ -24,11 +24,15 @@ struct NormalTabsList: View {
 
     @State private var activeAgentTabIDs: Set<UUID> = []
     @State private var agentInterfaceEnabled: Bool = SettingsStore.shared.agentInterfaceEnabled
+    @State private var showSpaceTabCount: Bool = SettingsStore.shared.showSpaceTabCount
 
     var body: some View {
         let activeTabID = tabManager.activeTab?.id
         LazyVStack(spacing: 8) {
-            NewTabButton(addNewTab: onAddNewTab)
+            NewTabButton(
+                openTabCount: showSpaceTabCount && !tabs.isEmpty ? tabs.count : nil,
+                addNewTab: onAddNewTab
+            )
             ForEach(tabs) { tab in
                 TabItem(
                     tab: tab,
@@ -80,12 +84,16 @@ struct NormalTabsList: View {
         .onAppear {
             activeAgentTabIDs = AgentActivityTracker.shared.activeTabIDs
             agentInterfaceEnabled = SettingsStore.shared.agentInterfaceEnabled
+            showSpaceTabCount = SettingsStore.shared.showSpaceTabCount
         }
         .onReceive(AgentActivityTracker.shared.$activeTabIDs.removeDuplicates()) { ids in
             activeAgentTabIDs = ids
         }
         .onReceive(SettingsStore.shared.$agentInterfaceEnabled.removeDuplicates()) { enabled in
             agentInterfaceEnabled = enabled
+        }
+        .onReceive(SettingsStore.shared.$showSpaceTabCount.removeDuplicates()) { enabled in
+            showSpaceTabCount = enabled
         }
     }
 }

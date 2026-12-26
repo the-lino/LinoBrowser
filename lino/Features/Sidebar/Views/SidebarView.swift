@@ -272,20 +272,20 @@ private struct SidebarBodyView: View {
     // MARK: - Spaces Content
 
     private var spacesContent: some View {
-        // Header + bottom chrome live INSIDE the page hosting view with the tab list.
-        // External SwiftUI siblings/overlays lose hit-testing to NSPageView's AppKit view;
-        // tabs work because they're in that same host — settings / Space switcher must too.
+        // Keep top header and bottom Space switcher outside NSPageView so they stay
+        // fixed while swiping between Spaces, with only the tab list sliding horizontally.
         // AppKit NSPageView ignores SwiftUI allowsHitTesting — disable hits while
         // DownloadsHistoryView is up or its sibling overlay buttons stay dead.
-        NSPageView(
-            selection: selectedContainerIndex,
-            pageObjects: containers,
-            idKeyPath: \.id.uuidString,
-            isHitTestingEnabled: !isShowingDownloads
-        ) { container in
-            VStack(spacing: 0) {
-                SidebarTopChromeSlot(appState: appState)
+        VStack(spacing: 0) {
+            SidebarTopChromeSlot(appState: appState)
+                .zIndex(1)
 
+            NSPageView(
+                selection: selectedContainerIndex,
+                pageObjects: containers,
+                idKeyPath: \.id.uuidString,
+                isHitTestingEnabled: !isShowingDownloads
+            ) { container in
                 ContainerView(
                     container: container,
                     selectedContainer: container.name,
@@ -293,19 +293,22 @@ private struct SidebarBodyView: View {
                 )
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                sidebarBottomChrome
+                .environment(\.windowServices, windowServices)
+                .environmentObject(tabManager)
+                .environmentObject(historyManager)
+                .environmentObject(downloadManager)
+                .environmentObject(appState)
+                .environmentObject(privacyMode)
+                .environmentObject(toolbarManager)
+                .environmentObject(media)
+                .environmentObject(sidebarManager)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .environment(\.windowServices, windowServices)
-            .environmentObject(tabManager)
-            .environmentObject(historyManager)
-            .environmentObject(downloadManager)
-            .environmentObject(appState)
-            .environmentObject(privacyMode)
-            .environmentObject(toolbarManager)
-            .environmentObject(media)
-            .environmentObject(sidebarManager)
+            .clipped()
+            .zIndex(0)
+
+            sidebarBottomChrome
+                .zIndex(2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
@@ -328,6 +331,7 @@ private struct SidebarBodyView: View {
                     NewContainerButton()
                 }
                 .padding(.horizontal, 10)
+                .padding(.top, 6)
             } else if containers.count > 1 {
                 VStack(spacing: 6) {
                     Rectangle()

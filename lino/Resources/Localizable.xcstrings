@@ -16288,18 +16288,18 @@
         }
       }
     },
-    "Show open tab count in Space switcher": {
+    "Show open tab count in sidebar": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show open tab count in Space switcher"
+            "value": "Show open tab count in sidebar"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在空间切换栏显示已打开标签页数量"
+            "value": "在侧边栏显示已打开标签页数量"
           }
         }
       }

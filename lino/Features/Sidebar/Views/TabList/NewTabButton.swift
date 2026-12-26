@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct NewTabButton: View {
+    var openTabCount: Int?
     let addNewTab: () -> Void
 
     @State private var isHovering = false
@@ -14,6 +15,19 @@ struct NewTabButton: View {
 
                 Text("New Tab")
                     .font(.system(size: 13, weight: .medium))
+
+                if let openTabCount {
+                    Spacer(minLength: 8)
+                    Text("\(openTabCount)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.mutedForeground.opacity(isHovering ? 0.9 : 0.72))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(theme.invertedSolidWindowBackgroundColor.opacity(isHovering ? 0.08 : 0.05))
+                        )
+                }
             }
             .foregroundColor(.secondary)
             .padding(8)

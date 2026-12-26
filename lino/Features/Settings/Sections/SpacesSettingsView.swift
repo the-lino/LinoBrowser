@@ -474,6 +474,7 @@ private struct SpacePickerSidebarItem: View {
             HStack(spacing: 8) {
                 Text(container.emoji)
                     .font(.system(size: 14))
+                    .frame(width: 20, height: 20)
 
                 Text(container.name)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
@@ -483,8 +484,8 @@ private struct SpacePickerSidebarItem: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 32)
             .background(
                 ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
                     .fill(

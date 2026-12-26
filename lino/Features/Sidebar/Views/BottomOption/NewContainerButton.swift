@@ -10,9 +10,14 @@ struct NewContainerButton: View {
 
     var body: some View {
         Button(action: {
+            let usedEmojis = Set(tabManager.fetchContainers().map(\.emoji))
+            let initialEmoji = ContainerConstants.randomSpaceEmoji(excluding: usedEmojis)
             dialogManager.show { id in
-                NewContainerDialog(dismiss: { dialogManager.dismiss(id: id) })
-                    .environmentObject(tabManager)
+                NewContainerDialog(
+                    initialEmoji: initialEmoji,
+                    dismiss: { dialogManager.dismiss(id: id) }
+                )
+                .environmentObject(tabManager)
             }
         }) {
             HStack {
@@ -33,12 +38,17 @@ private struct NewContainerDialog: View {
     let dismiss: () -> Void
 
     @State private var name = ""
-    @State private var emoji = ""
+    @State private var emoji: String
     @State private var isEmojiPickerOpen = false
     @State private var environmentSettings = SpaceEnvironmentSettings()
 
     @Environment(\.theme) private var theme
     @EnvironmentObject var tabManager: TabManager
+
+    init(initialEmoji: String = ContainerConstants.randomSpaceEmoji(), dismiss: @escaping () -> Void) {
+        self.dismiss = dismiss
+        _emoji = State(initialValue: initialEmoji)
+    }
 
     var body: some View {
         LinoDialogCard(

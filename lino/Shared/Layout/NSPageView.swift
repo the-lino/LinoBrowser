@@ -79,23 +79,45 @@ import SwiftUI
             }
 
             controller.setHitTestingEnabled(isHitTestingEnabled)
+            controller.objectToView = { object in
+                return contentView(object)
+            }
+            controller.onSelectedIndexChanged = { index in
+                withTransaction(selection.transaction) {
+                    selection.wrappedValue = index
+                }
+            }
 
             let objectsChanged = controller.pageObjects != pageObjects
-            let selectionChanged = controller.selectedIndex != selection.wrappedValue
+            let targetIndex = selection.wrappedValue
+            let selectionAnimation = selection.transaction.animation
+            let contextAnimation = context.transaction.animation
+            let animated = selectionAnimation != nil || contextAnimation != nil
 
-            if objectsChanged || selectionChanged {
-                let selectionAnimation = selection.transaction.animation
-                let contextAnimation = context.transaction.animation
-                let animated = selectionAnimation != nil || contextAnimation != nil
+            if objectsChanged {
+                controller.pageObjects = pageObjects
+                controller.invalidateControllerCache()
+                controller.updateDataSource()
+            }
 
-                if objectsChanged {
-                    controller.pageObjects = pageObjects
-                    controller.invalidateControllerCache()
-                    controller.updateDataSource()
+            guard targetIndex >= 0, targetIndex < pageObjects.count else { return }
+
+            // Never call completeTransition() or mutate selectedIndex mid-swipe; AppKit's
+            // elastic scrollWheel tracking block still holds references to transition views
+            // until pageControllerDidEndLiveTransition(_:) finishes.
+            if controller.isLiveTransitioning {
+                if controller.selectedIndex != targetIndex {
+                    controller.pendingSelectedIndex = targetIndex
                 }
-                if selectionChanged {
-                    controller.updateSelectedIndex(selection.wrappedValue, animated: animated)
-                }
+                return
+            }
+
+            let visibleObject = (controller.selectedViewController as? NSPageViewContentController<T, V>)?.object
+            let expectedObject = pageObjects[targetIndex]
+            let selectionChanged = controller.selectedIndex != targetIndex || visibleObject != expectedObject
+
+            if selectionChanged {
+                controller.updateSelectedIndex(targetIndex, animated: animated)
             }
         }
     }
@@ -133,7 +155,8 @@ import SwiftUI
         var onSelectedIndexChanged: ((Int) -> Void)?
         var onContentPrepared: ((T) -> Void)?
         private var previousBoundsSize: CGSize = .zero
-        private var isLiveTransitioning = false
+        private(set) var isLiveTransitioning = false
+        var pendingSelectedIndex: Int?
         private var cachedControllers: [NSPageController.ObjectIdentifier: NSPageViewContentController<T, V>] = [:]
 
         override func loadView() {
@@ -187,6 +210,11 @@ import SwiftUI
         func updateSelectedIndex(_ index: Int, animated: Bool) {
             logger.log("NSPageView updateSelectedIndex \(index), animated \(animated)")
 
+            if isLiveTransitioning {
+                pendingSelectedIndex = index
+                return
+            }
+
             if animated {
                 NSAnimationContext.runAnimationGroup { _ in
                     self.animator().selectedIndex = index
@@ -233,6 +261,19 @@ import SwiftUI
 
         func pageControllerDidEndLiveTransition(_ pageController: NSPageController) {
             isLiveTransitioning = false
+            // AppKit requires completeTransition() here to swap selectedViewController to the new page.
+            pageController.completeTransition()
+
+            if let pending = pendingSelectedIndex {
+                pendingSelectedIndex = nil
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isLiveTransitioning,
+                          pending >= 0, pending < self.pageObjects.count,
+                          self.selectedIndex != pending
+                    else { return }
+                    self.updateSelectedIndex(pending, animated: false)
+                }
+            }
         }
 
         func pageController(_ pageController: NSPageController, didTransitionTo object: Any) {

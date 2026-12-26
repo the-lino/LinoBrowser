@@ -207,23 +207,29 @@ struct SettingsContentView: View {
     }
 
     private var detailHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(selectedTab.title)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(theme.foreground)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(selectedTab.title)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                    .frame(height: 24, alignment: .leading)
 
-            Text(selectedTab.subtitle)
-                .font(.system(size: 12.5))
-                .foregroundStyle(theme.mutedForeground)
+                Text(selectedTab.subtitle)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.mutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: 18, alignment: .leading)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 14)
 
             Rectangle()
                 .fill(theme.foreground.opacity(0.08))
                 .frame(height: 1)
-                .padding(.top, 14)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 24)
-        .padding(.bottom, 0)
     }
 
     @ViewBuilder

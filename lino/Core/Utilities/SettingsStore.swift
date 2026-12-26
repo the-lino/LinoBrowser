@@ -1095,6 +1095,7 @@ class SettingsStore: ObservableObject {
         defaults.removeObject(forKey: keyForPrivacySettings(for: containerId))
         defaults.removeObject(forKey: keyForEnvironmentSettings(for: containerId))
         defaults.removeObject(forKey: keyForShowInPrivateMode(for: containerId))
+        removeContainerFromOrder(containerId)
         objectWillChange.send()
     }
 
@@ -1130,6 +1131,17 @@ class SettingsStore: ObservableObject {
                 environmentSettingsCache.removeValue(forKey: id)
             }
             cacheLock.unlock()
+        }
+
+        let storedOrder = (store.stringArray(forKey: spaceOrderKey) ?? []).compactMap(UUID.init(uuidString:))
+        let filteredOrder = storedOrder.filter { validContainerIDs.contains($0) }
+        if filteredOrder.count != storedOrder.count {
+            removedCount += storedOrder.count - filteredOrder.count
+            if userDefaults == nil {
+                spaceOrder = filteredOrder
+            } else {
+                store.set(filteredOrder.map(\.uuidString), forKey: spaceOrderKey)
+            }
         }
         return removedCount
     }
@@ -1305,16 +1317,31 @@ class SettingsStore: ObservableObject {
         Self.sortedContainers(containers, order: spaceOrder)
     }
 
-    func reorderContainers(_ containers: [TabContainer], moving sourceID: UUID, to destinationID: UUID) {
-        guard sourceID != destinationID else { return }
-        var orderedIDs = sortedContainers(containers).map(\.id)
+    static func reorderedIDs(
+        for containers: [TabContainer],
+        currentOrder: [UUID],
+        moving sourceID: UUID,
+        to destinationID: UUID
+    ) -> [UUID]? {
+        guard sourceID != destinationID else { return nil }
+        var orderedIDs = sortedContainers(containers, order: currentOrder).map(\.id)
         guard let fromIndex = orderedIDs.firstIndex(of: sourceID),
               let toIndex = orderedIDs.firstIndex(of: destinationID),
               fromIndex != toIndex
-        else { return }
+        else { return nil }
 
         let moved = orderedIDs.remove(at: fromIndex)
         orderedIDs.insert(moved, at: toIndex)
+        return orderedIDs
+    }
+
+    func reorderContainers(_ containers: [TabContainer], moving sourceID: UUID, to destinationID: UUID) {
+        guard let orderedIDs = Self.reorderedIDs(
+            for: containers,
+            currentOrder: spaceOrder,
+            moving: sourceID,
+            to: destinationID
+        ) else { return }
         spaceOrder = orderedIDs
     }
 

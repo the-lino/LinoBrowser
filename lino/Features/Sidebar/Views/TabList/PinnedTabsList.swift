@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PinnedTabsList: View {
+    let containerID: UUID
     let tabs: [Tab]
     @Binding var draggedItem: UUID?
     var scrollGate: SidebarScrollGate?
@@ -31,7 +32,7 @@ struct PinnedTabsList: View {
     @State private var isHeaderMenuPresented = false
 
     private var activeSpaceID: UUID? {
-        tabs.first?.container.id ?? tabManager.activeContainer?.id
+        containerID
     }
 
     private var spaceFolders: [PinnedFolder] {

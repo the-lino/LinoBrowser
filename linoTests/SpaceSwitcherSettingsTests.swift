@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SwiftData
+import SwiftUI
 @testable import Lino
 import Testing
 
@@ -15,7 +17,8 @@ struct SpaceSwitcherSettingsTests {
         third.createdAt = now
 
         let sorted = SettingsStore.sortedContainers([third, first, second], order: [])
-        #expect(sorted.map(\.id) == [first.id, second.id, third.id])
+        let sortedIDs = sorted.map(\.id)
+        #expect(sortedIDs == [first.id, second.id, third.id])
     }
 
     @Test func sortsContainersByCustomOrderAndAppendsUnknownByCreatedAt() {
@@ -33,7 +36,9 @@ struct SpaceSwitcherSettingsTests {
             [first, second, third, fourth],
             order: [third.id, first.id]
         )
-        #expect(sorted.map(\.id) == [third.id, first.id, second.id, fourth.id])
+        let sortedIDs = sorted.map(\.id)
+        let expectedIDs = [third.id, first.id, second.id, fourth.id]
+        #expect(sortedIDs == expectedIDs)
     }
 
     @Test @MainActor func reordersContainersAndPersistsSpaceOrder() {
@@ -53,12 +58,16 @@ struct SpaceSwitcherSettingsTests {
         let all = [first, second, third]
 
         settings.reorderContainers(all, moving: third.id, to: first.id)
-        #expect(settings.spaceOrder == [third.id, first.id, second.id])
-        #expect(settings.sortedContainers(all).map(\.id) == [third.id, first.id, second.id])
+        let firstMoveOrder = [third.id, first.id, second.id]
+        #expect(settings.spaceOrder == firstMoveOrder)
+        let firstSortedIDs = settings.sortedContainers(all).map(\.id)
+        #expect(firstSortedIDs == firstMoveOrder)
 
         settings.reorderContainers(all, moving: first.id, to: second.id)
-        #expect(settings.spaceOrder == [third.id, second.id, first.id])
-        #expect(settings.sortedContainers(all).map(\.id) == [third.id, second.id, first.id])
+        let secondMoveOrder = [third.id, second.id, first.id]
+        #expect(settings.spaceOrder == secondMoveOrder)
+        let secondSortedIDs = settings.sortedContainers(all).map(\.id)
+        #expect(secondSortedIDs == secondMoveOrder)
 
         // Verify UserDefaults persistence
         let storedIDs = (UserDefaults.standard.stringArray(forKey: "settings.sidebar.spaceOrder") ?? [])
@@ -157,5 +166,186 @@ struct SpaceSwitcherSettingsTests {
                 desiredCenterX: 50
             ) == nil
         )
+    }
+
+    @Test func reorderedIDsComputesDraftOrderWithoutMutatingSettingsStore() {
+        let now = Date()
+        let first = TabContainer(name: "A", emoji: "🅰️")
+        first.createdAt = now.addingTimeInterval(-200)
+        let second = TabContainer(name: "B", emoji: "🅱️")
+        second.createdAt = now.addingTimeInterval(-100)
+        let third = TabContainer(name: "C", emoji: "©️")
+        third.createdAt = now
+
+        let all = [first, second, third]
+        let initialOrder = [first.id, second.id, third.id]
+        let draft = SettingsStore.reorderedIDs(
+            for: all,
+            currentOrder: initialOrder,
+            moving: first.id,
+            to: third.id
+        )
+        #expect(draft == [second.id, third.id, first.id])
+
+        let unchanged = SettingsStore.reorderedIDs(
+            for: all,
+            currentOrder: initialOrder,
+            moving: first.id,
+            to: first.id
+        )
+        #expect(unchanged == nil)
+    }
+
+    @Test @MainActor func removeContainerSettingsAndOrphanPruneCleanUpSpaceOrder() {
+        let settings = SettingsStore.shared
+        let originalOrder = settings.spaceOrder
+        defer { settings.spaceOrder = originalOrder }
+
+        let alive = UUID()
+        let deleted = UUID()
+        let orphaned = UUID()
+        settings.spaceOrder = [alive, deleted, orphaned]
+
+        settings.removeContainerSettings(for: deleted)
+        #expect(settings.spaceOrder == [alive, orphaned])
+
+        let suiteName = "SpaceSwitcherSettingsTests.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+        isolatedDefaults.set([alive.uuidString, orphaned.uuidString], forKey: "settings.sidebar.spaceOrder")
+
+        let pruned = settings.pruneOrphanedContainerSettings(keeping: [alive], userDefaults: isolatedDefaults)
+        #expect(pruned == 1)
+        let remainingOrder = isolatedDefaults.stringArray(forKey: "settings.sidebar.spaceOrder")
+        #expect(remainingOrder == [alive.uuidString])
+    }
+
+    @Test func targetReorderDestinationHandlesUnequalWidthsWithoutOscillation() {
+        let narrow = UUID()
+        let wide = UUID()
+        // Narrow slot (no badge): 0..28 (mid 14); wide slot (with badge): 30..80 (mid 55)
+        let framesBefore: [UUID: CGRect] = [
+            narrow: CGRect(x: 0, y: 0, width: 28, height: 28),
+            wide: CGRect(x: 30, y: 0, width: 50, height: 28)
+        ]
+        let destBefore = ContainerSwitcher.targetReorderDestination(
+            draggedID: narrow,
+            orderedIDs: [narrow, wide],
+            slotFrames: framesBefore,
+            desiredCenterX: 56
+        )
+        #expect(destBefore == wide)
+
+        // After swap: wide is 0..50 (mid 25), narrow is 52..80 (mid 66). Same cursor X (56) must not swap back.
+        let framesAfter: [UUID: CGRect] = [
+            wide: CGRect(x: 0, y: 0, width: 50, height: 28),
+            narrow: CGRect(x: 52, y: 0, width: 28, height: 28)
+        ]
+        let destAfter = ContainerSwitcher.targetReorderDestination(
+            draggedID: narrow,
+            orderedIDs: [wide, narrow],
+            slotFrames: framesAfter,
+            desiredCenterX: 56
+        )
+        #expect(destAfter == nil)
+    }
+
+    @Test @MainActor func scrollEventConsumptionIsStrictlyWindowScoped() {
+        let windowA = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        let windowB = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+
+        let sameWindow = ContainerSwitcher.shouldConsumeScrollEvent(
+            eventWindow: windowA,
+            ownerWindow: windowA,
+            hasWindowServices: true
+        )
+        let otherWindow = ContainerSwitcher.shouldConsumeScrollEvent(
+            eventWindow: windowB,
+            ownerWindow: windowA,
+            hasWindowServices: true
+        )
+        let unattachedBrowser = ContainerSwitcher.shouldConsumeScrollEvent(
+            eventWindow: windowB,
+            ownerWindow: nil,
+            hasWindowServices: true
+        )
+        let standalonePreview = ContainerSwitcher.shouldConsumeScrollEvent(
+            eventWindow: windowA,
+            ownerWindow: nil,
+            hasWindowServices: false
+        )
+
+        #expect(sameWindow)
+        #expect(!otherWindow)
+        #expect(!unattachedBrowser)
+        #expect(standalonePreview)
+    }
+
+    @Test @MainActor func pageControllerLiveTransitionCommitsDestinationPage() async throws {
+        struct PageItem: Equatable {
+            let id: String
+        }
+
+        let pages = [PageItem(id: "xinha"), PageItem(id: "oliverhu"), PageItem(id: "empty-test")]
+        let controller = NSPageViewContainerController<PageItem, EmptyView>()
+        controller.pageObjects = pages
+        controller.idFromObject = \.id
+        controller.idToObject = { [weak controller] id in
+            controller?.pageObjects.first { $0.id == id }
+        }
+        controller.objectToView = { _ in EmptyView() }
+        controller.transitionStyle = .horizontalStrip
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -2000, y: -2000, width: 240, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        window.layoutIfNeeded()
+        controller.updateSelectedIndex(2, animated: false)
+
+        let beforePage = (controller.selectedViewController as? NSPageViewContentController<PageItem, EmptyView>)?.object
+        #expect(beforePage == pages[2])
+        #expect(controller.responds(to: #selector(NSPageControllerDelegate.pageControllerDidEndLiveTransition(_:))))
+
+        // Trigger a live transition back from empty space (index 2) to populated space (index 1).
+        controller.navigateBack(nil)
+        for _ in 0 ..< 30 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            let current = (controller.selectedViewController as? NSPageViewContentController<PageItem, EmptyView>)?.object
+            if current == pages[1] {
+                break
+            }
+        }
+
+        let afterPage = (controller.selectedViewController as? NSPageViewContentController<PageItem, EmptyView>)?.object
+        #expect(controller.selectedIndex == 1)
+        #expect(afterPage == pages[1])
+
+        // Simulate a programmatic index update arriving mid-live-transition: it must defer
+        // rather than calling completeTransition() under AppKit's active scroll tracking block.
+        controller.pageControllerWillStartLiveTransition(controller)
+        controller.updateSelectedIndex(0, animated: false)
+        #expect(controller.pendingSelectedIndex == 0)
+        #expect(controller.selectedIndex == 1)
+        controller.pageControllerDidEndLiveTransition(controller)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let deferredPage = (controller.selectedViewController as? NSPageViewContentController<PageItem, EmptyView>)?.object
+        #expect(controller.selectedIndex == 0)
+        #expect(deferredPage == pages[0])
+    }
+
+    @Test func randomSpaceEmojiPicksNonEmptyUnusedEmoji() {
+        let allButOne = Set(ContainerConstants.defaultSpaceEmojis.dropLast())
+        let expected = ContainerConstants.defaultSpaceEmojis.last!
+        let picked = ContainerConstants.randomSpaceEmoji(excluding: allButOne)
+        #expect(picked == expected)
+
+        let fallback = ContainerConstants.randomSpaceEmoji(excluding: Set(ContainerConstants.defaultSpaceEmojis))
+        #expect(ContainerConstants.defaultSpaceEmojis.contains(fallback))
     }
 }

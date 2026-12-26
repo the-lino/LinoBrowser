@@ -45,7 +45,7 @@ struct ContainerForm: View {
                         .font(.system(size: 12))
                 } else {
                     Text(emoji)
-                        .font(.system(size: 12))
+                        .font(.system(size: 15))
                 }
             }
         }

@@ -109,12 +109,12 @@ private struct ExtensionsRailItem: View {
                 if let emoji {
                     Text(emoji)
                         .font(.system(size: 14))
-                        .frame(width: 16, height: 16)
+                        .frame(width: 20, height: 20)
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 20, height: 20)
                 }
 
                 Text(title)
@@ -125,8 +125,8 @@ private struct ExtensionsRailItem: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 32)
             .background(
                 ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
