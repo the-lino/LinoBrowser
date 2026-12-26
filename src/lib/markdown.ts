@@ -82,11 +82,75 @@ export function renderPageMarkdown(
       '## More Pages',
       '',
       `- Docs: ${siteUrl}${getPagePath(locale, 'docs')}`,
+      `- Per-Space Proxy (sing-box): ${siteUrl}${getPagePath(locale, 'proxy')}`,
+      `- Extensions & Userscripts: ${siteUrl}${getPagePath(locale, 'extensions')}`,
       `- AI Agent & MCP: ${siteUrl}${getPagePath(locale, 'agent')}`,
       `- Browser Comparison: ${siteUrl}${getPagePath(locale, 'compare')}`,
       `- Changelog: ${siteUrl}${getPagePath(locale, 'changelog')}`,
       `- FAQ: ${siteUrl}${getPagePath(locale, 'faq')}`,
       `- Full LLM Compendium: ${siteUrl}/llms-full.txt`,
+    ];
+    return `${lines.join('\n')}\n`;
+  }
+
+  if (page === 'proxy') {
+    const p = t.proxyPage;
+    const cols = p.protocolCols;
+    const lines = [
+      frontmatter,
+      `# ${p.title}`,
+      '',
+      `> ${p.lead}`,
+      '',
+      `## ${p.pillarsHeading}`,
+      '',
+      ...p.pillars.flatMap((pt) => [`### ${pt.title}`, pt.body, '']),
+      `## ${p.protocolsHeading}`,
+      '',
+      p.protocolsLead,
+      '',
+      `| ${cols.protocol} | ${cols.support} | ${cols.notes} |`,
+      '| --- | --- | --- |',
+      ...p.protocols.map((r) => `| ${r.protocol} | ${r.support} | ${r.notes} |`),
+      '',
+      `## ${p.isolationHeading}`,
+      '',
+      ...p.isolationCards.flatMap((c) => [`### ${c.title}`, c.body, '']),
+      `## ${p.faqHeading}`,
+      '',
+      ...p.faq.flatMap((item) => [`### ${item.question}`, item.answer, '']),
+    ];
+    return `${lines.join('\n')}\n`;
+  }
+
+  if (page === 'extensions') {
+    const e = t.extensionsPage;
+    const lines = [
+      frontmatter,
+      `# ${e.title}`,
+      '',
+      `> ${e.lead}`,
+      '',
+      `## ${e.pillarsHeading}`,
+      '',
+      ...e.pillars.flatMap((pt) => [`### ${pt.title}`, pt.body, '']),
+      ...e.guides.flatMap((g) => {
+        const out = [`## ${g.title}`, '', g.body, ''];
+        if (g.bullets) {
+          g.bullets.forEach((b) => out.push(`- ${b}`));
+          out.push('');
+        }
+        return out;
+      }),
+      `## ${e.perfHeading}`,
+      '',
+      e.perfBody,
+      '',
+      ...e.perfPoints.map((pt) => `- ${pt}`),
+      '',
+      `## ${e.faqHeading}`,
+      '',
+      ...e.faq.flatMap((item) => [`### ${item.question}`, item.answer, '']),
     ];
     return `${lines.join('\n')}\n`;
   }
@@ -172,6 +236,9 @@ export function renderPageMarkdown(
         (r) => `| ${r.feature} | ${r.lino} | ${r.safari} | ${r.arc} | ${r.orion} | ${r.chrome} |`,
       ),
       '',
+      `## ${c.headToHeadHeading}`,
+      '',
+      ...c.headToHead.flatMap((h) => [`### ${h.title}`, h.body, '']),
       `## ${c.chooseLinoHeading}`,
       '',
       ...c.chooseLino.map((item) => `- ${item}`),
@@ -218,7 +285,7 @@ export function renderPageMarkdown(
 export function renderLlmsTxt(release: ReleaseInfo, siteUrl: string): string {
   return `# Lino Browser
 
-> Lino Browser (${siteUrl}) is a standalone, free, open-source native macOS desktop web browser built with SwiftUI, AppKit, and Apple WebKit. It features isolated Spaces, per-space embedded sing-box proxies (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP, SOCKS5), environment/fingerprint isolation, native AdGuard/EasyList ad blocking, per-space Tampermonkey-style Userscripts, Touch ID & QR passkeys, and a built-in local AI agent interface (\`lino-agent\` v2.2 CLI & stdio MCP). Distinct from Linoit web sticky notes (linoit.com) and Lino AI Canvas (lino.one).
+> Lino Browser (${siteUrl}) is a standalone, free, open-source native macOS desktop web browser built with SwiftUI, AppKit, and Apple WebKit. It features isolated Spaces, per-space embedded sing-box proxies (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP, SOCKS5), environment isolation, per-space Chrome/Firefox/Safari Web Extensions (macOS 15.4+), native AdGuard/EasyList ad blocking, per-space Tampermonkey-style Userscripts, 3-state idle tab freezing, Touch ID & QR passkeys, and a built-in local AI agent interface (\`lino-agent\` v2.2 CLI & stdio MCP). Distinct from Linoit web sticky notes (linoit.com), Lino AI Canvas (lino.one), and Lilo Browser.
 
 ## Quick Facts
 
@@ -235,11 +302,13 @@ export function renderLlmsTxt(release: ReleaseInfo, siteUrl: string): string {
 ## Documentation & Pages (English)
 
 - [Home (${siteUrl}/)](${siteUrl}/index.md): Overview, downloads, core features, Gatekeeper first launch, and key FAQs.
-- [Docs & Installation (${siteUrl}/docs/)](${siteUrl}/docs.md): Download, Gatekeeper approval, isolated Spaces, per-space sing-box proxies, ad blocking, userscripts, Sparkle 2 updates, and building from source.
+- [Docs & Installation (${siteUrl}/docs/)](${siteUrl}/docs.md): Download, Gatekeeper approval, isolated Spaces, per-space sing-box proxies, extensions, ad blocking, userscripts, Sparkle 2 updates, and building from source.
+- [Per-Space Proxy & Isolation (${siteUrl}/proxy/)](${siteUrl}/proxy.md): Embedded sing-box protocol support (VLESS, Hysteria2, Shadowsocks, Trojan, VMess, SOCKS5, HTTP), proxy chains, latency checks, and environment isolation.
+- [Extensions & Userscripts (${siteUrl}/extensions/)](${siteUrl}/extensions.md): Per-space Chrome, Firefox, and Safari Web Extensions (macOS 15.4+), Greasy Fork userscripts, native AdGuard/EasyList ad blocking, and 3-state tab freezing.
 - [AI Agent CLI & MCP (${siteUrl}/agent/)](${siteUrl}/agent.md): Complete \`lino-agent\` v2.2 CLI & stdio MCP guide for Claude Code, Cursor, Codex, OpenClaw, and Antigravity.
 - [Comparison (${siteUrl}/compare/)](${siteUrl}/compare.md): Objective comparison of Lino Browser vs Safari, Arc, Orion, and Chrome on macOS.
 - [Changelog (${siteUrl}/changelog/)](${siteUrl}/changelog.md): Release history from v1.2.0 through ${release.tag}.
-- [FAQ (${siteUrl}/faq/)](${siteUrl}/faq.md): Standalone browser disambiguation, security, Gatekeeper, proxies, privacy, userscripts, and MCP.
+- [FAQ (${siteUrl}/faq/)](${siteUrl}/faq.md): Standalone browser disambiguation, security, Gatekeeper, proxies, extensions, privacy, and MCP.
 
 ## AI Agent & Machine-Readable Endpoints
 
@@ -253,7 +322,9 @@ export function renderLlmsTxt(release: ReleaseInfo, siteUrl: string): string {
 ## 中文文档 (Simplified Chinese)
 
 - [Lino Browser 首页 (${siteUrl}/zh/)](${siteUrl}/zh/index.md): 独立原生 macOS WebKit 浏览器总览与下载。
-- [安装与使用文档 (${siteUrl}/zh/docs/)](${siteUrl}/zh/docs.md): macOS 15+ 安装、Gatekeeper 放行、空间隔离、sing-box 代理、用户脚本与源码构建。
+- [安装与使用文档 (${siteUrl}/zh/docs/)](${siteUrl}/zh/docs.md): macOS 15+ 安装、Gatekeeper 放行、空间隔离、sing-box 代理、扩展、用户脚本与源码构建。
+- [按空间代理与环境隔离 (${siteUrl}/zh/proxy/)](${siteUrl}/zh/proxy.md): 内置 sing-box 协议（VLESS、Hysteria2、Shadowsocks、Trojan、VMess、SOCKS5、HTTP）、代理链与环境隔离说明。
+- [扩展、油猴脚本与去广告 (${siteUrl}/zh/extensions/)](${siteUrl}/zh/extensions.md): macOS 15.4+ Chrome/Firefox/Safari 扩展、Greasy Fork 油猴脚本与原生 AdGuard 广告拦截。
 - [AI Agent CLI 与 MCP (${siteUrl}/zh/agent/)](${siteUrl}/zh/agent.md): \`lino-agent\` v2.2 命令行与本地 stdio MCP 接入指南。
 - [浏览器对比 (${siteUrl}/zh/compare/)](${siteUrl}/zh/compare.md): Lino Browser 对比 Safari、Arc、Orion 与 Chrome。
 - [更新日志 (${siteUrl}/zh/changelog/)](${siteUrl}/zh/changelog.md): v1.2.0 至 ${release.tag} 完整版本记录。
@@ -280,6 +351,12 @@ export function renderLlmsFullTxt(release: ReleaseInfo, siteUrl: string): string
     '---',
     '',
     renderPageMarkdown('en', 'docs', release, siteUrl).replace(/^---[\s\S]*?---\n\n/, ''),
+    '---',
+    '',
+    renderPageMarkdown('en', 'proxy', release, siteUrl).replace(/^---[\s\S]*?---\n\n/, ''),
+    '---',
+    '',
+    renderPageMarkdown('en', 'extensions', release, siteUrl).replace(/^---[\s\S]*?---\n\n/, ''),
     '---',
     '',
     renderPageMarkdown('en', 'agent', release, siteUrl).replace(/^---[\s\S]*?---\n\n/, ''),

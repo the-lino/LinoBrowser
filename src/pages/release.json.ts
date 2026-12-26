@@ -41,6 +41,8 @@ export const GET: APIRoute = async ({ site }) => {
       skillMd: `${siteUrl}/SKILL.md`,
       searchApi: `${siteUrl}/.well-known/search?q={query}`,
       docsMarkdown: `${siteUrl}/docs.md`,
+      proxyMarkdown: `${siteUrl}/proxy.md`,
+      extensionsMarkdown: `${siteUrl}/extensions.md`,
       agentMarkdown: `${siteUrl}/agent.md`,
     },
   };

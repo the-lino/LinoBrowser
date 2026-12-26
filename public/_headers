@@ -23,21 +23,25 @@
   Content-Type: text/markdown; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=3600
+  X-Robots-Tag: noindex, follow
 
 /zh/*.md
   Content-Type: text/markdown; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=3600
+  X-Robots-Tag: noindex, follow
 
 /release.json
   Content-Type: application/json; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=900
+  X-Robots-Tag: noindex, follow
 
 /.well-known/agent-card.json
   Content-Type: application/json; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=3600
+  X-Robots-Tag: noindex, follow
 
 /rss.xml
   Content-Type: application/rss+xml; charset=utf-8

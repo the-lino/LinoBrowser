@@ -3,107 +3,128 @@ import { copy, type Locale } from '../i18n/content';
 import { withBase } from '../lib/paths';
 import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
 
 interface Props {
   locale: Locale;
   release: ReleaseInfo;
 }
 
-const { locale, release } = Astro.props;
+const { locale } = Astro.props;
 const t = copy[locale];
 const a = t.agentPage;
+const supportedTools = ['Claude Code', 'Cursor', 'Codex', 'Antigravity', 'OpenClaw'];
 ---
 
-<div class="page-shell">
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
-    <span aria-hidden="true">/</span>
-    <span aria-current="page">{t.nav.pageLabels.agent}</span>
-  </nav>
-
-  <header class="page-header">
-    <p class="page-eyebrow mono">{a.eyebrow}</p>
+<section class="page-hero">
+  <HeroBackground />
+  <div class="page-hero__inner">
     <h1 class="page-title">{a.title}</h1>
     <p class="page-lead">{a.lead}</p>
-    <div class="page-actions">
-      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
-        {t.hero.primaryCta}
-      </a>
-      <a class="quiet-link mono" href={withBase('/SKILL.md')}>
-        {a.skillLinkLabel}
-      </a>
-      <a class="quiet-link mono" href={withBase('/llms-full.txt')}>
-        {a.llmsLinkLabel}
-      </a>
-    </div>
-  </header>
+    <p class="page-meta">{supportedTools.join(' · ')}</p>
+  </div>
+</section>
 
-  <section class="prose-section">
-    <h2>{a.whyHeading}</h2>
-    <div class="quiet-points">
-      {a.whyPoints.map((point) => (
-        <div class="quiet-point">
-          <h3 class="quiet-point__title">{point.title}</h3>
-          <p class="quiet-point__body">{point.body}</p>
+<div class="page-shell">
+
+  <section class="pillars-grid" aria-label={a.whyHeading}>
+    {a.whyPoints.map((point) => (
+      <article class="pillar-card">
+        <h2>{point.title}</h2>
+        <p>{point.body}</p>
+      </article>
+    ))}
+  </section>
+
+  <section class="setup-stack" id="setup">
+    <div class="setup-step">
+      <div class="setup-step__head">
+        <span class="step-card__num mono">01</span>
+        <div>
+          <h2>{a.setupHeading}</h2>
+          <p>{a.setupLead}</p>
         </div>
-      ))}
+      </div>
+      <div class="inline-cmd inline-cmd--wide">
+        <pre role="region" aria-label={a.setupHeading} tabindex="0"><code id="agent-setup-cmd">{a.setupCmd}</code></pre>
+        <button
+          type="button"
+          class="copy-btn"
+          data-copy-btn
+          data-copy-target="agent-setup-cmd"
+          data-copy-idle={t.features.copyLabel}
+          data-copy-done={t.features.copiedLabel}
+        >
+          {t.features.copyLabel}
+        </button>
+      </div>
+    </div>
+
+    <div class="setup-step" id="mcp">
+      <div class="setup-step__head">
+        <span class="step-card__num mono">02</span>
+        <div>
+          <h2>{a.mcpHeading}</h2>
+          <p>{a.mcpLead}</p>
+        </div>
+      </div>
+      <div class="inline-cmd inline-cmd--wide">
+        <pre role="region" aria-label={a.mcpHeading} tabindex="0"><code id="agent-mcp-json">{a.mcpConfig}</code></pre>
+        <button
+          type="button"
+          class="copy-btn"
+          data-copy-btn
+          data-copy-target="agent-mcp-json"
+          data-copy-idle={t.features.copyLabel}
+          data-copy-done={t.features.copiedLabel}
+        >
+          {t.features.copyLabel}
+        </button>
+      </div>
     </div>
   </section>
 
-  <section class="prose-section" id="setup">
-    <h2>{a.setupHeading}</h2>
-    <p>{a.setupLead}</p>
-    <div class="inline-cmd inline-cmd--wide">
-      <pre role="region" aria-label={a.setupHeading} tabindex="0"><code id="agent-setup-cmd">{a.setupCmd}</code></pre>
-      <button
-        type="button"
-        class="copy-btn"
-        data-copy-btn
-        data-copy-target="agent-setup-cmd"
-        data-copy-idle={t.features.copyLabel}
-        data-copy-done={t.features.copiedLabel}
-      >
-        {t.features.copyLabel}
-      </button>
+  <section class="callout-panel" id="why-native">
+    <div class="callout-panel__head">
+      <h2>{a.vsHeading}</h2>
+      <p>{a.vsBody}</p>
+    </div>
+    <div class="page-actions">
+      <a class="quiet-link" href={getPagePath(locale, 'proxy')}>{a.proxyLinkLabel}</a>
+      <span class="meta-dot" aria-hidden="true">·</span>
+      <a class="quiet-link" href={getPagePath(locale, 'compare')}>{t.nav.pageLabels.compare}</a>
     </div>
   </section>
 
-  <section class="prose-section" id="mcp">
-    <h2>{a.mcpHeading}</h2>
-    <p>{a.mcpLead}</p>
-    <div class="inline-cmd inline-cmd--wide">
-      <pre role="region" aria-label={a.mcpHeading} tabindex="0"><code id="agent-mcp-json">{a.mcpConfig}</code></pre>
-      <button
-        type="button"
-        class="copy-btn"
-        data-copy-btn
-        data-copy-target="agent-mcp-json"
-        data-copy-idle={t.features.copyLabel}
-        data-copy-done={t.features.copiedLabel}
-      >
-        {t.features.copyLabel}
-      </button>
-    </div>
-  </section>
-
-  <section class="prose-section" id="commands">
-    <h2>{a.commandsHeading}</h2>
-    <ul class="cmd-list">
-      {a.commands.map((item) => (
-        <li>
-          <code>{item.cmd}</code>
-          <span>{item.desc}</span>
-        </li>
-      ))}
-    </ul>
-  </section>
-
-  <section class="prose-section" id="security">
+  <section class="safety-strip" id="security">
     <h2>{a.securityHeading}</h2>
-    <ul class="prose-list">
+    <ul class="safety-list">
       {a.securityPoints.map((point) => (
         <li>{point}</li>
       ))}
     </ul>
   </section>
+
+  <details class="dev-fold" id="commands">
+    <summary class="dev-fold__summary">{a.commandsHeading}</summary>
+    <div class="dev-fold__body">
+      <ul class="cmd-list">
+        {a.commands.map((item) => (
+          <li>
+            <code>{item.cmd}</code>
+            <span>{item.desc}</span>
+          </li>
+        ))}
+      </ul>
+      <div class="page-actions">
+        <a class="quiet-link mono" href={withBase('/SKILL.md')}>
+          {a.skillLinkLabel}
+        </a>
+        <span class="meta-dot" aria-hidden="true">·</span>
+        <a class="quiet-link mono" href={withBase('/llms-full.txt')}>
+          {a.llmsLinkLabel}
+        </a>
+      </div>
+    </div>
+  </details>
 </div>

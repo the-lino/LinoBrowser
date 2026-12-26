@@ -1,0 +1,81 @@
+---
+import { copy, type Locale } from '../i18n/content';
+import { getPagePath } from '../lib/seo';
+import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
+
+interface Props {
+  locale: Locale;
+  release: ReleaseInfo;
+}
+
+const { locale, release } = Astro.props;
+const t = copy[locale];
+const e = t.extensionsPage;
+---
+
+<section class="page-hero">
+  <HeroBackground />
+  <div class="page-hero__inner">
+    <h1 class="page-title">{e.title}</h1>
+    <p class="page-lead">{e.lead}</p>
+    <p class="page-meta">
+      <span class="mono">{release.tag}</span>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={release.armDmgUrl} data-release-arm-href>{t.hero.primaryCta}</a>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={getPagePath(locale, 'proxy')}>{t.nav.pageLabels.proxy}</a>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={getPagePath(locale, 'compare')}>{t.nav.pageLabels.compare}</a>
+    </p>
+  </div>
+</section>
+
+<div class="page-shell">
+  <section class="pillars-grid" aria-label={e.pillarsHeading}>
+    {e.pillars.map((point) => (
+      <article class="pillar-card">
+        <h2>{point.title}</h2>
+        <p>{point.body}</p>
+      </article>
+    ))}
+  </section>
+
+  <section class="guide-grid" id="capabilities" aria-label={e.guidesHeading}>
+    {e.guides.map((card) => (
+      <article class="guide-card" id={card.id}>
+        <h2>{card.title}</h2>
+        <p>{card.body}</p>
+        {card.bullets && (
+          <ul class="clean-list">
+            {card.bullets.map((b) => <li>{b}</li>)}
+          </ul>
+        )}
+      </article>
+    ))}
+  </section>
+
+  <section class="callout-panel" id="performance">
+    <div class="callout-panel__head">
+      <h2>{e.perfHeading}</h2>
+      <p>{e.perfBody}</p>
+    </div>
+    <ul class="clean-list">
+      {e.perfPoints.map((pt) => <li>{pt}</li>)}
+    </ul>
+  </section>
+
+  <section class="faq-block" id="extensions-faq" aria-labelledby="extensions-faq-heading">
+    <div class="section-head">
+      <h2 id="extensions-faq-heading">{e.faqHeading}</h2>
+    </div>
+    <div class="faq-list">
+      {e.faq.map((item, idx) => (
+        <details class="faq-item" id={item.id} open={idx === 0}>
+          <summary class="faq-item__q">{item.question}</summary>
+          <p class="faq-item__a">{item.answer}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+</div>

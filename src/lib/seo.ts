@@ -7,13 +7,24 @@ export const DEFAULT_SITE_URL = 'https://thelino.org';
 export const PAGE_SLUGS: Record<PageKey, { en: string; zh: string; mdEn: string; mdZh: string }> = {
   home: { en: '/', zh: '/zh/', mdEn: '/index.md', mdZh: '/zh/index.md' },
   docs: { en: '/docs/', zh: '/zh/docs/', mdEn: '/docs.md', mdZh: '/zh/docs.md' },
+  proxy: { en: '/proxy/', zh: '/zh/proxy/', mdEn: '/proxy.md', mdZh: '/zh/proxy.md' },
+  extensions: { en: '/extensions/', zh: '/zh/extensions/', mdEn: '/extensions.md', mdZh: '/zh/extensions.md' },
   agent: { en: '/agent/', zh: '/zh/agent/', mdEn: '/agent.md', mdZh: '/zh/agent.md' },
   compare: { en: '/compare/', zh: '/zh/compare/', mdEn: '/compare.md', mdZh: '/zh/compare.md' },
   changelog: { en: '/changelog/', zh: '/zh/changelog/', mdEn: '/changelog.md', mdZh: '/zh/changelog.md' },
   faq: { en: '/faq/', zh: '/zh/faq/', mdEn: '/faq.md', mdZh: '/zh/faq.md' },
 };
 
-export const ALL_PAGE_KEYS: PageKey[] = ['home', 'docs', 'agent', 'compare', 'changelog', 'faq'];
+export const ALL_PAGE_KEYS: PageKey[] = [
+  'home',
+  'docs',
+  'proxy',
+  'extensions',
+  'agent',
+  'compare',
+  'changelog',
+  'faq',
+];
 
 export function getSiteUrl(astroSite?: URL): string {
   return (astroSite?.toString() || DEFAULT_SITE_URL).replace(/\/$/, '');
@@ -72,7 +83,7 @@ export function buildStructuredData(options: {
     publisher: { '@id': `${siteUrl}/#organization` },
   };
 
-  const software = {
+  const software: Record<string, unknown> = {
     '@type': 'SoftwareApplication',
     '@id': `${siteUrl}/#software`,
     name: 'Lino Browser',
@@ -80,9 +91,12 @@ export function buildStructuredData(options: {
     applicationCategory: 'BrowserApplication',
     applicationSubCategory: 'Web Browser',
     operatingSystem: 'macOS 15 or later (Apple Silicon & Intel)',
+    softwareRequirements: 'macOS 15.0 or later',
     processorRequirements: 'Apple Silicon (M1–M4) or Intel x86_64',
     softwareVersion: release.version,
+    datePublished: '2026-12-16',
     dateModified: release.publishedAt,
+    ...(release.armSizeLabel ? { fileSize: release.armSizeLabel } : {}),
     url: `${siteUrl}/`,
     downloadUrl: release.armDmgUrl,
     installUrl: `${siteUrl}${getPagePath(locale, 'docs')}`,
@@ -93,6 +107,10 @@ export function buildStructuredData(options: {
     },
     license: 'https://www.gnu.org/licenses/gpl-3.0.html',
     isAccessibleForFree: true,
+    keywords:
+      locale === 'zh'
+        ? 'Lino Browser, macOS 浏览器, WebKit 浏览器, 开源浏览器, 按空间代理浏览器, sing-box 浏览器, Arc 替代, Safari 替代, 油猴脚本, AI Agent MCP 浏览器'
+        : 'Lino Browser, macOS web browser, native WebKit browser, open source macOS browser, per-space proxy browser, sing-box browser, Arc browser alternative, Safari alternative, Chrome extensions WebKit, MCP AI agent browser',
     offers: {
       '@type': 'Offer',
       price: '0',
@@ -117,18 +135,22 @@ export function buildStructuredData(options: {
             '基于 SwiftUI、AppKit 与原生 WebKit 构建，不捆绑 Chromium 内核',
             '独立 Space 空间与环境隔离（Cookie、时区、语言、字体、WebRTC 防泄露）',
             '按空间独立 sing-box 代理与代理链（Shadowsocks、VMess、VLESS、Trojan、Hysteria2、HTTP、SOCKS5）',
+            'macOS 15.4+ 按空间安装 Chrome、Firefox 与 Safari 浏览器扩展',
+            '油猴风格用户脚本（Userscripts），支持 Greasy Fork 一键安装与空间隔离存储',
             '内置 AdGuard / EasyList 原生 WebKit 广告拦截',
-            '油猴风格用户脚本（Userscripts），支持按空间独立启用与隔离存储',
+            '三态闲置标签冻结与按设备内存自动回收',
             '内置 lino-agent v2.2 CLI 与本地 stdio MCP 协议，支持多会话并行与独立标签租约',
             '原生 Touch ID 与手机扫码混合传输 Passkey 通行密钥与密码自动填充',
             'Sparkle 2 EdDSA 签名校验增量自动更新',
           ]
         : [
-            'Native macOS browser built with SwiftUI, AppKit, and system WebKit (no bundled Chromium)',
-            'Isolated Spaces with per-Space environment & fingerprint presets (cookies, timezone, language, fonts, WebRTC)',
+            'Native macOS web browser built with SwiftUI, AppKit, and system WebKit (no bundled Chromium)',
+            'Isolated Spaces with per-Space environment presets (cookies, timezone, language, fonts, WebRTC leak guard)',
             'Per-Space embedded sing-box proxies and proxy chains (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP, SOCKS5)',
+            'Per-Space Chrome, Firefox, and Safari Web Extensions on macOS 15.4+',
+            'Tampermonkey-style Userscripts with Greasy Fork auto-detection and isolated per-Space storage',
             'Built-in AdGuard & EasyList ad blocking compiled into native WebKit content rules',
-            'Tampermonkey-style Userscripts with per-Space activation and isolated storage',
+            '3-state idle tab freezing and RAM-scaled background memory reclamation',
             'Built-in lino-agent v2.2 CLI and local stdio MCP bridge with parallel sessions and tab leases',
             'Native Touch ID and hybrid QR passkeys, password autofill, and Picture in Picture',
             'Sparkle 2 EdDSA-verified delta auto-updates for Apple Silicon and Intel Macs',
@@ -149,7 +171,9 @@ export function buildStructuredData(options: {
     inLanguage: t.lang,
     isPartOf: { '@id': `${siteUrl}/#website` },
     about: { '@id': `${siteUrl}/#software` },
+    datePublished: '2026-12-16',
     dateModified: release.publishedAt,
+    image: ogImage,
     primaryImageOfPage: {
       '@type': 'ImageObject',
       url: ogImage,
@@ -189,6 +213,34 @@ export function buildStructuredData(options: {
     graph.push({
       '@type': 'FAQPage',
       mainEntity: t.homeFaq.items.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.answer,
+        },
+      })),
+    });
+  }
+
+  if (page === 'proxy') {
+    graph.push({
+      '@type': 'FAQPage',
+      mainEntity: t.proxyPage.faq.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.answer,
+        },
+      })),
+    });
+  }
+
+  if (page === 'extensions') {
+    graph.push({
+      '@type': 'FAQPage',
+      mainEntity: t.extensionsPage.faq.map((item) => ({
         '@type': 'Question',
         name: item.question,
         acceptedAnswer: {

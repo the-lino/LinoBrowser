@@ -1,45 +1,31 @@
 ---
 import { copy, type Locale } from '../i18n/content';
-import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
 
 interface Props {
   locale: Locale;
   release: ReleaseInfo;
 }
 
-const { locale, release } = Astro.props;
+const { locale } = Astro.props;
 const t = copy[locale];
 const c = t.comparePage;
 ---
 
-<div class="page-shell">
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
-    <span aria-hidden="true">/</span>
-    <span aria-current="page">{t.nav.pageLabels.compare}</span>
-  </nav>
-
-  <header class="page-header">
-    <p class="page-eyebrow mono">{c.eyebrow}</p>
+<section class="page-hero">
+  <HeroBackground />
+  <div class="page-hero__inner">
     <h1 class="page-title">{c.title}</h1>
     <p class="page-lead">{c.lead}</p>
-    <div class="page-actions">
-      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
-        {t.hero.primaryCta}
-      </a>
-      <a class="quiet-link" href={getPagePath(locale, 'docs')}>
-        {t.nav.pageLabels.docs}
-      </a>
-      <a class="quiet-link" href={getPagePath(locale, 'agent')}>
-        {t.nav.pageLabels.agent}
-      </a>
-    </div>
-  </header>
+  </div>
+</section>
+
+<div class="page-shell">
 
   <div class="table-scroll">
     <table class="data-table">
-      <caption>{c.tableCaption}</caption>
+      <caption class="visually-hidden">{c.tableCaption}</caption>
       <thead>
         <tr>
           <th scope="col">{c.columns.feature}</th>
@@ -65,10 +51,19 @@ const c = t.comparePage;
     </table>
   </div>
 
+  <section class="guide-grid" id="alternatives" aria-label={c.headToHeadHeading}>
+    {c.headToHead.map((card) => (
+      <article class="guide-card">
+        <h2>{card.title}</h2>
+        <p>{card.body}</p>
+      </article>
+    ))}
+  </section>
+
   <section class="split-guidance">
-    <div class="guidance-card">
+    <div class="guidance-card guidance-card--accent">
       <h2>{c.chooseLinoHeading}</h2>
-      <ul class="prose-list">
+      <ul class="clean-list">
         {c.chooseLino.map((item) => (
           <li>{item}</li>
         ))}
@@ -77,7 +72,7 @@ const c = t.comparePage;
 
     <div class="guidance-card">
       <h2>{c.chooseOtherHeading}</h2>
-      <ul class="prose-list">
+      <ul class="clean-list">
         {c.chooseOther.map((item) => (
           <li>{item}</li>
         ))}

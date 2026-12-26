@@ -2,6 +2,7 @@
 import { copy, type Locale } from '../i18n/content';
 import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
 
 interface Props {
   locale: Locale;
@@ -11,33 +12,32 @@ interface Props {
 const { locale, release } = Astro.props;
 const t = copy[locale];
 const d = t.docsPage;
+
+const installSection = d.sections.find((s) => s.id === 'install');
+const buildSection = d.sections.find((s) => s.id === 'build');
+const guideSections = d.sections.filter((s) => s.id !== 'install' && s.id !== 'build');
 ---
 
-<div class="page-shell">
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
-    <span aria-hidden="true">/</span>
-    <span aria-current="page">{t.nav.pageLabels.docs}</span>
-  </nav>
-
-  <header class="page-header">
-    <p class="page-eyebrow mono">{d.eyebrow} · {release.tag}</p>
+<section class="page-hero">
+  <HeroBackground />
+  <div class="page-hero__inner">
     <h1 class="page-title">{d.title}</h1>
     <p class="page-lead">{d.lead}</p>
-    <div class="page-actions">
-      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
-        {t.hero.primaryCta}
-      </a>
-      <a class="quiet-link" href={release.intelDmgUrl} data-release-intel-href>
-        {t.hero.intelLink}
-      </a>
-      <a class="quiet-link" href={getPagePath(locale, 'agent')}>
-        {t.nav.pageLabels.agent}
-      </a>
-    </div>
-  </header>
+    <p class="page-meta">
+      <span class="mono">{release.tag}</span>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={release.armDmgUrl} data-release-arm-href>Apple Silicon DMG</a>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={release.intelDmgUrl} data-release-intel-href>{t.hero.intelLink}</a>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={getPagePath(locale, 'agent')}>{t.nav.pageLabels.agent}</a>
+    </p>
+  </div>
+</section>
 
-  <section class="steps-grid" aria-label={d.sections[0].title}>
+<div class="page-shell">
+
+  <section class="steps-grid" aria-label={d.eyebrow}>
     {d.installSteps.map((step, i) => (
       <div class="step-card">
         <span class="step-card__num mono">0{i + 1}</span>
@@ -47,43 +47,75 @@ const d = t.docsPage;
     ))}
   </section>
 
-  <div class="docs-grid">
-    <aside class="docs-toc" aria-label={d.tocLabel}>
-      <p class="docs-toc__label mono">{d.tocLabel}</p>
-      <ul>
-        {d.sections.map((section) => (
-          <li><a href={`#${section.id}`}>{section.title}</a></li>
-        ))}
-      </ul>
-    </aside>
+  {installSection && (
+    <section class="callout-panel" id={installSection.id}>
+      <div class="callout-panel__head">
+        <h2>{installSection.title}</h2>
+        <p>{installSection.paragraphs[0]}</p>
+      </div>
+      {installSection.bullets && (
+        <ul class="clean-list">
+          {installSection.bullets.map((b) => <li>{b}</li>)}
+        </ul>
+      )}
+      {installSection.code && (
+        <div class="inline-cmd inline-cmd--wide">
+          <pre role="region" aria-label={installSection.code.label} tabindex="0"><code id={installSection.code.id}>{installSection.code.content}</code></pre>
+          <button
+            type="button"
+            class="copy-btn"
+            data-copy-btn
+            data-copy-target={installSection.code.id}
+            data-copy-idle={t.features.copyLabel}
+            data-copy-done={t.features.copiedLabel}
+          >
+            {t.features.copyLabel}
+          </button>
+        </div>
+      )}
+    </section>
+  )}
 
-    <article class="docs-body">
-      {d.sections.map((section) => (
-        <section class="prose-section" id={section.id}>
-          <h2>{section.title}</h2>
-          {section.paragraphs.map((p) => <p>{p}</p>)}
-          {section.bullets && (
-            <ul class="prose-list">
-              {section.bullets.map((b) => <li>{b}</li>)}
-            </ul>
-          )}
-          {section.code && (
-            <div class="inline-cmd inline-cmd--wide">
-              <pre role="region" aria-label={section.code.label} tabindex="0"><code id={section.code.id}>{section.code.content}</code></pre>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy-btn
-                data-copy-target={section.code.id}
-                data-copy-idle={t.features.copyLabel}
-                data-copy-done={t.features.copiedLabel}
-              >
-                {t.features.copyLabel}
-              </button>
-            </div>
-          )}
-        </section>
-      ))}
-    </article>
-  </div>
+  <section class="guide-grid" aria-label={d.tocLabel}>
+    {guideSections.map((section) => (
+      <article class="guide-card" id={section.id}>
+        <h2>{section.title}</h2>
+        {section.paragraphs.map((p) => <p>{p}</p>)}
+        {section.bullets && (
+          <ul class="clean-list">
+            {section.bullets.map((b) => <li>{b}</li>)}
+          </ul>
+        )}
+        {section.link && (
+          <a class="quiet-link quiet-point__link" href={getPagePath(locale, section.link.page)}>
+            {section.link.label}
+          </a>
+        )}
+      </article>
+    ))}
+  </section>
+
+  {buildSection && (
+    <details class="dev-fold" id={buildSection.id}>
+      <summary class="dev-fold__summary">{buildSection.title}</summary>
+      <div class="dev-fold__body">
+        {buildSection.paragraphs.map((p) => <p>{p}</p>)}
+        {buildSection.code && (
+          <div class="inline-cmd inline-cmd--wide">
+            <pre role="region" aria-label={buildSection.code.label} tabindex="0"><code id={buildSection.code.id}>{buildSection.code.content}</code></pre>
+            <button
+              type="button"
+              class="copy-btn"
+              data-copy-btn
+              data-copy-target={buildSection.code.id}
+              data-copy-idle={t.features.copyLabel}
+              data-copy-done={t.features.copiedLabel}
+            >
+              {t.features.copyLabel}
+            </button>
+          </div>
+        )}
+      </div>
+    </details>
+  )}
 </div>

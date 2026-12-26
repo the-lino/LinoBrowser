@@ -45,7 +45,6 @@ const windowShotWebp =
     </a>
 
     <div class="ora-hero-copy">
-      <p class="hero-eyebrow mono">{t.hero.eyebrow}</p>
       <h1 id="hero-heading" class="ora-hero-title">{t.hero.headline}</h1>
       <p class="ora-hero-desc">{t.hero.subhead}</p>
     </div>
@@ -60,12 +59,15 @@ const windowShotWebp =
 
       <div class="ora-hero-meta">
         <span class="mono" data-release-tag>{release.tag}</span>
+        <span aria-hidden="true">·</span>
         <span>{t.hero.requirement}</span>
+        <span aria-hidden="true">·</span>
         <a class="quiet-link" href={release.intelDmgUrl} data-release-intel-href>
           {t.hero.intelLink}
         </a>
+        <span aria-hidden="true">·</span>
         <a class="quiet-link" href={getPagePath(locale, 'docs')}>
-          {t.hero.docsLink}
+          {t.nav.docs}
         </a>
       </div>
     </div>
@@ -87,39 +89,23 @@ const windowShotWebp =
   </div>
 </section>
 
-<section class="quiet-features" id="features" aria-labelledby="features-heading">
+<section class="quiet-features" id="features" aria-label={t.features.heading}>
   <div class="quiet-features-inner">
-    <div class="section-intro">
-      <h2 id="features-heading" class="section-title">{t.features.heading}</h2>
-      <p class="section-subtitle">{t.features.subheading}</p>
-    </div>
-
     <div class="quiet-points">
       {t.features.points.map((point) => (
         <div class="quiet-point">
-          <h3 class="quiet-point__title">{point.title}</h3>
+          <h2 class="quiet-point__title">{point.title}</h2>
           <p class="quiet-point__body">{point.body}</p>
+          {point.href && point.linkLabel && (
+            <a class="quiet-link quiet-point__link" href={getPagePath(locale, point.href)}>
+              {point.linkLabel}
+            </a>
+          )}
         </div>
       ))}
     </div>
 
-    <div class="callout-band">
-      <div class="callout-band__copy">
-        <h2 class="callout-band__title">{t.homeCompare.heading}</h2>
-        <p class="callout-band__body">{t.homeCompare.body}</p>
-      </div>
-      <div class="callout-band__actions">
-        <a class="btn btn--secondary" href={getPagePath(locale, 'compare')}>
-          {t.homeCompare.cta}
-        </a>
-        <a class="quiet-link" href={getPagePath(locale, 'agent')}>
-          {t.homeCompare.agentCta}
-        </a>
-      </div>
-    </div>
-
     <div class="gatekeeper-strip">
-      <h2 class="gatekeeper-strip__title">{t.features.gatekeeperHeading}</h2>
       <p class="gatekeeper-strip__note">{t.features.gatekeeperNote}</p>
       <div class="inline-cmd">
         <pre role="region" aria-label={t.features.gatekeeperHeading} tabindex="0"><code id="gatekeeper-cmd">{t.features.gatekeeperCmd}</code></pre>
@@ -137,22 +123,22 @@ const windowShotWebp =
     </div>
 
     <div class="home-faq" id="faq">
-      <div class="section-intro">
-        <h2 class="section-title">{t.homeFaq.heading}</h2>
-        <p class="section-subtitle">{t.homeFaq.subheading}</p>
+      <div class="section-head">
+        <h2>{t.homeFaq.heading}</h2>
+        <p>{t.homeFaq.subheading}</p>
       </div>
-
       <div class="faq-list">
         {t.homeFaq.items.map((item, idx) => (
-          <details class="faq-item" name="home-faq" open={idx === 0}>
+          <details class="faq-item" id={item.id} open={idx === 0}>
             <summary class="faq-item__q">{item.question}</summary>
             <p class="faq-item__a">{item.answer}</p>
           </details>
         ))}
       </div>
-
       <p class="home-faq__more">
         <a class="quiet-link" href={getPagePath(locale, 'faq')}>{t.homeFaq.moreLink}</a>
+        <span aria-hidden="true"> · </span>
+        <a class="quiet-link" href={getPagePath(locale, 'compare')}>{t.homeCompare.cta}</a>
       </p>
     </div>
   </div>

@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro';
+import ProxyPage from '../components/ProxyPage.astro';
+import { getLatestRelease } from '../lib/release';
+
+const release = await getLatestRelease();
+---
+
+<Base locale="en" page="proxy" release={release}>
+  <ProxyPage locale="en" release={release} />
+</Base>

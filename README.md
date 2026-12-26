@@ -24,7 +24,7 @@ Optional build environment variables:
 
 ## Pages & AI-Agent Endpoints
 
-- Bilingual HTML pages (`/` and `/zh/`): Home, `/docs/`, `/agent/`, `/compare/`, `/changelog/`, `/faq/`
+- Bilingual HTML pages (`/` and `/zh/`): Home, `/docs/`, `/proxy/`, `/extensions/`, `/agent/`, `/compare/`, `/changelog/`, `/faq/`
 - Dynamic `/sitemap.xml` (with bidirectional `hreflang`) and `/rss.xml`
 - AI-agent endpoints: `/llms.txt`, `/llms-full.txt`, `/SKILL.md`, `/release.json`, `/.well-known/agent-card.json`, and clean `.md` mirrors for every EN/ZH page (`/<page>.md`, `/zh/<page>.md`)
 

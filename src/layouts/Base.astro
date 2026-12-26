@@ -47,6 +47,7 @@ const structuredData = buildStructuredData({ siteUrl, locale, page, release });
     <link rel="canonical" href={canonicalUrl} />
     <link rel="alternate" hreflang="en" href={`${siteUrl}${enPath}`} />
     <link rel="alternate" hreflang="zh-Hans" href={`${siteUrl}${zhPath}`} />
+    <link rel="alternate" hreflang="zh" href={`${siteUrl}${zhPath}`} />
     <link rel="alternate" hreflang="x-default" href={`${siteUrl}${enPath}`} />
     <link rel="alternate" type="text/markdown" href={`${siteUrl}${mdPath}`} title={`${meta.title} (Markdown)`} />
     <link rel="alternate" type="text/plain" href={`${siteUrl}${withBase('/llms.txt')}`} title="LLMs.txt index for Lino Browser" />
@@ -54,6 +55,7 @@ const structuredData = buildStructuredData({ siteUrl, locale, page, release });
 
     <meta property="og:site_name" content={t.brandName} />
     <meta property="og:type" content={page === 'home' ? 'website' : 'article'} />
+    {page !== 'home' && <meta property="article:modified_time" content={release.publishedAt} />}
     <meta property="og:locale" content={t.ogLocale} />
     <meta property="og:locale:alternate" content={t.ogLocaleAlt} />
     <meta property="og:title" content={meta.title} />

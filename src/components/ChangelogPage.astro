@@ -1,8 +1,8 @@
 ---
 import { copy, LINKS, type Locale } from '../i18n/content';
 import { withBase } from '../lib/paths';
-import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
 
 interface Props {
   locale: Locale;
@@ -14,48 +14,48 @@ const t = copy[locale];
 const c = t.changelogPage;
 ---
 
-<div class="page-shell">
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
-    <span aria-hidden="true">/</span>
-    <span aria-current="page">{t.nav.pageLabels.changelog}</span>
-  </nav>
-
-  <header class="page-header">
-    <p class="page-eyebrow mono">{c.eyebrow} · {release.tag}</p>
+<section class="page-hero">
+  <HeroBackground />
+  <div class="page-hero__inner">
     <h1 class="page-title">{c.title}</h1>
     <p class="page-lead">{c.lead}</p>
-    <div class="page-actions">
-      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
-        {t.hero.primaryCta}
-      </a>
-      <a class="quiet-link" href={LINKS.releases} target="_blank" rel="noreferrer">
-        {c.githubReleasesLabel}
-      </a>
-      <a class="quiet-link mono" href={withBase('/rss.xml')}>
-        {c.rssLabel}
-      </a>
-    </div>
-  </header>
+    <p class="page-meta">
+      <span class="mono">{release.tag}</span>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={LINKS.releases} target="_blank" rel="noreferrer">{c.githubReleasesLabel}</a>
+      <span aria-hidden="true">·</span>
+      <a class="quiet-link" href={withBase('/rss.xml')}>{c.rssLabel}</a>
+    </p>
+  </div>
+</section>
 
-  <div class="changelog-list">
-    {c.entries.map((entry) => (
-      <article class="changelog-entry" id={entry.tag}>
-        <div class="changelog-entry__head">
-          <h2>Lino Browser {entry.version}</h2>
-          <time class="changelog-entry__meta mono" datetime={entry.date}>
-            {entry.tag} · {entry.date}
+<div class="page-shell">
+
+  <div class="timeline">
+    {c.entries.map((entry, idx) => (
+      <article class={`timeline-entry ${idx === 0 ? 'is-latest' : ''}`} id={entry.tag}>
+        <div class="timeline-aside">
+          <span class="version-badge mono">{entry.tag}</span>
+          <time class="timeline-date mono" datetime={entry.date}>
+            {entry.date}
           </time>
         </div>
-        <p class="changelog-entry__summary">{entry.summary}</p>
-        <ul class="changelog-items">
-          {entry.items.map((item) => (
-            <li>
-              <strong>{item.title}</strong>
-              <span>{item.body}</span>
-            </li>
-          ))}
-        </ul>
+
+        <div class="timeline-rail" aria-hidden="true">
+          <span class="timeline-dot"></span>
+        </div>
+
+        <div class="timeline-body">
+          <p class="timeline-summary">{entry.summary}</p>
+          <ul class="timeline-items">
+            {entry.items.map((item) => (
+              <li>
+                <strong>{item.title}</strong>
+                <span>{item.body}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </article>
     ))}
   </div>

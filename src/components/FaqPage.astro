@@ -1,45 +1,31 @@
 ---
 import { copy, type Locale } from '../i18n/content';
-import { getPagePath } from '../lib/seo';
 import type { ReleaseInfo } from '../lib/release';
+import HeroBackground from './HeroBackground.astro';
 
 interface Props {
   locale: Locale;
   release: ReleaseInfo;
 }
 
-const { locale, release } = Astro.props;
+const { locale } = Astro.props;
 const t = copy[locale];
 const f = t.faqPage;
 ---
 
-<div class="page-shell">
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <a href={getPagePath(locale, 'home')}>{t.brandName}</a>
-    <span aria-hidden="true">/</span>
-    <span aria-current="page">{t.nav.pageLabels.faq}</span>
-  </nav>
-
-  <header class="page-header">
-    <p class="page-eyebrow mono">{f.eyebrow}</p>
+<section class="page-hero page-hero--narrow">
+  <HeroBackground />
+  <div class="page-hero__inner">
     <h1 class="page-title">{f.title}</h1>
     <p class="page-lead">{f.lead}</p>
-    <div class="page-actions">
-      <a class="btn btn--primary btn--sm" href={release.armDmgUrl} data-release-arm-href>
-        {t.hero.primaryCta}
-      </a>
-      <a class="quiet-link" href={getPagePath(locale, 'docs')}>
-        {t.nav.pageLabels.docs}
-      </a>
-      <a class="quiet-link" href={getPagePath(locale, 'compare')}>
-        {t.nav.pageLabels.compare}
-      </a>
-    </div>
-  </header>
+  </div>
+</section>
+
+<div class="page-shell page-shell--narrow">
 
   <section class="faq-list" aria-label={f.title}>
     {f.items.map((item, idx) => (
-      <details class="faq-item" id={item.id} open={idx < 2}>
+      <details class="faq-item" id={item.id} open={idx === 0}>
         <summary class="faq-item__q">{item.question}</summary>
         <p class="faq-item__a">{item.answer}</p>
       </details>

@@ -7,6 +7,8 @@ import { getSiteUrl } from '../lib/seo';
 const SLUG_MAP: Record<string, PageKey> = {
   index: 'home',
   docs: 'docs',
+  proxy: 'proxy',
+  extensions: 'extensions',
   agent: 'agent',
   compare: 'compare',
   changelog: 'changelog',
