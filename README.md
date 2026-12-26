@@ -1,7 +1,8 @@
 <div align="center">
-  <img width="150" height="150" src="/assets/icon.png" alt="Lino Browser logo">
+  <img width="128" height="128" src="assets/icon.png" alt="Lino Browser logo">
   <h1>Lino Browser</h1>
-  <p>Fast, native WebKit browser for macOS.</p>
+  <p><strong>A fast, native WebKit browser for macOS — with isolated Spaces, per-Space proxy routing, extensions, and a built-in AI Agent.</strong></p>
+
   <p>
     <a href="https://thelino.org">Website</a>
     ·
@@ -9,62 +10,105 @@
     ·
     <a href="https://thelino.org/agent/">AI Agent (MCP)</a>
     ·
-    <a href="README.md">English</a>
+    <a href="https://github.com/the-lino/LinoBrowser/releases/latest">Releases</a>
     ·
     <a href="README.zh-CN.md">简体中文</a>
   </p>
+
+  <p>
+    <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://img.shields.io/github/v/release/the-lino/LinoBrowser?style=flat-square&label=Release&color=2ea44f" alt="Latest Release"></a>
+    <a href="https://github.com/the-lino/LinoBrowser/releases"><img src="https://img.shields.io/github/downloads/the-lino/LinoBrowser/total?style=flat-square&label=Downloads&color=0969da" alt="Total Downloads"></a>
+    <img src="https://img.shields.io/badge/macOS-15%2B%20(Apple%20Silicon%20%26%20Intel)-0969da?style=flat-square" alt="macOS 15+">
+    <img src="https://img.shields.io/badge/Swift-5.9-f05138?style=flat-square" alt="Swift 5.9">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/the-lino/LinoBrowser?style=flat-square&color=2ea44f" alt="GPL-3.0 License"></a>
+  </p>
 </div>
-<br/>
-<p align="center">
-  <a href="https://github.com/the-lino/LinoBrowser/releases/latest"><img src="https://badgen.net/badge/Release/v1.4.0/brightgreen" alt="Release v1.4.0"></a>
-  <a href="https://www.apple.com/macos/"><img src="https://badgen.net/badge/macOS/15+/blue" alt="macOS 15+"></a>
-  <a href="https://developer.apple.com/xcode/"><img src="https://badgen.net/badge/Xcode/26+/blue" alt="Xcode 26+"></a>
-  <a href="https://swift.org"><img src="https://badgen.net/badge/Swift/5.9/orange" alt="Swift 5.9"></a>
-  <a href="LICENSE"><img src="https://badgen.net/badge/License/GPL-3.0/green" alt="GPL-3.0"></a>
-</p>
 
-## Overview
+---
 
-Lino Browser is a macOS browser built with SwiftUI, AppKit, and WebKit. The project aims for a native, low-friction browsing experience without layering on unnecessary product surface area.
+Lino Browser is built natively for macOS with **SwiftUI**, **AppKit**, and **WebKit** — no Chromium or Electron overhead. It keeps a calm, low-friction interface while giving each **Space** its own tabs, proxy route, browser environment, extensions, and userscripts.
 
-- Website: [Lino Browser (thelino.org)](https://thelino.org)
-- Download: [Latest Release (DMG)](https://github.com/the-lino/LinoBrowser/releases/latest)
-- Repository: [the-lino/LinoBrowser](https://github.com/the-lino/LinoBrowser)
-- Organization: [the-lino](https://github.com/the-lino)
-- Current version: `1.4.0`
-- Platform: macOS 15 or later (Apple Silicon & Intel)
+## Features
 
-## Download & Installation
+### Spaces & Tab Performance
+- **Isolated Spaces** — Separate work, personal, and research contexts with sidebar tabs, favorites, collapsible pinned folders, and optional bookmark mirroring into Private windows.
+- **3-State Tab Freezing** — Deep-freeze idle tabs at 0% CPU with instant restore, selectable memory modes, RAM-scaled reclamation, and an Always-Active site whitelist.
+- **Omnibox Launcher** — Blended history, favorites, pinned tabs, search engine shortcuts, URL suggestions, and Chinese Pinyin search.
 
-1. Download the DMG for your Mac from [GitHub Releases](https://github.com/the-lino/LinoBrowser/releases/latest):
-   - **Apple Silicon (M-series):** `Lino-Browser-x.y.z.dmg`
-   - **Intel (`x86_64`):** `Lino-Browser-x.y.z-intel.dmg`
-2. Open the DMG and drag **Lino.app** into **Applications**.
-3. **First launch (Gatekeeper):** Because release builds are ad-hoc signed (not Apple notarized), macOS may block the first launch. Use any of these one-time methods:
-   - Double-click **`打开 Lino · Open Lino.command`** inside the DMG's `打不开？ Can't open?` folder, or
-   - Open **System Settings → Privacy & Security** and click **Open Anyway**, or
-   - Run in Terminal:
-     ```bash
-     xattr -dr com.apple.quarantine "/Applications/Lino.app"
-     open "/Applications/Lino.app"
-     ```
-4. Subsequent updates for both Apple Silicon and Intel builds are delivered in-app via Sparkle 2 (EdDSA-verified delta updates) and do not trigger Gatekeeper again.
+### Per-Space Proxy & Environment Isolation
+- **Embedded `sing-box` Routing** — Assign Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP, or SOCKS5 nodes per Space with custom nodes, proxy chains, bypass rules, and single-process concurrent latency testing via Clash API.
+- **Browser Environment Isolation** — Configure device presets, timezone, language, font isolation, and WebRTC IP leak protection independently from your proxy selection, and switch routes directly from the URL bar.
 
-## Highlights
+### Extensions, Userscripts & Privacy
+- **Web Extensions (macOS 15.4+)** — Install Chrome, Firefox, and Safari extensions per Space from store URLs, archives, or installed browsers, complete with popups, options pages, and custom shortcuts.
+- **Userscripts** — Tampermonkey-style `.user.js` scripts with automatic detection and one-click install/update on Greasy Fork, GitHub, and OpenUserJS, scoped per Space with isolated storage.
+- **Built-in Ad Blocking** — Native WebKit content blocking powered by AdGuard and EasyList filters, scriptlets, and extended CSS cosmetic rules.
 
-- Native macOS UI (SwiftUI + AppKit) and WebKit-based browsing
-- Space isolation with sidebar tabs, favorites, and pinned tabs
-- Per-Space proxy / tunnel routing powered by embedded `sing-box` (Shadowsocks, VMess, VLESS, Trojan, Hysteria2, HTTP/SOCKS5, custom nodes, proxy chains, and bypass rules)
-- Per-Space browser environment & fingerprint isolation (device presets, timezone, language, font isolation, WebRTC IP leak protection — decoupled from proxy selection)
-- Built-in ad blocking & privacy protections (AdGuard / EasyList filters, scriptlets, cosmetic rules)
-- Built-in AI agent interface (`lino-agent` CLI & stdio MCP bridge)
-- Search engine customization, URL suggestions, and quick launcher
-- Bookmark, history, and browser data import
-- Downloads, find in page, native passkeys (Touch ID & hybrid phone QR), passwords, and autofill
-- Media playback, floating player, Picture in Picture, and RAM-scaled background tab reclamation
-- In-app Sparkle 2 EdDSA-verified delta auto-updates
+### Built-in AI Agent (`lino-agent`)
+- **CLI & stdio MCP Server** — Let coding assistants browse, click, fill forms, inspect semantic page trees, handle iframes/dialogs/uploads, and read network logs over a local Unix domain socket.
+- **Parallel-Safe Sessions** — Each MCP connection and terminal receives its own session and isolated tab leases, with ephemeral Spaces and human handoff support.
 
-## Quick Start
+### Native macOS Experience
+- **System Integration** — Native gestures, Touch ID & hybrid phone QR passkeys, password autofill, find in page, downloads, floating media player, and Picture in Picture.
+- **Data Migration** — Import bookmarks (HTML), history, and browser data from Chrome, Safari, and Firefox.
+- **Seamless Updates** — In-app Sparkle 2 binary delta updates verified with EdDSA for both Apple Silicon and Intel Macs.
+
+## Installation
+
+Download the DMG for your Mac from [GitHub Releases](https://github.com/the-lino/LinoBrowser/releases/latest):
+
+| Architecture | Package | Requirement |
+| :--- | :--- | :--- |
+| **Apple Silicon** (M-series) | `Lino-Browser-x.y.z.dmg` | macOS 15.0+ |
+| **Intel** (`x86_64`) | `Lino-Browser-x.y.z-intel.dmg` | macOS 15.0+ |
+
+1. Open the downloaded `.dmg` and drag **Lino.app** into **Applications**.
+2. Launch **Lino.app**.
+
+> [!NOTE]
+> **First launch (Gatekeeper):** Release builds are ad-hoc signed rather than Apple notarized, so macOS may block the first launch. Allow it once using any method below:
+> - Double-click **`打开 Lino · Open Lino.command`** inside the DMG's `打不开？ Can't open?` folder, **or**
+> - Open **System Settings → Privacy & Security** and click **Open Anyway**, **or**
+> - Run in Terminal:
+>   ```bash
+>   xattr -dr com.apple.quarantine "/Applications/Lino.app"
+>   open "/Applications/Lino.app"
+>   ```
+>
+> Subsequent updates arrive in-app via Sparkle 2 (EdDSA-verified delta updates) and do not trigger Gatekeeper again.
+
+## AI Agent (CLI & MCP)
+
+Lino ships with a bundled `lino-agent` helper for terminal workflows and MCP-compatible clients (Claude, Codex, Cursor, etc.):
+
+```bash
+# Link ~/.local/bin/lino-agent and install/refresh the lino-browser skill
+"/Applications/Lino.app/Contents/Helpers/lino-agent" setup
+```
+
+To connect via stdio MCP, point your MCP client to `lino-agent mcp`:
+
+```json
+{
+  "mcpServers": {
+    "lino-browser": {
+      "command": "/Users/<you>/.local/bin/lino-agent",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+See the full [AI Agent (MCP) Guide](https://thelino.org/agent/) for CLI commands, parallel session leases, and Space bindings.
+
+## Building from Source
+
+### Prerequisites
+- macOS 15 or later
+- Xcode 26 or later
+- [Homebrew](https://brew.sh)
+
+### Quick Start
 
 ```bash
 git clone https://github.com/the-lino/LinoBrowser.git
@@ -73,23 +117,34 @@ cd LinoBrowser
 open Lino.xcodeproj
 ```
 
-The setup script installs required tooling via Homebrew and regenerates the Xcode project.
+`./scripts/setup.sh` installs required tooling (`xcodegen`, `swiftlint`, `swiftformat`, `xcbeautify`) via Homebrew and generates `Lino.xcodeproj` from `project.yml`.
 
-## Development
+### Common Commands
 
-- Main app target: `lino`
-- Project configuration is managed with `XcodeGen` in `project.yml`
-- Regenerate the project after config changes with `xcodegen`
-- Debug builds can be produced with `./scripts/xcbuild-debug.sh`
-- Run tests in Xcode with `Product > Test` or via `xcodebuild test -scheme lino -destination "platform=macOS"`
-- Unsigned (ad-hoc) releases with Sparkle 2 delta auto-updates run via GitHub Actions (`.github/workflows/release.yml`) and `./scripts/build-unsigned.sh`. See [docs/release-and-auto-update.md](docs/release-and-auto-update.md).
-- Developer ID signed & notarized packaging uses `./scripts/build.sh` and requires local signing credentials from `.env`. See `.env.example`.
-- Official website source lives on the standalone `website` branch (Astro 5 static site deployed via Cloudflare Pages)
-- Engineering docs and documentation rules: [docs/README.md](docs/README.md)
+| Task | Command |
+| :--- | :--- |
+| Regenerate Xcode project | `xcodegen` |
+| Debug build | `./scripts/xcbuild-debug.sh` |
+| Run unit tests | `xcodebuild test -scheme lino -destination "platform=macOS"` |
+| Unsigned release + Sparkle delta | `./scripts/build-unsigned.sh` (CI: `.github/workflows/release.yml`) |
+| Developer ID signed & notarized build | `./scripts/build.sh` (requires `.env`; see `.env.example`) |
 
-## License
+### Engineering Docs
+- [docs/README.md](docs/README.md) — Documentation index and rules
+- [docs/webkit-content-perf.md](docs/webkit-content-perf.md) — WebKit content-process, scrolling, and memory invariants
+- [docs/app-shell-perf.md](docs/app-shell-perf.md) — SwiftUI shell isolation, startup prewarm, and search invariants
+- [docs/release-and-auto-update.md](docs/release-and-auto-update.md) — Unsigned releases, Sparkle 2 delta updates, and EdDSA keys
+- Official website source lives on the standalone `website` branch (Astro 5 deployed via Cloudflare Pages)
 
-Lino Browser is licensed under [GPL-3.0](LICENSE). It is a modified fork of [Ora Browser](https://github.com/the-ora/browser) (GPL-3.0). Third-party libraries used by this project are licensed under their own open-source licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Contributing
+
+Contributions, bug reports, and feature requests are welcome:
+
+- **Bug reports & feature requests:** Open an issue using the [GitHub Issues](https://github.com/the-lino/LinoBrowser/issues) templates.
+- **Pull requests:** Read the relevant architecture invariants in [docs/README.md](docs/README.md) before modifying WebKit, app-shell, or release code, and regenerate `Lino.xcodeproj` with `xcodegen` if you edit `project.yml`.
+
+## License & Acknowledgments
+
+Lino Browser is licensed under [GPL-3.0](LICENSE). It is a modified fork of [Ora Browser](https://github.com/the-ora/browser) (GPL-3.0). Third-party libraries and filter lists remain subject to their respective open-source licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This project acknowledges the [Linux.do](https://linux.do/) community.
-
