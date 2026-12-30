@@ -4604,22 +4604,6 @@
         }
       }
     },
-    "Custom color": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom color"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义颜色"
-          }
-        }
-      }
-    },
     "Custom HTTP...": {
       "localizations": {
         "en": {
@@ -4712,6 +4696,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义搜索引擎"
+          }
+        }
+      }
+    },
+    "Custom color": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom color"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义颜色"
           }
         }
       }
@@ -7478,22 +7478,6 @@
         }
       }
     },
-    "Haptic feedback": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Haptic feedback"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "触控板震动反馈"
-          }
-        }
-      }
-    },
     "HTTPS Latency ↓": {
       "localizations": {
         "en": {
@@ -7506,6 +7490,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "HTTPS 延迟 ↓"
+          }
+        }
+      }
+    },
+    "Haptic feedback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haptic feedback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触控板震动反馈"
           }
         }
       }
@@ -10514,6 +10514,22 @@
         }
       }
     },
+    "Move to Space": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Space"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移至空间"
+          }
+        }
+      }
+    },
     "Move to Trash": {
       "localizations": {
         "en": {
@@ -10958,6 +10974,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "各自新建 Space"
+          }
+        }
+      }
+    },
+    "New Split View": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Split View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建分屏"
           }
         }
       }
@@ -11933,22 +11965,6 @@
         }
       }
     },
-    "Ocean": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ocean"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "海洋蓝"
-          }
-        }
-      }
-    },
     "OK": {
       "localizations": {
         "en": {
@@ -11993,6 +12009,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "混淆类型"
+          }
+        }
+      }
+    },
+    "Ocean": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocean"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海洋蓝"
           }
         }
       }
@@ -12167,6 +12199,22 @@
         }
       }
     },
+    "Open Link in Split View": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Link in Split View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在分屏中打开链接"
+          }
+        }
+      }
+    },
     "Open Popup": {
       "localizations": {
         "en": {
@@ -12195,6 +12243,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已打开标签"
+          }
+        }
+      }
+    },
+    "Open in Split View": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Split View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在分屏中打开"
           }
         }
       }
@@ -15064,38 +15128,6 @@
         }
       }
     },
-    "Sage": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sage"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "鼠尾草绿"
-          }
-        }
-      }
-    },
-    "Slate": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slate"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "岩灰"
-          }
-        }
-      }
-    },
     "SOCKS Version": {
       "localizations": {
         "en": {
@@ -15156,6 +15188,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Safari"
+          }
+        }
+      }
+    },
+    "Sage": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鼠尾草绿"
           }
         }
       }
@@ -15698,6 +15746,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 %@ 上搜索"
+          }
+        }
+      }
+    },
+    "Search or choose a tab to open in Split View...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search or choose a tab to open in Split View..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索、输入网址或选择标签在分屏中打开..."
           }
         }
       }
@@ -16722,6 +16786,22 @@
         }
       }
     },
+    "Slate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "岩灰"
+          }
+        }
+      }
+    },
     "Something Went Wrong": {
       "localizations": {
         "en": {
@@ -16878,6 +16958,118 @@
           "stringUnit": {
             "state": "translated",
             "value": "独立空间、内容拦截与快捷启动"
+          }
+        }
+      }
+    },
+    "Split Bottom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Bottom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "底部分屏"
+          }
+        }
+      }
+    },
+    "Split Left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左侧分屏"
+          }
+        }
+      }
+    },
+    "Split Right": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Right"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右侧分屏"
+          }
+        }
+      }
+    },
+    "Split Top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Top"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顶部分屏"
+          }
+        }
+      }
+    },
+    "Split Vertically": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Vertically"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下分屏"
+          }
+        }
+      }
+    },
+    "Split Vertically with Current Tab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Vertically with Current Tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与当前标签上下分屏"
+          }
+        }
+      }
+    },
+    "Split with Current Tab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split with Current Tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与当前标签分屏"
           }
         }
       }
@@ -17186,6 +17378,22 @@
         }
       }
     },
+    "Swap Split Panes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap Split Panes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交换分屏位置"
+          }
+        }
+      }
+    },
     "Switch Space at bottom bar": {
       "localizations": {
         "en": {
@@ -17218,6 +17426,22 @@
         }
       }
     },
+    "Switch Split Pane": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Split Pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换分屏焦点"
+          }
+        }
+      }
+    },
     "Switch and create Spaces": {
       "localizations": {
         "en": {
@@ -17246,6 +17470,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "自由选择浅色、深色或跟随系统外观，并把侧边栏放在更顺手的一侧。"
+          }
+        }
+      }
+    },
+    "Switch to Horizontal Split": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Horizontal Split"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换为左右分屏"
+          }
+        }
+      }
+    },
+    "Switch to Vertical Split": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Vertical Split"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换为上下分屏"
           }
         }
       }
@@ -17310,38 +17566,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "系统代理"
-          }
-        }
-      }
-    },
-    "Teal": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Teal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "青碧"
-          }
-        }
-      }
-    },
-    "Theme color": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Theme color"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主题颜色"
           }
         }
       }
@@ -17586,6 +17810,22 @@
         }
       }
     },
+    "Teal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青碧"
+          }
+        }
+      }
+    },
     "Test All Nodes in Subscription": {
       "localizations": {
         "en": {
@@ -17806,6 +18046,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "用户脚本文件内容为空。"
+          }
+        }
+      }
+    },
+    "Theme color": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theme color"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题颜色"
           }
         }
       }
@@ -18046,6 +18302,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换侧边栏"
+          }
+        }
+      }
+    },
+    "Toggle Split Orientation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Split Orientation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换分屏方向"
           }
         }
       }
@@ -18559,6 +18831,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消固定标签页"
+          }
+        }
+      }
+    },
+    "Unsplit Tab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsplit Tab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消分屏"
           }
         }
       }

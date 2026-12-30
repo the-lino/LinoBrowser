@@ -118,6 +118,12 @@ struct ContainerView: View {
                 scrollGate.isScrolling = (newPhase != .idle)
             }
         }
+        .onReceive(SplitTabDragSession.shared.$activeTabID.removeDuplicates()) { activeDragID in
+            if activeDragID == nil, draggedItem != nil {
+                draggedItem = nil
+                dragCoordinator.reset()
+            }
+        }
     }
 
     private var partitionedTabs: (favorites: [Tab], pinned: [Tab], normal: [Tab]) {
@@ -179,16 +185,28 @@ struct ContainerView: View {
 
     private func dragTab(_ tabId: UUID) -> NSItemProvider {
         dragCoordinator.reset()
+        let dragSessionID = SplitTabDragSession.shared.begin(tabID: tabId, spaceID: container.id)
         // Defer hiding the source row by one turn so AppKit snapshots the crisp, visible tab card
         // as the drag preview before the source slot transitions to a placeholder.
         DispatchQueue.main.async {
             draggedItem = tabId
         }
         let provider = TabItemProvider(object: tabId.uuidString as NSString)
+        let encodedID = Data(tabId.uuidString.utf8)
+        provider.registerDataRepresentation(
+            forTypeIdentifier: SplitTabDragSession.dragPasteboardTypeIdentifier,
+            visibility: .ownProcess
+        ) { completion in
+            completion(encodedID, nil)
+            return nil
+        }
         provider.didEnd = {
             DispatchQueue.main.async {
-                draggedItem = nil
-                dragCoordinator.reset()
+                if NSEvent.pressedMouseButtons == 0 {
+                    draggedItem = nil
+                    dragCoordinator.reset()
+                }
+                SplitTabDragSession.shared.endIfIdle(sessionID: dragSessionID)
             }
         }
         return provider

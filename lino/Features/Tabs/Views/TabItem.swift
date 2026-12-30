@@ -385,6 +385,9 @@ struct TabItem: View, Equatable {
     var currentFolderID: UUID? = nil
     var onMoveToFolder: ((UUID?) -> Void)? = nil
     var onCreateFolderWithTab: (() -> Void)? = nil
+    var canSplitWithActive: Bool = false
+    var onSplitWithActive: ((SplitViewAxis) -> Void)? = nil
+    var onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
@@ -417,7 +420,10 @@ struct TabItem: View, Equatable {
         pinnedFolders: [PinnedFolder] = [],
         currentFolderID: UUID? = nil,
         onMoveToFolder: ((UUID?) -> Void)? = nil,
-        onCreateFolderWithTab: (() -> Void)? = nil
+        onCreateFolderWithTab: (() -> Void)? = nil,
+        canSplitWithActive: Bool = false,
+        onSplitWithActive: ((SplitViewAxis) -> Void)? = nil,
+        onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
     ) {
         self.tab = tab
         self.isSelected = isSelected
@@ -436,6 +442,9 @@ struct TabItem: View, Equatable {
         self.currentFolderID = currentFolderID
         self.onMoveToFolder = onMoveToFolder
         self.onCreateFolderWithTab = onCreateFolderWithTab
+        self.canSplitWithActive = canSplitWithActive
+        self.onSplitWithActive = onSplitWithActive
+        self.onStartNewSplit = onStartNewSplit
         self.tabID = tab.id
         self.tabTitleText = tab.title
         self.tabFavicon = tab.favicon
@@ -461,6 +470,7 @@ struct TabItem: View, Equatable {
             && lhs.availableContainers.count == rhs.availableContainers.count
             && lhs.pinnedFolders == rhs.pinnedFolders
             && lhs.currentFolderID == rhs.currentFolderID
+            && lhs.canSplitWithActive == rhs.canSplitWithActive
     }
 
     var body: some View {
@@ -566,6 +576,36 @@ struct TabItem: View, Equatable {
 
     @ViewBuilder
     private var contextMenuItems: some View {
+        if canSplitWithActive, let onSplitWithActive {
+            Button {
+                onSplitWithActive(.horizontal)
+            } label: {
+                Label(L10n.string("Split with Current Tab"), systemImage: "rectangle.split.2x1")
+            }
+
+            Button {
+                onSplitWithActive(.vertical)
+            } label: {
+                Label(L10n.string("Split Vertically with Current Tab"), systemImage: "rectangle.split.1x2")
+            }
+
+            Divider()
+        } else if isSelected, let onStartNewSplit {
+            Button {
+                onStartNewSplit(.horizontal)
+            } label: {
+                Label(L10n.string("New Split View"), systemImage: "rectangle.split.2x1")
+            }
+
+            Button {
+                onStartNewSplit(.vertical)
+            } label: {
+                Label(L10n.string("Split Vertically"), systemImage: "rectangle.split.1x2")
+            }
+
+            Divider()
+        }
+
         Button(action: onPinToggle) {
             Label(
                 tab.type == .pinned ? L10n.string("Unpin Tab") : L10n.string("Pin Tab"),

@@ -25,6 +25,7 @@ struct PinnedTabsList: View {
     @ObservedObject private var folderStore = PinnedFolderStore.shared
     @State private var activeAgentTabIDs: Set<UUID> = []
     @State private var agentInterfaceEnabled: Bool = SettingsStore.shared.agentInterfaceEnabled
+    @State private var splitRevision: UInt64 = 0
 
     @State private var hoveredFolderDropID: UUID?
     @State private var isHeaderHovered = false
@@ -54,6 +55,15 @@ struct PinnedTabsList: View {
         let activeTabID = tabManager.activeTab?.id
         let folders = spaceFolders
         let rootTabs = ungroupedTabs
+        let allSpaceTabs = tabManager.activeContainer?.tabs ?? tabs
+        let splitGroups = tabManager.splitViewStore.groups(for: containerID)
+        let rootRows = SidebarSplitRowBuilder.buildRows(
+            sectionTabs: rootTabs,
+            allSpaceTabs: allSpaceTabs,
+            groups: splitGroups,
+            section: .pinned
+        )
+        let _ = splitRevision
 
         LazyVStack(spacing: 8) {
             HStack(spacing: 6) {
@@ -217,9 +227,20 @@ struct PinnedTabsList: View {
                                                 )
                                             )
                                     } else {
+                                        let folderRows = SidebarSplitRowBuilder.buildRows(
+                                            sectionTabs: folderTabs,
+                                            allSpaceTabs: allSpaceTabs,
+                                            groups: splitGroups,
+                                            section: .pinned
+                                        )
                                         VStack(spacing: 4) {
-                                            ForEach(folderTabs) { tab in
-                                                pinnedTabRow(tab: tab, activeTabID: activeTabID, folders: folders, currentFolderID: folder.id)
+                                            ForEach(folderRows) { row in
+                                                pinnedRowView(
+                                                    row: row,
+                                                    activeTabID: activeTabID,
+                                                    folders: folders,
+                                                    currentFolderID: folder.id
+                                                )
                                             }
                                         }
                                     }
@@ -237,8 +258,13 @@ struct PinnedTabsList: View {
                     }
                 }
 
-                ForEach(rootTabs) { tab in
-                    pinnedTabRow(tab: tab, activeTabID: activeTabID, folders: folders, currentFolderID: nil)
+                ForEach(rootRows) { row in
+                    pinnedRowView(
+                        row: row,
+                        activeTabID: activeTabID,
+                        folders: folders,
+                        currentFolderID: nil
+                    )
                 }
             }
         }
@@ -256,12 +282,16 @@ struct PinnedTabsList: View {
         .onAppear {
             activeAgentTabIDs = AgentActivityTracker.shared.activeTabIDs
             agentInterfaceEnabled = SettingsStore.shared.agentInterfaceEnabled
+            splitRevision = tabManager.splitViewStore.revision
         }
         .onReceive(AgentActivityTracker.shared.$activeTabIDs.removeDuplicates()) { ids in
             activeAgentTabIDs = ids
         }
         .onReceive(SettingsStore.shared.$agentInterfaceEnabled.removeDuplicates()) { enabled in
             agentInterfaceEnabled = enabled
+        }
+        .onReceive(tabManager.splitViewStore.$revision.removeDuplicates()) { rev in
+            splitRevision = rev
         }
     }
 
@@ -331,12 +361,71 @@ struct PinnedTabsList: View {
     }
 
     @ViewBuilder
+    private func pinnedRowView(
+        row: SidebarTabRow,
+        activeTabID: UUID?,
+        folders: [PinnedFolder],
+        currentFolderID: UUID?
+    ) -> some View {
+        switch row {
+        case let .split(group, splitTabs):
+            SplitTabCapsuleItem(
+                group: group,
+                tabs: splitTabs,
+                activeTabID: activeTabID,
+                draggedItem: draggedItem,
+                activeAgentTabIDs: activeAgentTabIDs,
+                agentInterfaceEnabled: agentInterfaceEnabled,
+                scrollGate: scrollGate,
+                onDrag: onDrag,
+                onSelect: onSelect,
+                onPinToggle: { tab in
+                    if !privacyMode.isPrivate, let spaceID = activeSpaceID {
+                        folderStore.moveTab(tab.id, to: nil, in: spaceID)
+                    }
+                    onPinToggle(tab)
+                },
+                onFavoriteToggle: { tab in
+                    if !privacyMode.isPrivate, let spaceID = activeSpaceID {
+                        folderStore.moveTab(tab.id, to: nil, in: spaceID)
+                    }
+                    onFavoriteToggle(tab)
+                },
+                onClose: onClose,
+                onDuplicate: onDuplicate,
+                onMoveToContainer: onMoveToContainer,
+                onUnsplit: { tabManager.unsplitTab($0) },
+                onSwap: { tabManager.swapSplitPanes(containing: $0) },
+                onToggleAxis: { tabManager.toggleSplitAxis(containing: $0) },
+                availableContainers: containers
+            )
+            .onDrop(
+                of: [.text],
+                delegate: PinnedTabWithFolderDropDelegate(
+                    item: splitTabs[0],
+                    targetFolderID: currentFolderID,
+                    draggedItem: $draggedItem,
+                    dragCoordinator: dragCoordinator,
+                    modelContext: tabManager.modelContext,
+                    folderStore: folderStore,
+                    isPrivate: privacyMode.isPrivate
+                )
+            )
+        case let .single(tab):
+            pinnedTabRow(tab: tab, activeTabID: activeTabID, folders: folders, currentFolderID: currentFolderID)
+        }
+    }
+
+    @ViewBuilder
     private func pinnedTabRow(
         tab: Tab,
         activeTabID: UUID?,
         folders: [PinnedFolder],
         currentFolderID: UUID?
     ) -> some View {
+        let canSplit = tabManager.activeTab != nil
+            && tabManager.activeTab?.id != tab.id
+            && tabManager.activeTab?.container.id == tab.container.id
         TabItem(
             tab: tab,
             isSelected: activeTabID == tab.id,
@@ -382,6 +471,14 @@ struct PinnedTabsList: View {
             },
             onCreateFolderWithTab: privacyMode.isPrivate ? nil : {
                 presentCreateFolderDialog(initialTabID: tab.id)
+            },
+            canSplitWithActive: canSplit,
+            onSplitWithActive: { axis in
+                guard let activeTab = tabManager.activeTab else { return }
+                tabManager.splitTab(activeTab, with: tab, axis: axis, focusSecondary: true)
+            },
+            onStartNewSplit: { axis in
+                windowServices?.appState.presentSplitLauncher(anchorTabID: tab.id, axis: axis)
             }
         )
         .equatable()
