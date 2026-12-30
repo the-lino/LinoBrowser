@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftData
 import UniformTypeIdentifiers
 
 enum PasswordSpaceFilter: Hashable {
@@ -18,6 +19,19 @@ enum PasswordSpaceFilter: Hashable {
 
 @MainActor
 enum PasswordCSVTransferHelper {
+    static func defaultImportContainerID() -> UUID? {
+        guard let modelContainer = SharedSettingsModelContainer.shared
+            ?? (try? ModelConfiguration.createLinoContainer(isPrivate: false))
+        else {
+            return nil
+        }
+        let context = ModelContext(modelContainer)
+        let containers = (try? context.fetch(
+            FetchDescriptor<TabContainer>(sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)])
+        )) ?? []
+        return containers.first?.id
+    }
+
     static func importCSV(
         into containerID: UUID?,
         passwordManager: PasswordManagerService = .shared,
@@ -29,19 +43,57 @@ enum PasswordCSVTransferHelper {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.commaSeparatedText, .plainText]
         panel.title = L10n.string("Import Passwords from CSV")
+        panel.message = L10n.string("Select a CSV file exported from Chrome, Safari, Bitwarden, or 1Password.")
         panel.prompt = L10n.string("Import")
 
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
             do {
-                let rawText = try String(contentsOf: url, encoding: .utf8)
+                let rawText = try readCSVText(from: url)
                 let records = try PasswordCSVCodec.parse(rawText)
-                let result = try passwordManager.importCredentials(records, into: containerID)
+                let targetContainerID = containerID ?? defaultImportContainerID()
+                let result = try passwordManager.importCredentials(records, into: targetContainerID)
                 completion(.success(result))
             } catch {
                 completion(.failure(error))
             }
         }
+    }
+
+    static func importCSVWithToast(
+        into containerID: UUID? = nil,
+        toastManager: ToastManager = .shared
+    ) {
+        importCSV(into: containerID) { result in
+            switch result {
+            case let .success(summary):
+                toastManager.show(
+                    L10n.format(
+                        "Passwords imported: added %lld, updated %lld, skipped %lld.",
+                        summary.addedCount,
+                        summary.updatedCount,
+                        summary.skippedCount
+                    ),
+                    icon: .system("checkmark.circle.fill")
+                )
+            case let .failure(error):
+                toastManager.show(error.localizedDescription, icon: .system("exclamationmark.triangle"))
+            }
+        }
+    }
+
+    static func readCSVText(from url: URL) throws -> String {
+        if let utf8 = try? String(contentsOf: url, encoding: .utf8) {
+            return utf8
+        }
+        var detectedEncoding: String.Encoding = .utf8
+        return try String(contentsOf: url, usedEncoding: &detectedEncoding)
     }
 
     static func exportCSV(

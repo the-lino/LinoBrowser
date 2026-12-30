@@ -27,5 +27,10 @@ struct LocalizationTests {
         #expect(L10n.string("Theme color", locale: zhHans) == "主题颜色")
         #expect(L10n.string("Custom color", locale: zhHans) == "自定义颜色")
         #expect(L10n.string("Ocean", locale: zhHans) == "海洋蓝")
+        #expect(L10n.string("Import Browser Data", locale: en) == "Import Browser Data")
+        #expect(L10n.string("Import Browser Data", locale: zhHans) == "导入浏览器数据")
+        #expect(L10n.string("Bookmarks & History", locale: zhHans) == "书签与历史记录")
+        #expect(L10n.string("Import CSV", locale: zhHans) == "导入 CSV")
+        #expect(L10n.string("Import from Browser...", locale: zhHans) == "从其他浏览器导入...")
     }
 }

@@ -2433,6 +2433,22 @@
         }
       }
     },
+    "Bookmarks & History": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmarks & History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书签与历史记录"
+          }
+        }
+      }
+    },
     "Born for your Mac. Make Lino your default browser.": {
       "localizations": {
         "en": {
@@ -7832,6 +7848,70 @@
         }
       }
     },
+    "Import Browser Data": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Browser Data"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入浏览器数据"
+          }
+        }
+      }
+    },
+    "Import Browser Data...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Browser Data..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入浏览器数据..."
+          }
+        }
+      }
+    },
+    "Import CSV": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import CSV"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入 CSV"
+          }
+        }
+      }
+    },
+    "Import CSV...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import CSV..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入 CSV..."
+          }
+        }
+      }
+    },
     "Import Clash subscriptions, proxy links, or configure two-hop chains.": {
       "localizations": {
         "en": {
@@ -8024,6 +8104,22 @@
         }
       }
     },
+    "Import Passwords from CSV...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Passwords from CSV..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 CSV 导入密码..."
+          }
+        }
+      }
+    },
     "Import Proxy Nodes": {
       "localizations": {
         "en": {
@@ -8168,6 +8264,38 @@
         }
       }
     },
+    "Import bookmarks, history, Spaces, or saved passwords from other browsers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import bookmarks, history, Spaces, or saved passwords from other browsers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从其他浏览器导入书签、历史记录、Space 或已保存的密码。"
+          }
+        }
+      }
+    },
+    "Import destination": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import destination"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入目标"
+          }
+        }
+      }
+    },
     "Import failed: %@": {
       "localizations": {
         "en": {
@@ -8184,6 +8312,22 @@
         }
       }
     },
+    "Import from Arc, Chrome, Safari, Firefox, or an HTML bookmarks file.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from Arc, Chrome, Safari, Firefox, or an HTML bookmarks file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Arc、Chrome、Safari、Firefox 或 HTML 书签文件导入。"
+          }
+        }
+      }
+    },
     "Import from Arc, Chrome, Safari, or Firefox and choose how they land in Lino.": {
       "localizations": {
         "en": {
@@ -8196,6 +8340,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "从 Arc、Chrome、Safari 或 Firefox 导入数据，并自由选择存放方式。"
+          }
+        }
+      }
+    },
+    "Import from Browser...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from Browser..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从其他浏览器导入..."
           }
         }
       }
@@ -8264,6 +8424,22 @@
         }
       }
     },
+    "Import saved logins from Chrome, Safari, Bitwarden, or 1Password CSV.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import saved logins from Chrome, Safari, Bitwarden, or 1Password CSV."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Chrome、Safari、Bitwarden 或 1Password 导出的 CSV 文件导入账号密码。"
+          }
+        }
+      }
+    },
     "Import starts when you continue": {
       "localizations": {
         "en": {
@@ -8292,6 +8468,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入浏览器数据"
+          }
+        }
+      }
+    },
+    "Import...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入..."
           }
         }
       }
@@ -8884,6 +9076,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已安装 %@（默认禁用）"
+          }
+        }
+      }
+    },
+    "Installed Browsers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed Browsers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的浏览器"
           }
         }
       }
@@ -12385,6 +12593,22 @@
         }
       }
     },
+    "Or import from file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or import from file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "或从文件导入"
+          }
+        }
+      }
+    },
     "Or paste vless://, vmess://, trojan://, ss://, hy2://, socks5:// links": {
       "localizations": {
         "en": {
@@ -12747,6 +12971,22 @@
         }
       }
     },
+    "Passwords (CSV)...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwords (CSV)..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码 (CSV)..."
+          }
+        }
+      }
+    },
     "Passwords Are Locked": {
       "localizations": {
         "en": {
@@ -12791,6 +13031,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "此网站的密码"
+          }
+        }
+      }
+    },
+    "Passwords imported: added %lld, updated %lld, skipped %lld.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwords imported: added %lld, updated %lld, skipped %lld."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入密码：新增 %lld 条，更新 %lld 条，跳过 %lld 条。"
           }
         }
       }
@@ -15936,6 +16192,22 @@
         }
       }
     },
+    "Select a CSV file exported from Chrome, Safari, Bitwarden, or 1Password.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a CSV file exported from Chrome, Safari, Bitwarden, or 1Password."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择从 Chrome、Safari、Bitwarden 或 1Password 导出的 CSV 文件。"
+          }
+        }
+      }
+    },
     "Select a Chrome (.crx), Firefox (.xpi), Safari (.appex / .app), .zip package, or unpacked WebExtension folder": {
       "localizations": {
         "en": {
@@ -16872,6 +17144,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Space Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space 名称"
+          }
+        }
+      }
+    },
+    "Space name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space name"
           }
         },
         "zh-Hans": {

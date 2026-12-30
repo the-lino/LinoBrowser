@@ -108,6 +108,10 @@ struct PinnedTabsList: View {
                                 isHeaderMenuPresented = false
                                 presentCreateFolderDialog(initialTabID: nil)
                             },
+                            onImportFromBrowser: {
+                                isHeaderMenuPresented = false
+                                openBrowserDataImporter(preferredContainerID: activeSpaceID)
+                            },
                             onImportHTML: {
                                 isHeaderMenuPresented = false
                                 importBookmarksHTML()
@@ -126,6 +130,11 @@ struct PinnedTabsList: View {
                         presentCreateFolderDialog(initialTabID: nil)
                     } label: {
                         Label("New Bookmark Folder", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        openBrowserDataImporter(preferredContainerID: activeSpaceID)
+                    } label: {
+                        Label("Import from Browser...", systemImage: "square.and.arrow.down.on.square")
                     }
                     Button {
                         importBookmarksHTML()
@@ -578,6 +587,7 @@ private struct PinnedFolderModal: View {
 
 private struct PinnedHeaderActionsPopover: View {
     let onNewFolder: () -> Void
+    let onImportFromBrowser: () -> Void
     let onImportHTML: () -> Void
 
     @Environment(\.theme) private var theme
@@ -590,6 +600,12 @@ private struct PinnedHeaderActionsPopover: View {
                 title: "New Bookmark Folder",
                 systemImage: "folder.badge.plus",
                 action: onNewFolder
+            )
+            actionRow(
+                id: "import-browser",
+                title: "Import from Browser...",
+                systemImage: "square.and.arrow.down.on.square",
+                action: onImportFromBrowser
             )
             actionRow(
                 id: "import-html",

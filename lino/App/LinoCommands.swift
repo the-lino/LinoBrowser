@@ -291,6 +291,12 @@ struct LinoCommands: Commands {
             }
             .disabled(isFirstLaunchLocked)
 
+            Button("Import Passwords from CSV...") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
+                PasswordCSVTransferHelper.importCSVWithToast()
+            }
+            .disabled(isFirstLaunchLocked)
+
             #if DEBUG
                 Divider()
                 Menu("Debug: Passkey Prompt" as String) {

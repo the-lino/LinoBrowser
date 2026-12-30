@@ -2,6 +2,22 @@ import SwiftData
 import SwiftUI
 
 struct ImportDataButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    private func openImportSheet() {
+        SettingsNavigationState.shared.preferredImportContainerID = nil
+        SettingsNavigationState.shared.shouldPresentBrowserImportSheet = true
+        UserDefaults.standard.set(
+            SettingsTab.general.rawValue,
+            forKey: SettingsContentView.selectedTabDefaultsKey
+        )
+        openWindow(id: "settings")
+    }
+
+    private func importPasswordsCSV() {
+        PasswordCSVTransferHelper.importCSVWithToast()
+    }
+
     private func importFrom(source: ImportBrowserSource) {
         Task { @MainActor in
             let importer = BrowserImporterService.shared
@@ -86,7 +102,11 @@ struct ImportDataButton: View {
     }
 
     var body: some View {
-        Menu("Import Data") {
+        Menu(L10n.string("Import Data")) {
+            Button(L10n.string("Import Browser Data...")) {
+                openImportSheet()
+            }
+            Divider()
             ForEach(ImportBrowserSource.allCases) { source in
                 Button {
                     importFrom(source: source)
@@ -103,7 +123,8 @@ struct ImportDataButton: View {
                 }
             }
             Divider()
-            Button("HTML Bookmarks...") { importHTMLFile() }
+            Button(L10n.string("HTML Bookmarks...")) { importHTMLFile() }
+            Button(L10n.string("Passwords (CSV)...")) { importPasswordsCSV() }
         }
     }
 }

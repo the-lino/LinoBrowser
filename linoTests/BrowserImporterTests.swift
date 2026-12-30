@@ -377,4 +377,63 @@ struct BrowserImporterTests {
         #expect(separateSummary.createdSpacesCount == 2)
         #expect(separateSummary.importedItemsCount == 4)
     }
+
+    @MainActor
+    @Test func browserImportSheetResolvesDestinationsAndHTMLPayload() {
+        let spaceID = UUID()
+        #expect(
+            BrowserImportSheet.resolveDestination(
+                option: .separateSpaces,
+                mergedName: "My Imports",
+                existingContainerID: spaceID
+            ) == .separateSpaces
+        )
+        #expect(
+            BrowserImportSheet.resolveDestination(
+                option: .mergedNewSpace,
+                mergedName: "My Imports",
+                existingContainerID: spaceID
+            ) == .mergedNewSpace(name: "My Imports", emoji: "📦")
+        )
+        #expect(
+            BrowserImportSheet.resolveDestination(
+                option: .existingSpace,
+                mergedName: "My Imports",
+                existingContainerID: spaceID
+            ) == .existingSpace(containerID: spaceID)
+        )
+        #expect(
+            BrowserImportSheet.resolveDestination(
+                option: .existingSpace,
+                mergedName: "My Imports",
+                existingContainerID: nil
+            ) == .separateSpaces
+        )
+
+        let item = ImportedBookmarkItem(title: "Example", url: URL(string: "https://example.com")!, isFavorite: false)
+        let htmlPayload = BrowserImportSheet.htmlPayload(
+            fileURL: URL(fileURLWithPath: "/tmp/Chrome Bookmarks.html"),
+            items: [item]
+        )
+        #expect(htmlPayload.spaces.count == 1)
+        #expect(htmlPayload.spaces[0].name == "Chrome Bookmarks")
+        #expect(htmlPayload.spaces[0].items == [item])
+    }
+
+    @MainActor
+    @Test func settingsNavigationStateQueuesBrowserImportRequest() {
+        let nav = SettingsNavigationState.shared
+        let previousPresent = nav.shouldPresentBrowserImportSheet
+        let previousContainer = nav.preferredImportContainerID
+        defer {
+            nav.shouldPresentBrowserImportSheet = previousPresent
+            nav.preferredImportContainerID = previousContainer
+        }
+
+        let targetSpaceID = UUID()
+        nav.preferredImportContainerID = targetSpaceID
+        nav.shouldPresentBrowserImportSheet = true
+        #expect(nav.shouldPresentBrowserImportSheet == true)
+        #expect(nav.preferredImportContainerID == targetSpaceID)
+    }
 }

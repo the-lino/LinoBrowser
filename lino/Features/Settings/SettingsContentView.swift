@@ -95,6 +95,20 @@ func openSettingsTab(_ tab: SettingsTab) {
 }
 
 @MainActor
+final class SettingsNavigationState: ObservableObject {
+    static let shared = SettingsNavigationState()
+    @Published var shouldPresentBrowserImportSheet = false
+    @Published var preferredImportContainerID: UUID?
+}
+
+@MainActor
+func openBrowserDataImporter(preferredContainerID: UUID? = nil) {
+    SettingsNavigationState.shared.preferredImportContainerID = preferredContainerID
+    SettingsNavigationState.shared.shouldPresentBrowserImportSheet = true
+    openSettingsTab(.general)
+}
+
+@MainActor
 func openProxiesSettings() {
     openSettingsTab(.proxies)
 }

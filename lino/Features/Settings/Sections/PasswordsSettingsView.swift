@@ -338,50 +338,66 @@ struct PasswordsSettingsView: View {
 
                     Spacer()
 
-                    if selectedProvider.usesBuiltInVault, isUnlocked {
-                        Menu {
-                            Button(L10n.string("Import from CSV...")) {
-                                importCSV()
-                            }
-                            Button(L10n.string("Export to CSV...")) {
-                                exportCSV()
-                            }
-                            .disabled(visibleEntries.isEmpty)
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(theme.foreground)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(theme.mutedBackground.opacity(0.8))
-                        )
-                        .help(L10n.string("Import / Export"))
-
-                        LinoButton(
-                            label: "Add",
-                            variant: .secondary,
-                            size: .sm,
-                            leadingIcon: "plus",
-                            height: 28
-                        ) {
-                            editorMode = .add(defaultContainerID: activeContainerIDForWrite)
+                    if selectedProvider.usesBuiltInVault, !containers.isEmpty {
+                        if !isUnlocked, containers.count > 1 {
+                            spaceFilterMenu
                         }
 
                         LinoButton(
-                            label: "Lock",
+                            label: "Import CSV",
                             variant: .secondary,
                             size: .sm,
-                            leadingIcon: "lock",
+                            leadingIcon: "square.and.arrow.down",
                             height: 28
                         ) {
-                            lockVault()
+                            importCSV()
+                        }
+
+                        if isUnlocked {
+                            Menu {
+                                Button(L10n.string("Import from CSV...")) {
+                                    importCSV()
+                                }
+                                Button(L10n.string("Export to CSV...")) {
+                                    exportCSV()
+                                }
+                                .disabled(visibleEntries.isEmpty)
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(theme.foreground)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(theme.mutedBackground.opacity(0.8))
+                            )
+                            .help(L10n.string("Import / Export"))
+
+                            LinoButton(
+                                label: "Add",
+                                variant: .secondary,
+                                size: .sm,
+                                leadingIcon: "plus",
+                                height: 28
+                            ) {
+                                editorMode = .add(defaultContainerID: activeContainerIDForWrite)
+                            }
+
+                            LinoButton(
+                                label: "Lock",
+                                variant: .secondary,
+                                size: .sm,
+                                leadingIcon: "lock",
+                                height: 28
+                            ) {
+                                lockVault()
+                            }
                         }
                     }
                 }
@@ -404,8 +420,11 @@ struct PasswordsSettingsView: View {
                     }
 
                     if filteredEntries.isEmpty {
-                        emptyState(message: searchText
-                            .isEmpty ? L10n.string("No saved passwords yet.") : L10n.string("No saved passwords match that search."))
+                        if searchText.isEmpty {
+                            emptyVaultState
+                        } else {
+                            emptyState(message: L10n.string("No saved passwords match that search."))
+                        }
                     } else {
                         passwordsTable
                     }
@@ -592,6 +611,36 @@ struct PasswordsSettingsView: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: alignment)
+    }
+
+    private var emptyVaultState: some View {
+        VStack(spacing: 10) {
+            Text(L10n.string("No saved passwords yet."))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.foreground)
+
+            Text(L10n.string("Import saved logins from Chrome, Safari, Bitwarden, or 1Password CSV."))
+                .font(.system(size: 12))
+                .foregroundStyle(theme.mutedForeground)
+                .multilineTextAlignment(.center)
+
+            LinoButton(
+                label: "Import from CSV...",
+                variant: .secondary,
+                size: .sm,
+                leadingIcon: "square.and.arrow.down"
+            ) {
+                importCSV()
+            }
+            .padding(.top, 2)
+
+            if let lastErrorMessage = passwordManager.lastErrorMessage {
+                Text(lastErrorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
     }
 
     private func emptyState(message: String) -> some View {

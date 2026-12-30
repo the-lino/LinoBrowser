@@ -154,6 +154,21 @@ struct PasswordAutofillTests {
         }
     }
 
+    @MainActor
+    @Test func readsUTF8AndUTF16PasswordCSVFiles() throws {
+        let csv = "url,username,password\nhttps://example.com,alice,secret123\n"
+        let utf16URL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("passwords-utf16-\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: utf16URL) }
+
+        try csv.write(to: utf16URL, atomically: true, encoding: .utf16)
+        let loaded = try PasswordCSVTransferHelper.readCSVText(from: utf16URL)
+        let parsed = try PasswordCSVCodec.parse(loaded)
+        #expect(parsed.count == 1)
+        #expect(parsed[0].username == "alice")
+        #expect(parsed[0].password == "secret123")
+    }
+
     // MARK: - URL & Domain Normalization
 
     @Test func normalizesWebURLsAndRegistrableDomains() {
