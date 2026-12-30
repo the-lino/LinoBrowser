@@ -521,6 +521,74 @@ struct BrowserPageHostViewTests {
             let isClosed = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
             #expect(isClosed(webView, isClosedSel) == true)
         }
+        // Freezing an already-closed page is a safe no-op.
+        #expect(page.freezePageIfEligible() == false)
+    }
+
+    @Test func suspendWatchdogUnwindsViaResumeWithoutThrowingOnSuspendedWebView() async throws {
+        let host = makeHost()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(
+            userScripts: [],
+            privacySettings: SpacePrivacySettings()
+        )
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+
+        let webView = try #require(page.contentView as? WKWebView)
+        host.host(page: page)
+        webView.loadHTMLString(
+            "<!doctype html><html><body><script>window.__linoWatchdogCheck = 456;</script>ok</body></html>",
+            baseURL: URL(string: "https://example.com")
+        )
+        var ready = false
+        for _ in 0..<80 {
+            if let val = try? await webView.evaluateJavaScript("window.__linoWatchdogCheck") as? Int, val == 456 {
+                ready = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try #require(ready)
+
+        host.host(page: nil)
+        #expect(webView.window == nil)
+
+        // Trigger the suspend watchdog immediately while freezeState == .suspending and
+        // WebPageProxy::suspend has already set m_isSuspended synchronously; unwinding must go
+        // through _resumePage: instead of calling setAllMediaPlaybackSuspended(false) directly
+        // (which triggers WebKit's THROW_IF_SUSPENDED NSInternalInconsistencyException).
+        let started = page.freezePageIfEligible()
+        #expect(started == true)
+        #expect(page.freezeState == .suspending)
+        page.firePendingFreezeWatchdogForTesting()
+
+        // Wait for watchdog -> resumePageIfNeeded() -> .active to settle without throwing.
+        for _ in 0..<80 {
+            if page.freezeState == .active {
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(page.freezeState == .active)
+
+        let preserved: Int? = await withCheckedContinuation { continuation in
+            page.evaluateJavaScript("window.__linoWatchdogCheck") { value, _ in
+                continuation.resume(returning: value as? Int)
+            }
+        }
+        #expect(preserved == 456)
     }
 
     @Test func mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks() async throws {

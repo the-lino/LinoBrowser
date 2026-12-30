@@ -399,6 +399,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let staticUserScriptCacheLock = NSLock()
     private static var staticUserScriptCache: [StaticUserScriptKey: WKUserScript] = [:]
     private static let isRedirectSelector = NSSelectorFromString("_isRedirect")
+    private static let isClosedSelector = NSSelectorFromString("_isClosed")
+    private static let absoluteLinkURLSelector = NSSelectorFromString("absoluteLinkURL")
     private static let webProcessIdentifierSelector = NSSelectorFromString("_webProcessIdentifier")
     private static let webProcessIsResponsiveSelector = NSSelectorFromString("_webProcessIsResponsive")
     private static let globalPrivacyControlSelector = NSSelectorFromString("setGlobalPrivacyControlEnabled:")
@@ -1608,6 +1610,17 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         return fn(webView, selector)
     }
 
+    private var isWebViewClosed: Bool {
+        let selector = Self.isClosedSelector
+        guard let method = class_getInstanceMethod(type(of: webView), selector) else { return false }
+        typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(method_getImplementation(method), to: GetterFn.self)(webView, selector)
+    }
+
+    internal func firePendingFreezeWatchdogForTesting() {
+        freezeWatchdogWorkItem?.perform()
+    }
+
     private func cancelFreezeWatchdog() {
         freezeWatchdogWorkItem?.cancel()
         freezeWatchdogWorkItem = nil
@@ -1648,6 +1661,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         guard freezeState == .active,
               !isTornDown,
+              !isWebViewClosed,
               !webView.isLoading,
               webView.window == nil,
               !isCapturingMedia
@@ -1678,18 +1692,17 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         cancelFreezeWatchdog()
-        // Allow enough time for 8 GB swap-in; if suspend still hangs, reclaim state and advance generation.
+        // Allow enough time for 8 GB swap-in; if suspend still hangs, unwind via `_resumePage:`
+        // because WebPageProxy::suspend already set `m_isSuspended = true` synchronously.
         let watchdog = DispatchWorkItem { [weak self] in
             guard let self, self.freezeTransitionGeneration == generation, !self.isTornDown else { return }
             guard self.freezeState == .suspending else { return }
             self.freezeTransitionGeneration &+= 1
             self.freezeWatchdogWorkItem = nil
-            self.freezeState = .active
             self.resumeRequestedDuringSuspend = false
-            self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-            self.applyPendingMagnificationIfNeeded()
-            self.flushPendingResumeActions()
+            self.freezeState = .frozen
             finishCompletion(false)
+            self.resumePageIfNeeded()
         }
         freezeWatchdogWorkItem = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + 8.0, execute: watchdog)
@@ -1705,8 +1718,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 guard self.freezeTransitionGeneration == generation else {
                     // Watchdog or termination already moved state to .active; if WebKit actually
                     // completed suspend late while we think it's active, cleanly transition back
-                    // through `resumePageIfNeeded()` so WebPageProxy never hits CRASH_IF_SUSPENDED.
-                    if success, !self.isTornDown, self.freezeState == .active {
+                    // through `resumePageIfNeeded()` so WebPageProxy never hits THROW_IF_SUSPENDED.
+                    if success, !self.isTornDown, !self.isWebViewClosed, self.freezeState == .active {
                         self.freezeState = .frozen
                         self.resumePageIfNeeded()
                     }
@@ -1714,7 +1727,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     return
                 }
                 self.cancelFreezeWatchdog()
-                if self.isTornDown {
+                if self.isTornDown || self.isWebViewClosed {
                     self.freezeState = .active
                     self.resumeRequestedDuringSuspend = false
                     self.flushPendingResumeActions()
@@ -1723,15 +1736,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
                 if self.resumeRequestedDuringSuspend || self.webView.window != nil {
                     self.resumeRequestedDuringSuspend = false
-                    if success {
-                        self.freezeState = .frozen
-                        self.resumePageIfNeeded()
-                    } else {
-                        self.freezeState = .active
-                        self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-                        self.applyPendingMagnificationIfNeeded()
-                        self.flushPendingResumeActions()
-                    }
+                    // Always pass through `_resumePage:` so WebPageProxy clears `m_isSuspended`
+                    // before `setAllMediaPlaybackSuspended(false)` or queued actions run.
+                    self.freezeState = .frozen
+                    self.resumePageIfNeeded()
                     finishCompletion(false)
                     return
                 }
@@ -1739,9 +1747,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     self.freezeState = .frozen
                     finishCompletion(true)
                 } else {
-                    self.freezeState = .active
-                    self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-                    self.applyPendingMagnificationIfNeeded()
+                    // Unwind through `_resumePage:` so `m_isSuspended` is guaranteed cleared even if
+                    // WebKit rejected suspend synchronously or mid-flight.
+                    self.freezeState = .frozen
+                    self.resumePageIfNeeded()
                     finishCompletion(false)
                 }
             }
@@ -1755,7 +1764,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Resumes a deep-frozen (or suspending) page before any `WebPageProxy` interaction so WebKit
-    /// never hits `CRASH_IF_SUSPENDED` and the tab wakes instantaneously without reloading.
+    /// never hits `THROW_IF_SUSPENDED` and the tab wakes instantaneously without reloading.
     func resumePageIfNeeded(completion: (() -> Void)? = nil) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
@@ -1787,7 +1796,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             let resumeSel = NSSelectorFromString("_resumePage:")
             guard class_getInstanceMethod(type(of: webView), resumeSel) != nil else {
                 freezeState = .active
-                webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+                if !isWebViewClosed {
+                    webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+                }
                 applyPendingMagnificationIfNeeded()
                 flushPendingResumeActions()
                 return
@@ -1802,12 +1813,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 self.freezeTransitionGeneration &+= 1
                 self.freezeWatchdogWorkItem = nil
                 self.freezeState = .active
-                self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-                self.applyPendingMagnificationIfNeeded()
-                if self.webView.window != nil {
-                    self.invalidateWebViewDisplay()
-                    if !self.isWebProcessResponsive, self.webView.url != nil {
-                        self.webView.reload()
+                if !self.isWebViewClosed {
+                    self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+                    self.applyPendingMagnificationIfNeeded()
+                    if self.webView.window != nil {
+                        self.invalidateWebViewDisplay()
+                        if !self.isWebProcessResponsive, self.webView.url != nil {
+                            self.webView.reload()
+                        }
                     }
                 }
                 self.flushPendingResumeActions()
@@ -1820,12 +1833,16 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     guard let self, self.freezeTransitionGeneration == generation else { return }
                     self.cancelFreezeWatchdog()
                     self.freezeState = .active
-                    self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-                    self.applyPendingMagnificationIfNeeded()
-                    if self.webView.window != nil {
-                        self.invalidateWebViewDisplay()
-                        if !success, !self.isWebProcessResponsive, self.webView.url != nil {
-                            self.webView.reload()
+                    if !self.isTornDown, !self.isWebViewClosed {
+                        if success || self.isWebProcessResponsive {
+                            self.webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+                        }
+                        self.applyPendingMagnificationIfNeeded()
+                        if self.webView.window != nil {
+                            self.invalidateWebViewDisplay()
+                            if !success, !self.isWebProcessResponsive, self.webView.url != nil {
+                                self.webView.reload()
+                            }
                         }
                     }
                     self.flushPendingResumeActions()
@@ -2031,6 +2048,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func countMatchesInDocument(query: String, matchCase: Bool, completion: @escaping (Int) -> Void) {
+        guard !isTornDown, freezeState == .active else {
+            completion(0)
+            return
+        }
         let script = """
         (function(needle, matchCase) {
             try {
@@ -2217,7 +2238,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func verifyBackForwardRenderedIfNeeded(token: UInt64) {
-        guard pendingBackForwardToken == token,
+        guard !isTornDown,
+              freezeState == .active,
+              pendingBackForwardToken == token,
               backForwardNavigationToken == token,
               !webView.isLoading,
               let currentURL = webView.url,
@@ -2237,6 +2260,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         """
         webView.evaluateJavaScript(probeJS) { [weak self] result, error in
             guard let self,
+                  !self.isTornDown,
+                  self.freezeState == .active,
                   self.backForwardNavigationToken == token,
                   !self.webView.isLoading
             else {
@@ -2312,9 +2337,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func evaluateJavaScript(_ script: String, completion: ((Any?, Error?) -> Void)? = nil) {
+        guard !isTornDown else {
+            completion?(nil, CancellationError())
+            return
+        }
         guard freezeState == .active else {
             resumePageIfNeeded { [weak self] in
-                guard let self, !self.isTornDown else {
+                guard let self, !self.isTornDown, self.freezeState == .active else {
                     completion?(nil, CancellationError())
                     return
                 }
@@ -2326,9 +2355,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func evaluateAutofillJavaScript(_ script: String, completion: ((Any?, Error?) -> Void)? = nil) {
+        guard !isTornDown else {
+            completion?(nil, CancellationError())
+            return
+        }
         guard freezeState == .active else {
             resumePageIfNeeded { [weak self] in
-                guard let self, !self.isTornDown else {
+                guard let self, !self.isTornDown, self.freezeState == .active else {
                     completion?(nil, CancellationError())
                     return
                 }
@@ -2449,7 +2482,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
             }
         }
-        guard !isTornDown else { throw CancellationError() }
+        guard !isTornDown, freezeState == .active else { throw CancellationError() }
         let targetFrame = try resolveAgentFrameInfo(for: frameID)
         return try await webView.callAsyncJavaScript(
             functionBody,
@@ -2472,7 +2505,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
             }
         }
-        guard !isTornDown else { throw CancellationError() }
+        guard !isTornDown, freezeState == .active else { throw CancellationError() }
         let targetFrame = try resolveAgentFrameInfo(for: frameID)
         return try await webView.callAsyncJavaScript(
             functionBody,
@@ -2639,9 +2672,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration: BrowserSnapshotConfiguration,
         completion: @escaping (NSImage?, Error?) -> Void
     ) {
+        guard !isTornDown else {
+            completion(nil, CancellationError())
+            return
+        }
         guard freezeState == .active else {
             resumePageIfNeeded { [weak self] in
-                guard let self, !self.isTornDown else {
+                guard let self, !self.isTornDown, self.freezeState == .active else {
                     completion(nil, CancellationError())
                     return
                 }
@@ -2780,14 +2817,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func closeWebViewIfNeeded() {
-        let isClosedSelector = NSSelectorFromString("_isClosed")
-        if let method = class_getInstanceMethod(type(of: webView), isClosedSelector) {
-            typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
-            let isClosed = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
-            if isClosed(webView, isClosedSelector) {
-                return
-            }
-        }
+        guard !isWebViewClosed else { return }
         let closeSelector = NSSelectorFromString("_close")
         if let method = class_getInstanceMethod(type(of: webView), closeSelector) {
             typealias CloseFn = @convention(c) (AnyObject, Selector) -> Void
@@ -3910,7 +3940,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         userInfo: Any?
     ) {
         guard !isTornDown, !isActivelyScrolling else { return }
-        let urlString = (hitTestResult?.value(forKey: "absoluteLinkURL") as? URL)?.absoluteString ?? ""
+        let urlString: String
+        if let hitTestResult, hitTestResult.responds(to: Self.absoluteLinkURLSelector) {
+            urlString = (hitTestResult.value(forKey: "absoluteLinkURL") as? URL)?.absoluteString ?? ""
+        } else {
+            urlString = ""
+        }
         let normalized = urlString.isEmpty ? nil : urlString
         guard normalized != lastNativeHoveredURL else { return }
         lastNativeHoveredURL = normalized

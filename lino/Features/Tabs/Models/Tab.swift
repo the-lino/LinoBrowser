@@ -338,7 +338,7 @@ class Tab: ObservableObject, Identifiable {
                 forceRefresh: isStaleOnDisk
             ) { [weak self] sourceURL, success in
                 if success {
-                    Task { @MainActor in
+                    DispatchQueue.main.async { [weak self] in
                         LocalFavIconCache.notifyUpdated(saveURL)
                         guard let self,
                               FaviconService.cacheKey(for: self.url) == cacheKey
@@ -383,7 +383,8 @@ class Tab: ObservableObject, Identifiable {
             || SettingsStore.shared.environmentSettings(for: container.id).isEphemeral
         guard !effectivePrivate else { return }
         if let historyManager = self.historyManager {
-            Task { @MainActor in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 historyManager.record(
                     title: self.title,
                     url: self.url,
@@ -691,8 +692,9 @@ class Tab: ObservableObject, Identifiable {
         isLoading = false
         navigationState.update(isLoading: false, canGoBack: false, canGoForward: false)
         hoveredLinkURL = nil
-        Task { @MainActor in
-            AgentActivityTracker.shared.handleTabWebViewDestroyed(tabID: id)
+        let tabID = id
+        DispatchQueue.main.async {
+            AgentActivityTracker.shared.handleTabWebViewDestroyed(tabID: tabID)
         }
     }
 

@@ -510,21 +510,22 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
     /// service worker or content scripts.
     static func teardownGUIWebView(_ webView: WKWebView?) {
         guard let webView else { return }
-        webView.stopLoading()
-        webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
-        webView.closeAllMediaPresentations(completionHandler: nil)
+        let isClosedSelector = NSSelectorFromString("_isClosed")
+        var alreadyClosed = false
+        if let method = class_getInstanceMethod(type(of: webView), isClosedSelector) {
+            typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
+            alreadyClosed = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)(webView, isClosedSelector)
+        }
+        if !alreadyClosed {
+            webView.stopLoading()
+            webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+            webView.closeAllMediaPresentations(completionHandler: nil)
+        }
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.removeFromSuperview()
 
-        let isClosedSelector = NSSelectorFromString("_isClosed")
-        if let method = class_getInstanceMethod(type(of: webView), isClosedSelector) {
-            typealias GetterFn = @convention(c) (AnyObject, Selector) -> Bool
-            let isClosed = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
-            if isClosed(webView, isClosedSelector) {
-                return
-            }
-        }
+        guard !alreadyClosed else { return }
         let closeSelector = NSSelectorFromString("_close")
         if let method = class_getInstanceMethod(type(of: webView), closeSelector) {
             typealias CloseFn = @convention(c) (AnyObject, Selector) -> Void

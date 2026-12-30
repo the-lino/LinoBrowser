@@ -610,7 +610,7 @@ final class BrowserShellViewController: NSViewController {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if let sender = note.object as? NSWindow, let win = self.observedWindow, sender !== win {
                     return
@@ -624,7 +624,7 @@ final class BrowserShellViewController: NSViewController {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if let sender = note.object as? NSWindow, let win = self.observedWindow, sender !== win {
                     return
@@ -696,7 +696,7 @@ final class BrowserShellViewController: NSViewController {
             object: window,
             queue: .main
         ) { [weak self] notification in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, let win = notification.object as? NSWindow else { return }
                 if !self.services.appState.isFullscreen {
                     self.services.appState.isFullscreen = true
@@ -709,7 +709,7 @@ final class BrowserShellViewController: NSViewController {
             object: window,
             queue: .main
         ) { [weak self] notification in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, let win = notification.object as? NSWindow else { return }
                 if self.services.appState.isFullscreen {
                     self.services.appState.isFullscreen = false
@@ -740,7 +740,7 @@ final class BrowserShellViewController: NSViewController {
             object: window,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.services.unregisterHandlers()
             }
         }
@@ -798,7 +798,7 @@ final class BrowserShellViewController: NSViewController {
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     sidebarItem.animator().isCollapsed = manager.isSidebarHidden
                 }, completionHandler: { [weak self] in
-                    Task { @MainActor [weak self] in
+                    DispatchQueue.main.async { [weak self] in
                         self?.isProgrammaticSplitUpdate = false
                     }
                 })

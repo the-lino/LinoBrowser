@@ -228,6 +228,7 @@ import SwiftUI
 
         func updateSelectedIndex(_ index: Int, animated: Bool) {
             logger.log("NSPageView updateSelectedIndex \(index), animated \(animated)")
+            guard index >= 0, index < arrangedObjects.count else { return }
 
             if isLiveTransitioning {
                 queuePendingSelectedIndex(index)

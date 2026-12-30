@@ -291,7 +291,7 @@ final class MediaController: ObservableObject {
         guard videoCaptureTimer == nil else { return }
         // 1 Hz is enough for PiP preview; 5 Hz was thrashing WebContent + compositor on CORS videos.
         let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.tickVideoCapture()
             }
         }
@@ -363,7 +363,7 @@ final class MediaController: ObservableObject {
             }
 
             // Fallback (e.g. CORS-tainted or DRM video): remember and stop retrying canvas forever.
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.snapshotFallbackTabIDs.insert(tabID)
                 guard let page, self.activeVideoCaptureTabIDs.contains(tabID) else {
@@ -378,7 +378,7 @@ final class MediaController: ObservableObject {
     private func captureVideoFrameViaSnapshot(for tabID: UUID, page: BrowserPage) {
         let infoJS = "window.__linoMedia && window.__linoMedia.videoInfo ? window.__linoMedia.videoInfo() : null"
         page.evaluateJavaScript(infoJS) { [weak self, weak page] result, _ in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 guard let page,
                       self.activeVideoCaptureTabIDs.contains(tabID),
@@ -428,7 +428,7 @@ final class MediaController: ObservableObject {
                     snapshotWidth: 360
                 )
                 page.takeSnapshot(configuration: config) { [weak self] image, _ in
-                    Task { @MainActor [weak self] in
+                    DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         self.inFlightCaptures.remove(tabID)
                         if let image, self.activeVideoCaptureTabIDs.contains(tabID) {
@@ -472,7 +472,7 @@ final class MediaController: ObservableObject {
         if hasPlaying {
             guard titleSyncTimer == nil else { return }
             let timer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.syncTitlesForPlayingSessions()
                 }
             }

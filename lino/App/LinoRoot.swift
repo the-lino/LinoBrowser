@@ -185,8 +185,12 @@ final class WindowServicesHost: ObservableObject {
             return false
         })
 
-        func observe(_ name: Notification.Name, handler: @escaping (Notification) -> Void) {
-            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: handler)
+        func observe(_ name: Notification.Name, handler: @escaping @MainActor (Notification) -> Void) {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    handler(note)
+                }
+            }
             notificationTokens.append(token)
         }
 
@@ -211,62 +215,44 @@ final class WindowServicesHost: ObservableObject {
         }
 
         observe(.showLauncher) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if self.tabManager.activeTab != nil {
-                    self.appState.resetLauncherMode()
-                    self.appState.showLauncher.toggle()
-                }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if self.tabManager.activeTab != nil {
+                self.appState.resetLauncherMode()
+                self.appState.showLauncher.toggle()
             }
         }
         observe(.newSplitView) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                guard let activeTab = self.tabManager.activeTab else { return }
-                self.appState.presentSplitLauncher(anchorTabID: activeTab.id, axis: .horizontal)
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            guard let activeTab = self.tabManager.activeTab else { return }
+            self.appState.presentSplitLauncher(anchorTabID: activeTab.id, axis: .horizontal)
         }
         observe(.focusAdjacentSplitPane) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.focusAdjacentSplitPane()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.focusAdjacentSplitPane()
         }
         observe(.swapSplitPanes) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.swapActiveSplitPanes()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.swapActiveSplitPanes()
         }
         observe(.toggleSplitAxis) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.toggleActiveSplitAxis()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.toggleActiveSplitAxis()
         }
         observe(.unsplitActiveTab) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.unsplitActiveTab()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.unsplitActiveTab()
         }
         observe(.closeActiveTab) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.closeActiveTab()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.closeActiveTab()
         }
         observe(.restoreLastTab) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.restoreLastTab()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.restoreLastTab()
         }
         observe(.findInPage) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if let activeTab = self.tabManager.activeTab { self.appState.showFinderIn = activeTab.id }
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if let activeTab = self.tabManager.activeTab { self.appState.showFinderIn = activeTab.id }
         }
         observe(.toggleFullURL) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
@@ -279,28 +265,20 @@ final class WindowServicesHost: ObservableObject {
             }
         }
         observe(.reloadPage) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.reload()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.reload()
         }
         observe(.goBack) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.goBack()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.goBack()
         }
         observe(.goForward) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.goForward()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.goForward()
         }
         observe(.togglePinTab) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if let tab = self.tabManager.activeTab { self.tabManager.togglePinTab(tab) }
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if let tab = self.tabManager.activeTab { self.tabManager.togglePinTab(tab) }
         }
         observe(.nextTab) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
@@ -319,174 +297,140 @@ final class WindowServicesHost: ObservableObject {
             }
         }
         observe(.selectTabAtIndex) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if let index = note.userInfo?["index"] as? Int {
-                    self.tabManager.selectTabAtIndex(index)
-                }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if let index = note.userInfo?["index"] as? Int {
+                self.tabManager.selectTabAtIndex(index)
             }
         }
         #if DEBUG
             observe(.debugPasswordAutofill) { [weak self] note in
-                Task { @MainActor [weak self] in
-                    guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow,
-                          let tab = self.tabManager.activeTab,
-                          let kind = note.userInfo?["kind"] as? String
-                    else { return }
-                    PasswordAutofillCoordinator.presentDebugPreview(kind, on: tab)
-                }
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow,
+                      let tab = self.tabManager.activeTab,
+                      let kind = note.userInfo?["kind"] as? String
+                else { return }
+                PasswordAutofillCoordinator.presentDebugPreview(kind, on: tab)
             }
         #endif
         observe(.openURL) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let targetWindow = windowProvider() ?? NSApp.keyWindow
-                if let sender = note.object as? NSWindow {
-                    guard sender === targetWindow else { return }
-                } else {
-                    guard NSApp.keyWindow === targetWindow else { return }
-                }
-                guard let url = note.userInfo?["url"] as? URL else { return }
-                self.tabManager.openTab(
-                    url: url,
-                    historyManager: self.historyManager,
-                    downloadManager: self.downloadManager,
-                    focusAfterOpening: true,
-                    isPrivate: self.privacyMode.isPrivate
-                )
+            guard let self else { return }
+            let targetWindow = windowProvider() ?? NSApp.keyWindow
+            if let sender = note.object as? NSWindow {
+                guard sender === targetWindow else { return }
+            } else {
+                guard NSApp.keyWindow === targetWindow else { return }
             }
+            guard let url = note.userInfo?["url"] as? URL else { return }
+            self.tabManager.openTab(
+                url: url,
+                historyManager: self.historyManager,
+                downloadManager: self.downloadManager,
+                focusAfterOpening: true,
+                isPrivate: self.privacyMode.isPrivate
+            )
         }
         observe(.spacePrivacySettingsChanged) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, let containerId = note.userInfo?["containerId"] as? UUID else { return }
-                let reloadTabs = (note.userInfo?["reloadTabs"] as? Bool) ?? false
-                self.tabManager.refreshPrivacySettings(for: containerId, reloadTabs: reloadTabs)
-            }
+            guard let self, let containerId = note.userInfo?["containerId"] as? UUID else { return }
+            let reloadTabs = (note.userInfo?["reloadTabs"] as? Bool) ?? false
+            self.tabManager.refreshPrivacySettings(for: containerId, reloadTabs: reloadTabs)
         }
         observe(.adBlockRulesDidUpdate) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.tabManager.refreshAllPrivacySettings(reloadTabs: false)
-            }
+            self?.tabManager.refreshAllPrivacySettings(reloadTabs: false)
         }
         observe(.spaceEnvironmentSettingsChanged) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, let containerId = note.userInfo?["containerId"] as? UUID else { return }
-                let reloadTabs = (note.userInfo?["reloadTabs"] as? Bool) ?? false
-                self.tabManager.refreshPrivacySettings(for: containerId, reloadTabs: reloadTabs)
-            }
+            guard let self, let containerId = note.userInfo?["containerId"] as? UUID else { return }
+            let reloadTabs = (note.userInfo?["reloadTabs"] as? Bool) ?? false
+            self.tabManager.refreshPrivacySettings(for: containerId, reloadTabs: reloadTabs)
         }
         observe(.webInspectorSettingChanged) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let enabled = (note.userInfo?["enabled"] as? Bool) ?? SettingsStore.shared.webInspectorEnabled
-                self.tabManager.updateInspectableDebuggingOnLiveTabs(enabled)
-            }
+            guard let self else { return }
+            let enabled = (note.userInfo?["enabled"] as? Bool) ?? SettingsStore.shared.webInspectorEnabled
+            self.tabManager.updateInspectableDebuggingOnLiveTabs(enabled)
         }
         observe(.clearCacheAndReload) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if let activeTab = self.tabManager.activeTab {
-                    let host = activeTab.url.host ?? ""
-                    let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-                    PrivacyService.clearCacheForHost(
-                        for: domain,
-                        container: activeTab.container
-                    ) {
-                        DispatchQueue.main.async {
-                            activeTab.reload()
-                            ToastManager.shared.show(L10n.format("Cache cleared for %@", domain), icon: .system("trash"))
-                        }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if let activeTab = self.tabManager.activeTab {
+                let host = activeTab.url.host ?? ""
+                let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                PrivacyService.clearCacheForHost(
+                    for: domain,
+                    container: activeTab.container
+                ) {
+                    DispatchQueue.main.async {
+                        activeTab.reload()
+                        ToastManager.shared.show(L10n.format("Cache cleared for %@", domain), icon: .system("trash"))
                     }
                 }
             }
         }
         observe(.clearCookiesAndReload) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                if let activeTab = self.tabManager.activeTab {
-                    let host = activeTab.url.host ?? ""
-                    let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-                    PrivacyService.clearCookiesForHost(
-                        for: domain,
-                        container: activeTab.container
-                    ) {
-                        DispatchQueue.main.async {
-                            activeTab.reload()
-                            ToastManager.shared.show(L10n.format("Cookies cleared for %@", domain), icon: .system("trash"))
-                        }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            if let activeTab = self.tabManager.activeTab {
+                let host = activeTab.url.host ?? ""
+                let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                PrivacyService.clearCookiesForHost(
+                    for: domain,
+                    container: activeTab.container
+                ) {
+                    DispatchQueue.main.async {
+                        activeTab.reload()
+                        ToastManager.shared.show(L10n.format("Cookies cleared for %@", domain), icon: .system("trash"))
                     }
                 }
             }
         }
         observe(.clearSpaceCache) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                guard let container = self.tabManager.activeContainer else { return }
-                PrivacyService.clearCache(container) {
-                    DispatchQueue.main.async {
-                        ToastManager.shared.show(L10n.string("Cache cleared"), icon: .system("trash"))
-                    }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            guard let container = self.tabManager.activeContainer else { return }
+            PrivacyService.clearCache(container) {
+                DispatchQueue.main.async {
+                    ToastManager.shared.show(L10n.string("Cache cleared"), icon: .system("trash"))
                 }
             }
         }
         observe(.clearSpaceCookies) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                guard let container = self.tabManager.activeContainer else { return }
-                PrivacyService.clearCookies(container) {
-                    DispatchQueue.main.async {
-                        ToastManager.shared.show(L10n.string("Cookies cleared"), icon: .system("trash"))
-                    }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            guard let container = self.tabManager.activeContainer else { return }
+            PrivacyService.clearCookies(container) {
+                DispatchQueue.main.async {
+                    ToastManager.shared.show(L10n.string("Cookies cleared"), icon: .system("trash"))
                 }
             }
         }
         observe(.clearSpaceHistory) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                guard let container = self.tabManager.activeContainer else { return }
-                let containerId = container.id
-                let modelContainer = self.tabManager.modelContainer
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            guard let container = self.tabManager.activeContainer else { return }
+            let containerId = container.id
+            let modelContainer = self.tabManager.modelContainer
+            Task { @MainActor in
                 if await HistoryManager.clearHistory(for: containerId, modelContainer: modelContainer) {
                     ToastManager.shared.show(L10n.string("History cleared"), icon: .system("trash"))
                 }
             }
         }
         observe(.openDevTools) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.browserPage?.openDevTools()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.browserPage?.openDevTools()
         }
         observe(.zoomIn) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.zoomIn()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.zoomIn()
         }
         observe(.zoomOut) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.zoomOut()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.zoomOut()
         }
         observe(.zoomReset) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-                self.tabManager.activeTab?.resetPageZoom()
-            }
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.activeTab?.resetPageZoom()
         }
         observe(.browserDataDidImport) { [weak self] note in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let preferredContainerId = note.userInfo?["preferredContainerId"] as? UUID
-                self.tabManager.reloadImportedContainers(selecting: preferredContainerId)
-            }
+            guard let self else { return }
+            let preferredContainerId = note.userInfo?["preferredContainerId"] as? UUID
+            self.tabManager.reloadImportedContainers(selecting: preferredContainerId)
         }
         if privacyMode.isPrivate {
             observe(.privateSpaceVisibilityDidChange) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.tabManager.syncPrivateSpacesFromPersistentStore()
-                }
+                self?.tabManager.syncPrivateSpacesFromPersistentStore()
             }
         }
     }
