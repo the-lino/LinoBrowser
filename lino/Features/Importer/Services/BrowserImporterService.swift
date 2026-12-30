@@ -20,7 +20,7 @@ final class BrowserImporterService {
 
     // MARK: - Detection & Reading
 
-    private static let maxImportedHistoryItems = 5_000
+    static let maxImportedHistoryItems = 5_000
 
     func detectStatus(for source: ImportBrowserSource) -> BrowserDetectionStatus {
         switch source {
@@ -53,11 +53,20 @@ final class BrowserImporterService {
                 }
             }
 
-            let history = (try? parseSafariHistoryDatabase(at: safariHistoryURL)) ?? []
-            if bookmarks.isEmpty && history.isEmpty {
+            let rawHistory = (try? parseSafariHistoryDatabase(
+                at: safariHistoryURL,
+                limit: Self.maxImportedHistoryItems + 1
+            )) ?? []
+            let cappedHistory = Self.capHistory(rawHistory)
+            if bookmarks.isEmpty && cappedHistory.items.isEmpty {
                 return bookmarksNeedPermission ? .needsPermission : .empty
             }
-            return .available(bookmarks: bookmarks.count, history: history.count, spaceCount: nil)
+            return .available(
+                bookmarks: bookmarks.count,
+                history: cappedHistory.items.count,
+                historyIsCapped: cappedHistory.isCapped,
+                spaceCount: nil
+            )
 
         case .firefox:
             guard let placesURL = findFirefoxPlacesURL() else {
@@ -74,6 +83,7 @@ final class BrowserImporterService {
         return .available(
             bookmarks: payload.bookmarkCount,
             history: payload.historyCount,
+            historyIsCapped: payload.historyIsCapped,
             spaceCount: payload.source == .arc ? payload.spaces.count : nil
         )
     }
@@ -94,15 +104,24 @@ final class BrowserImporterService {
                 items: items
             )
             let history: [ImportedHistoryItem]
+            let historyIsCapped: Bool
             if source == .safari {
-                history = (try? parseSafariHistoryDatabase(at: safariHistoryURL)) ?? []
+                let raw = (try? parseSafariHistoryDatabase(
+                    at: safariHistoryURL,
+                    limit: Self.maxImportedHistoryItems + 1
+                )) ?? []
+                let capped = Self.capHistory(raw)
+                history = capped.items
+                historyIsCapped = capped.isCapped
             } else {
                 history = []
+                historyIsCapped = false
             }
             return BrowserImportPayload(
                 source: source,
                 spaces: items.isEmpty ? [] : [bundle],
-                history: history
+                history: history,
+                historyIsCapped: historyIsCapped
             )
         }
 
@@ -496,6 +515,7 @@ final class BrowserImporterService {
             let name = dir.lastPathComponent
             let isProfile = name == "Default" || name.hasPrefix("Profile ")
             let hasBookmarks = fileManager.fileExists(atPath: dir.appendingPathComponent("Bookmarks").path)
+                || fileManager.fileExists(atPath: dir.appendingPathComponent("AccountBookmarks").path)
             let hasHistory = fileManager.fileExists(atPath: dir.appendingPathComponent("History").path)
             return isProfile && (hasBookmarks || hasHistory)
         }
@@ -513,27 +533,43 @@ final class BrowserImporterService {
         }
 
         var combined: [ImportedBookmarkItem] = []
+        var seenBookmarkURLs = Set<String>()
         var history: [ImportedHistoryItem] = []
+        var hitRawQueryCap = false
         for dir in profileDirs {
-            let bookmarkURL = dir.appendingPathComponent("Bookmarks")
-            if let data = try? Data(contentsOf: bookmarkURL),
-               let items = try? parseChromeBookmarks(data: data)
-            {
-                combined.append(contentsOf: items)
+            for fileName in ["Bookmarks", "AccountBookmarks"] {
+                let bookmarkURL = dir.appendingPathComponent(fileName)
+                if let data = try? Data(contentsOf: bookmarkURL),
+                   let items = try? parseChromeBookmarks(data: data)
+                {
+                    for item in items {
+                        let key = Self.normalizedURLKey(item.url)
+                        if seenBookmarkURLs.insert(key).inserted {
+                            combined.append(item)
+                        }
+                    }
+                }
             }
 
             let historyURL = dir.appendingPathComponent("History")
-            if let items = try? parseChromeHistoryDatabase(at: historyURL) {
+            if let items = try? parseChromeHistoryDatabase(
+                at: historyURL,
+                limit: Self.maxImportedHistoryItems + 1
+            ) {
+                if items.count > Self.maxImportedHistoryItems {
+                    hitRawQueryCap = true
+                }
                 history.append(contentsOf: items)
             }
         }
 
-        history = Self.deduplicatedHistory(history)
+        let deduplicated = Self.deduplicatedHistory(history)
         let bundle = ImportedSpaceBundle(name: "Chrome", emoji: "🌐", items: combined)
         return BrowserImportPayload(
             source: .chrome,
             spaces: combined.isEmpty ? [] : [bundle],
-            history: history
+            history: deduplicated.items,
+            historyIsCapped: deduplicated.isCapped || hitRawQueryCap
         )
     }
 
@@ -602,8 +638,12 @@ final class BrowserImporterService {
             }
         }
 
-        let history = (try? parseSafariHistoryDatabase(at: safariHistoryURL)) ?? []
-        if items.isEmpty && history.isEmpty {
+        let rawHistory = (try? parseSafariHistoryDatabase(
+            at: safariHistoryURL,
+            limit: Self.maxImportedHistoryItems + 1
+        )) ?? []
+        let cappedHistory = Self.capHistory(rawHistory)
+        if items.isEmpty && cappedHistory.items.isEmpty {
             if let nsError = bookmarkError as? NSError, Self.isPermissionError(nsError) {
                 throw BrowserImporterError.permissionDenied(url.path)
             }
@@ -617,7 +657,8 @@ final class BrowserImporterService {
         return BrowserImportPayload(
             source: .safari,
             spaces: items.isEmpty ? [] : [bundle],
-            history: history
+            history: cappedHistory.items,
+            historyIsCapped: cappedHistory.isCapped
         )
     }
 
@@ -756,12 +797,17 @@ final class BrowserImporterService {
 
     private func loadFirefoxPayload(from placesURL: URL) throws -> BrowserImportPayload {
         let items = try parseFirefoxPlacesDatabase(at: placesURL)
-        let history = (try? parseFirefoxHistoryDatabase(at: placesURL)) ?? []
+        let rawHistory = (try? parseFirefoxHistoryDatabase(
+            at: placesURL,
+            limit: Self.maxImportedHistoryItems + 1
+        )) ?? []
+        let cappedHistory = Self.capHistory(rawHistory)
         let bundle = ImportedSpaceBundle(name: "Firefox", emoji: "🦊", items: items)
         return BrowserImportPayload(
             source: .firefox,
             spaces: items.isEmpty ? [] : [bundle],
-            history: history
+            history: cappedHistory.items,
+            historyIsCapped: cappedHistory.isCapped
         )
     }
 
@@ -813,7 +859,10 @@ final class BrowserImporterService {
         }
     }
 
-    func parseFirefoxHistoryDatabase(at sourceURL: URL) throws -> [ImportedHistoryItem] {
+    func parseFirefoxHistoryDatabase(
+        at sourceURL: URL,
+        limit: Int = BrowserImporterService.maxImportedHistoryItems
+    ) throws -> [ImportedHistoryItem] {
         try withCopiedSQLiteDatabase(at: sourceURL) { db in
             let query = """
             SELECT
@@ -826,7 +875,7 @@ final class BrowserImporterService {
               AND COALESCE(p.hidden, 0) = 0
               AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')
             ORDER BY p.last_visit_date DESC
-            LIMIT \(Self.maxImportedHistoryItems);
+            LIMIT \(limit);
             """
 
             var stmt: OpaquePointer?
@@ -861,7 +910,10 @@ final class BrowserImporterService {
         }
     }
 
-    func parseChromeHistoryDatabase(at sourceURL: URL) throws -> [ImportedHistoryItem] {
+    func parseChromeHistoryDatabase(
+        at sourceURL: URL,
+        limit: Int = BrowserImporterService.maxImportedHistoryItems
+    ) throws -> [ImportedHistoryItem] {
         try withCopiedSQLiteDatabase(at: sourceURL) { db in
             let query = """
             SELECT url, COALESCE(title, ''), visit_count, last_visit_time
@@ -870,7 +922,7 @@ final class BrowserImporterService {
               AND visit_count > 0
               AND (url LIKE 'http://%' OR url LIKE 'https://%')
             ORDER BY last_visit_time DESC
-            LIMIT \(Self.maxImportedHistoryItems);
+            LIMIT \(limit);
             """
 
             var stmt: OpaquePointer?
@@ -902,7 +954,10 @@ final class BrowserImporterService {
         }
     }
 
-    func parseSafariHistoryDatabase(at sourceURL: URL) throws -> [ImportedHistoryItem] {
+    func parseSafariHistoryDatabase(
+        at sourceURL: URL,
+        limit: Int = BrowserImporterService.maxImportedHistoryItems
+    ) throws -> [ImportedHistoryItem] {
         try withCopiedSQLiteDatabase(at: sourceURL) { db in
             let query = """
             SELECT
@@ -925,7 +980,7 @@ final class BrowserImporterService {
             FROM history_items hi
             WHERE hi.url LIKE 'http://%' OR hi.url LIKE 'https://%'
             ORDER BY last_visit DESC
-            LIMIT \(Self.maxImportedHistoryItems);
+            LIMIT \(limit);
             """
 
             var stmt: OpaquePointer?
@@ -1048,7 +1103,17 @@ final class BrowserImporterService {
         return Date(timeIntervalSince1970: TimeInterval(value) / 1_000_000 - windowsEpochToUnix)
     }
 
-    private static func deduplicatedHistory(_ items: [ImportedHistoryItem]) -> [ImportedHistoryItem] {
+    static func capHistory(
+        _ items: [ImportedHistoryItem],
+        maxCount: Int = BrowserImporterService.maxImportedHistoryItems
+    ) -> (items: [ImportedHistoryItem], isCapped: Bool) {
+        guard items.count > maxCount else { return (items, false) }
+        return (Array(items.prefix(maxCount)), true)
+    }
+
+    private static func deduplicatedHistory(
+        _ items: [ImportedHistoryItem]
+    ) -> (items: [ImportedHistoryItem], isCapped: Bool) {
         var bestByURL: [String: ImportedHistoryItem] = [:]
         for item in items {
             let key = normalizedURLKey(item.url)
@@ -1073,10 +1138,8 @@ final class BrowserImporterService {
             }
         }
 
-        return Array(bestByURL.values)
-            .sorted { $0.lastAccessedAt > $1.lastAccessedAt }
-            .prefix(maxImportedHistoryItems)
-            .map { $0 }
+        let sorted = Array(bestByURL.values).sorted { $0.lastAccessedAt > $1.lastAccessedAt }
+        return capHistory(sorted)
     }
 
     private static func validWebURL(from string: String) -> URL? {

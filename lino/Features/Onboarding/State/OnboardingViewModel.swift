@@ -242,7 +242,7 @@ final class OnboardingViewModel: ObservableObject {
                 self.isDetectingBrowsers = false
                 if self.selectedSources.isEmpty {
                     for source in ImportBrowserSource.allCases {
-                        if case .available(let bookmarks, let history, _) = results[source],
+                        if case .available(let bookmarks, let history, _, _) = results[source],
                            bookmarks > 0 || history > 0
                         {
                             self.selectedSources.insert(source)
@@ -288,6 +288,7 @@ final class OnboardingViewModel: ObservableObject {
                 detectionStatuses[.safari] = .available(
                     bookmarks: payload.bookmarkCount,
                     history: payload.historyCount,
+                    historyIsCapped: payload.historyIsCapped,
                     spaceCount: nil
                 )
                 selectedSources.insert(.safari)

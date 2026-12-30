@@ -177,6 +177,22 @@
         }
       }
     },
+    "%lld bookmarks · %lld+ history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld bookmarks · %lld+ history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 书签 · %lld+ 历史"
+          }
+        }
+      }
+    },
     "%lld converted rules, %lld skipped": {
       "localizations": {
         "en": {
@@ -317,6 +333,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个节点"
+          }
+        }
+      }
+    },
+    "%lld+ history found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld+ history found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发现 %lld+ 条历史"
           }
         }
       }
@@ -7414,6 +7446,22 @@
         }
       }
     },
+    "HTML Bookmarks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML Bookmarks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML 书签"
+          }
+        }
+      }
+    },
     "HTML Bookmarks...": {
       "localizations": {
         "en": {
@@ -8388,6 +8436,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "从已安装浏览器导入"
+          }
+        }
+      }
+    },
+    "Import from file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从文件导入"
           }
         }
       }
@@ -12999,6 +13063,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "密码库已锁定"
+          }
+        }
+      }
+    },
+    "Passwords CSV": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwords CSV"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码 CSV"
           }
         }
       }
@@ -19151,6 +19231,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "上行 Mbps"
+          }
+        }
+      }
+    },
+    "Up to the 5,000 most recent history items are imported per browser to keep search fast.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to the 5,000 most recent history items are imported per browser to keep search fast."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为保持搜索流畅，每个浏览器最多导入最近 5,000 条历史记录。"
           }
         }
       }

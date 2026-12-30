@@ -43,7 +43,7 @@ enum ImportBrowserSource: String, CaseIterable, Identifiable, Hashable {
 
     var symbolName: String {
         switch self {
-        case .arc: return "circle.hexagonalpath.fill"
+        case .arc: return "globe"
         case .chrome: return "globe"
         case .safari: return "safari"
         case .firefox: return "flame.fill"
@@ -147,14 +147,14 @@ struct BrowserSourceIcon: View {
 }
 
 enum BrowserDetectionStatus: Equatable {
-    case available(bookmarks: Int, history: Int, spaceCount: Int?)
+    case available(bookmarks: Int, history: Int, historyIsCapped: Bool = false, spaceCount: Int? = nil)
     case needsPermission
     case notInstalled
     case empty
 
     var isImportable: Bool {
         switch self {
-        case .available(let bookmarks, let history, _):
+        case .available(let bookmarks, let history, _, _):
             return bookmarks > 0 || history > 0
         case .needsPermission:
             return true
@@ -163,12 +163,45 @@ enum BrowserDetectionStatus: Equatable {
         }
     }
 
+    var historyIsCapped: Bool {
+        if case .available(_, _, let isCapped, _) = self {
+            return isCapped
+        }
+        return false
+    }
+
     var totalCount: Int {
         switch self {
-        case .available(let bookmarks, let history, _):
+        case .available(let bookmarks, let history, _, _):
             return bookmarks + history
         default:
             return 0
+        }
+    }
+
+    var formattedSummary: String {
+        switch self {
+        case let .available(bookmarks, history, isCapped, _):
+            if bookmarks > 0, history > 0 {
+                return L10n.format(
+                    isCapped ? "%lld bookmarks · %lld+ history" : "%lld bookmarks · %lld history",
+                    bookmarks,
+                    history
+                )
+            }
+            if history > 0 {
+                return L10n.format(
+                    isCapped ? "%lld+ history found" : "%lld history found",
+                    history
+                )
+            }
+            return L10n.format("%lld bookmarks found", bookmarks)
+        case .needsPermission:
+            return L10n.string("Authorize")
+        case .notInstalled:
+            return L10n.string("Not detected")
+        case .empty:
+            return L10n.string("No data found")
         }
     }
 }
@@ -196,15 +229,18 @@ struct BrowserImportPayload: Equatable {
     let source: ImportBrowserSource
     let spaces: [ImportedSpaceBundle]
     let history: [ImportedHistoryItem]
+    let historyIsCapped: Bool
 
     init(
         source: ImportBrowserSource,
         spaces: [ImportedSpaceBundle],
-        history: [ImportedHistoryItem] = []
+        history: [ImportedHistoryItem] = [],
+        historyIsCapped: Bool = false
     ) {
         self.source = source
         self.spaces = spaces
         self.history = history
+        self.historyIsCapped = historyIsCapped
     }
 
     var bookmarkCount: Int {

@@ -1,34 +1,17 @@
 import AppKit
-import SwiftData
 import SwiftUI
 
 struct GeneralSettingsView: View {
-    @Query private var rawContainers: [TabContainer]
     @Environment(\.theme) private var theme
     @EnvironmentObject var appearanceManager: AppearanceManager
     @EnvironmentObject var updateService: UpdateService
     @EnvironmentObject var localizationManager: LocalizationManager
     @EnvironmentObject var toastManager: ToastManager
+    @EnvironmentObject var dialogManager: DialogManager
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var defaultBrowserManager = DefaultBrowserManager.shared
     @ObservedObject private var navigationState = SettingsNavigationState.shared
     @State private var newAlwaysActiveDomain: String = ""
-    @State private var isShowingImportSheet = false
-    @State private var preferredImportContainerID: UUID?
-    @State private var selectedPasswordImportContainerID: UUID?
-
-    private var containers: [TabContainer] {
-        settings.sortedContainers(rawContainers)
-    }
-
-    private var effectivePasswordImportContainer: TabContainer? {
-        if let selectedPasswordImportContainerID,
-           let matched = containers.first(where: { $0.id == selectedPasswordImportContainerID })
-        {
-            return matched
-        }
-        return containers.first
-    }
 
     private func cleanLabel(_ key: String) -> String {
         L10n.string(key).trimmingCharacters(in: CharacterSet(charactersIn: ":："))
@@ -66,8 +49,6 @@ struct GeneralSettingsView: View {
                     .fixedSize()
                 }
             }
-
-            importDataSection
 
             SettingsCard(header: "Tab Management") {
                 SettingsRow(
@@ -152,6 +133,8 @@ struct GeneralSettingsView: View {
 
             AgentSettingsView()
 
+            importDataSection
+
             SettingsCard(header: "Updates", showDivider: false) {
                 SettingsToggleRow(
                     title: "Auto-check for updates",
@@ -188,12 +171,6 @@ struct GeneralSettingsView: View {
                 }
             }
         }
-        .sheet(isPresented: $isShowingImportSheet) {
-            BrowserImportSheet(preferredContainerID: preferredImportContainerID)
-                .environmentObject(toastManager)
-                .environment(\.locale, localizationManager.locale)
-                .withTheme()
-        }
         .onAppear {
             consumePendingImportRequestIfNeeded()
         }
@@ -204,14 +181,21 @@ struct GeneralSettingsView: View {
         }
     }
 
+    private func presentBrowserImportDialog(preferredContainerID: UUID? = nil) {
+        dialogManager.show { id in
+            BrowserImportSheet(
+                preferredContainerID: preferredContainerID,
+                onDismiss: { dialogManager.dismiss(id: id) }
+            )
+            .environmentObject(toastManager)
+        }
+    }
+
     private var importDataSection: some View {
-        SettingsCard(
-            header: "Import Data",
-            description: "Import bookmarks, history, Spaces, or saved passwords from other browsers."
-        ) {
+        SettingsCard(header: "Import Data") {
             SettingsRow(
-                title: "Bookmarks & History",
-                subtitle: "Import from Arc, Chrome, Safari, Firefox, or an HTML bookmarks file."
+                title: "Import Browser Data",
+                subtitle: "Import bookmarks, history, Spaces, or saved passwords from other browsers."
             ) {
                 LinoButton(
                     label: "Import...",
@@ -219,60 +203,7 @@ struct GeneralSettingsView: View {
                     size: .sm,
                     leadingIcon: "square.and.arrow.down"
                 ) {
-                    preferredImportContainerID = nil
-                    isShowingImportSheet = true
-                }
-            }
-
-            SettingsRow(
-                title: "Passwords",
-                subtitle: "Import saved logins from Chrome, Safari, Bitwarden, or 1Password CSV."
-            ) {
-                HStack(spacing: 8) {
-                    if containers.count > 1, let target = effectivePasswordImportContainer {
-                        Menu {
-                            ForEach(containers) { container in
-                                Button {
-                                    selectedPasswordImportContainerID = container.id
-                                } label: {
-                                    if container.id == target.id {
-                                        Label("\(container.emoji) \(container.name)", systemImage: "checkmark")
-                                    } else {
-                                        Text("\(container.emoji) \(container.name)")
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("\(target.emoji) \(target.name)")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(theme.foreground)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(theme.mutedForeground)
-                            }
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(theme.mutedBackground.opacity(0.8))
-                            )
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    }
-
-                    LinoButton(
-                        label: "Import CSV...",
-                        variant: .secondary,
-                        size: .sm,
-                        leadingIcon: "key.horizontal"
-                    ) {
-                        importPasswordsCSV()
-                    }
+                    presentBrowserImportDialog()
                 }
             }
         }
@@ -280,17 +211,10 @@ struct GeneralSettingsView: View {
 
     private func consumePendingImportRequestIfNeeded() {
         guard navigationState.shouldPresentBrowserImportSheet else { return }
-        preferredImportContainerID = navigationState.preferredImportContainerID
+        let targetID = navigationState.preferredImportContainerID
         navigationState.shouldPresentBrowserImportSheet = false
         navigationState.preferredImportContainerID = nil
-        isShowingImportSheet = true
-    }
-
-    private func importPasswordsCSV() {
-        PasswordCSVTransferHelper.importCSVWithToast(
-            into: effectivePasswordImportContainer?.id,
-            toastManager: toastManager
-        )
+        presentBrowserImportDialog(preferredContainerID: targetID)
     }
 
     private var heroSection: some View {

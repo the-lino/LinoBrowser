@@ -4,6 +4,7 @@ import SwiftUI
 
 struct BrowserImportSheet: View {
     let preferredContainerID: UUID?
+    let onDismiss: (() -> Void)?
 
     @Query private var rawContainers: [TabContainer]
     @Environment(\.modelContext) private var modelContext
@@ -24,8 +25,9 @@ struct BrowserImportSheet: View {
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
-    init(preferredContainerID: UUID? = nil) {
+    init(preferredContainerID: UUID? = nil, onDismiss: (() -> Void)? = nil) {
         self.preferredContainerID = preferredContainerID
+        self.onDismiss = onDismiss
     }
 
     private var containers: [TabContainer] {
@@ -51,26 +53,25 @@ struct BrowserImportSheet: View {
         !selectedSources.isEmpty && !isDetecting && !isImporting
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.string("Import Browser Data"))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                Text(L10n.string("Bring bookmarks, history, and Spaces from other browsers into Lino"))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.mutedForeground)
-            }
-
-            browsersSection
-            destinationSection
-            fileImportSection
-            feedbackSection
-            footerSection
+    private func closeDialog() {
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
         }
-        .padding(22)
-        .frame(width: 540)
-        .background(theme.background)
+    }
+
+    var body: some View {
+        LinoDialogCard(width: 490, padding: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                headerSection
+                browsersSection
+                destinationSection
+                fileImportSection
+                feedbackSection
+                footerSection
+            }
+        }
         .onAppear {
             if let preferredContainerID, containers.contains(where: { $0.id == preferredContainerID }) {
                 destinationOption = .existingSpace
@@ -82,11 +83,28 @@ struct BrowserImportSheet: View {
         }
     }
 
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LinoIcons(icon: .downloadBox, size: .custom(42), color: theme.mutedForeground)
+                .padding(.bottom, 14)
+
+            Text(L10n.string("Import Browser Data"))
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(theme.foreground)
+
+            Text(L10n.string("Bring bookmarks, history, and Spaces from other browsers into Lino"))
+                .font(.system(size: 13))
+                .foregroundStyle(theme.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+    }
+
     private var browsersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L10n.string("Installed Browsers"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(theme.mutedForeground)
                 Spacer()
                 if isDetecting {
@@ -119,133 +137,129 @@ struct BrowserImportSheet: View {
 
     private var destinationSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.string("Import destination"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.mutedForeground)
+            HStack(spacing: 8) {
+                Text(L10n.string("Import destination"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.foreground)
 
-            destinationPicker
+                Spacer()
+
+                if destinationOption == .existingSpace, let target = selectedExistingContainer {
+                    existingSpaceMenu(target: target)
+                }
+
+                destinationMenu
+            }
 
             if destinationOption == .mergedNewSpace {
-                HStack(spacing: 8) {
-                    Text(L10n.string("Space name"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.mutedForeground)
-                    LinoInput(text: $mergedSpaceName, placeholder: L10n.string("Imported"), size: .sm, height: 30)
-                }
-            } else if destinationOption == .existingSpace, let target = selectedExistingContainer {
-                existingSpaceRow(target: target)
+                LinoInput(text: $mergedSpaceName, placeholder: L10n.string("Space name"), size: .sm, height: 30)
             }
         }
     }
 
-    private var destinationPicker: some View {
-        HStack(spacing: 2) {
+    private var destinationMenu: some View {
+        Menu {
             ForEach(ImportDestinationOption.allCases) { option in
-                let isSelected = destinationOption == option
-                let isOptionDisabled = option == .existingSpace && containers.isEmpty
                 Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        destinationOption = option
-                    }
+                    destinationOption = option
                 } label: {
-                    Text(L10n.string(option.titleKey))
-                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(
-                            isOptionDisabled
-                                ? theme.mutedForeground.opacity(0.45)
-                                : (isSelected ? theme.foreground : theme.mutedForeground)
-                        )
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? theme.background : .clear)
-                                .shadow(color: isSelected ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 0.5)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(isSelected ? theme.foreground.opacity(0.08) : .clear, lineWidth: 0.5)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    if destinationOption == option {
+                        Label(L10n.string(option.titleKey), systemImage: "checkmark")
+                    } else {
+                        Text(L10n.string(option.titleKey))
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(isOptionDisabled || isImporting)
+                .disabled(option == .existingSpace && containers.isEmpty)
             }
+        } label: {
+            HStack(spacing: 6) {
+                Text(L10n.string(destinationOption.titleKey))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(theme.mutedForeground)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground)
+            )
+            .overlay(
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(theme.border, lineWidth: 0.5)
+            )
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(theme.mutedBackground.opacity(0.75)))
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(isImporting)
     }
 
-    private func existingSpaceRow(target: TabContainer) -> some View {
-        HStack(spacing: 8) {
-            Text(L10n.string("Target Space"))
-                .font(.system(size: 12))
-                .foregroundStyle(theme.mutedForeground)
-            Spacer()
-            Menu {
-                ForEach(containers) { container in
-                    Button {
-                        selectedExistingContainerID = container.id
-                    } label: {
-                        if container.id == target.id {
-                            Label("\(container.emoji) \(container.name)", systemImage: "checkmark")
-                        } else {
-                            Text("\(container.emoji) \(container.name)")
-                        }
+    private func existingSpaceMenu(target: TabContainer) -> some View {
+        Menu {
+            ForEach(containers) { container in
+                Button {
+                    selectedExistingContainerID = container.id
+                } label: {
+                    if container.id == target.id {
+                        Label("\(container.emoji) \(container.name)", systemImage: "checkmark")
+                    } else {
+                        Text("\(container.emoji) \(container.name)")
                     }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("\(target.emoji) \(target.name)")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(theme.mutedForeground)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.mutedBackground.opacity(0.8))
-                )
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .disabled(isImporting)
+        } label: {
+            HStack(spacing: 6) {
+                Text("\(target.emoji) \(target.name)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(theme.mutedForeground)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.mutedBackground)
+            )
+            .overlay(
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(theme.border, lineWidth: 0.5)
+            )
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(isImporting)
     }
 
     private var fileImportSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle().fill(theme.foreground.opacity(0.08)).frame(height: 1)
-            HStack(spacing: 8) {
-                Text(L10n.string("Or import from file"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.mutedForeground)
-                Spacer()
-                LinoButton(
-                    label: "HTML Bookmarks...",
-                    variant: .secondary,
-                    size: .sm,
-                    isDisabled: isImporting,
-                    leadingIcon: "doc.text",
-                    height: 28,
-                    action: importHTMLFile
-                )
-                LinoButton(
-                    label: "Passwords (CSV)...",
-                    variant: .secondary,
-                    size: .sm,
-                    isDisabled: isImporting,
-                    leadingIcon: "key.horizontal",
-                    height: 28,
-                    action: importPasswordsCSV
-                )
-            }
+        HStack(spacing: 8) {
+            Text(L10n.string("Import from file"))
+                .font(.system(size: 13))
+                .foregroundStyle(theme.foreground)
+            Spacer()
+            LinoButton(
+                label: "HTML Bookmarks",
+                variant: .secondary,
+                size: .sm,
+                isDisabled: isImporting,
+                leadingIcon: "doc.text",
+                action: importHTMLFile
+            )
+            LinoButton(
+                label: "Passwords CSV",
+                variant: .secondary,
+                size: .sm,
+                isDisabled: isImporting,
+                leadingIcon: "key.horizontal",
+                action: importPasswordsCSV
+            )
         }
     }
 
@@ -280,21 +294,19 @@ struct BrowserImportSheet: View {
             LinoButton(
                 label: statusBanner != nil ? "Done" : "Cancel",
                 variant: .secondary,
-                size: .sm,
                 isDisabled: isImporting,
-                keyboardShortcut: "esc"
-            ) {
-                dismiss()
-            }
+                keyboardShortcut: "esc",
+                action: closeDialog
+            )
             Spacer()
             LinoButton(
                 label: "Import Selected",
-                variant: .default,
-                size: .sm,
                 isDisabled: !canImportSelectedBrowsers,
+                keyboardShortcut: "return",
                 action: importSelectedBrowsers
             )
         }
+        .padding(.top, 4)
     }
 
     private func scanBrowsers() {
@@ -310,7 +322,7 @@ struct BrowserImportSheet: View {
                 isDetecting = false
                 if selectedSources.isEmpty {
                     for source in ImportBrowserSource.allCases {
-                        if case let .available(bookmarks, history, _) = results[source], bookmarks > 0 || history > 0 {
+                        if case let .available(bookmarks, history, _, _) = results[source], bookmarks > 0 || history > 0 {
                             selectedSources.insert(source)
                         }
                     }
@@ -347,6 +359,7 @@ struct BrowserImportSheet: View {
                 detectionStatuses[.safari] = .available(
                     bookmarks: payload.bookmarkCount,
                     history: payload.historyCount,
+                    historyIsCapped: payload.historyIsCapped,
                     spaceCount: nil
                 )
                 selectedSources.insert(.safari)
@@ -526,20 +539,6 @@ private struct BrowserImportSourceCard: View {
 
     @Environment(\.theme) private var theme
 
-    private var statusText: String {
-        switch status {
-        case let .available(bookmarks, history, _):
-            if bookmarks > 0, history > 0 {
-                return L10n.format("%lld bookmarks · %lld history", bookmarks, history)
-            }
-            if history > 0 { return L10n.format("%lld history found", history) }
-            return L10n.format("%lld bookmarks found", bookmarks)
-        case .needsPermission: return L10n.string("Authorize")
-        case .notInstalled: return L10n.string("Not detected")
-        case .empty: return L10n.string("No data found")
-        }
-    }
-
     var body: some View {
         let isActive = status.isImportable || needsAuth
         Button(action: action) {
@@ -549,14 +548,14 @@ private struct BrowserImportSourceCard: View {
                     size: 20,
                     fallbackForeground: status.isImportable ? theme.foreground : theme.mutedForeground
                 )
-                .opacity(isActive ? 1.0 : 0.5)
+                .opacity(isActive ? 1.0 : 0.45)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(source.displayName)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isActive ? theme.foreground : theme.mutedForeground)
                         .lineLimit(1)
-                    Text(statusText)
+                    Text(status.formattedSummary)
                         .font(.system(size: 11))
                         .foregroundStyle(needsAuth ? theme.accent : theme.mutedForeground)
                         .lineLimit(1)
@@ -575,11 +574,11 @@ private struct BrowserImportSourceCard: View {
             .frame(height: 52)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? theme.mutedBackground.opacity(0.9) : theme.mutedBackground.opacity(0.45))
+                    .fill(isSelected ? theme.popoverBackground : theme.mutedBackground)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isSelected ? theme.accent : theme.border.opacity(0.7), lineWidth: isSelected ? 1.5 : 0.75)
+                    .stroke(isSelected ? theme.accent : theme.border, lineWidth: isSelected ? 1.25 : 0.5)
             )
             .opacity(isActive ? 1.0 : 0.55)
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

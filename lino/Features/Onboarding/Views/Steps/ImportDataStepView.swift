@@ -93,7 +93,7 @@ struct ImportDataStepView: View {
                     Text(source.shortName)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isEnabled || needsSafariAuth ? colors.textPrimary : colors.textMuted)
-                    Text(chipStatus(status))
+                    Text(status.formattedSummary)
                         .font(.system(size: 10.5))
                         .foregroundStyle(needsSafariAuth ? theme.accent : colors.textMuted)
                         .lineLimit(1)
@@ -164,24 +164,5 @@ struct ImportDataStepView: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
-    }
-
-    private func chipStatus(_ status: BrowserDetectionStatus) -> String {
-        switch status {
-        case .available(let bookmarks, let history, _):
-            if bookmarks > 0, history > 0 {
-                return L10n.format("%lld bookmarks · %lld history", bookmarks, history)
-            }
-            if history > 0 {
-                return L10n.format("%lld history found", history)
-            }
-            return L10n.format("%lld bookmarks found", bookmarks)
-        case .needsPermission:
-            return L10n.string("Authorize")
-        case .notInstalled:
-            return L10n.string("Not detected")
-        case .empty:
-            return L10n.string("No data found")
-        }
     }
 }

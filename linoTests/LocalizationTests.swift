@@ -32,5 +32,6 @@ struct LocalizationTests {
         #expect(L10n.string("Bookmarks & History", locale: zhHans) == "书签与历史记录")
         #expect(L10n.string("Import CSV", locale: zhHans) == "导入 CSV")
         #expect(L10n.string("Import from Browser...", locale: zhHans) == "从其他浏览器导入...")
+        #expect(L10n.format("%lld+ history found", locale: zhHans, 5000) == "发现 5,000+ 条历史")
     }
 }

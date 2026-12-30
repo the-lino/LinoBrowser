@@ -436,4 +436,76 @@ struct BrowserImporterTests {
         #expect(nav.shouldPresentBrowserImportSheet == true)
         #expect(nav.preferredImportContainerID == targetSpaceID)
     }
+
+    @Test func loadsChromeAccountBookmarksAlongsideLocalBookmarksAndTracksHistoryCap() throws {
+        let tempHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-chrome-home-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let profileDir = tempHome
+            .appendingPathComponent("Library/Application Support/Google/Chrome/Default", isDirectory: true)
+        try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
+
+        let localBookmarks = """
+        {
+          "roots": {
+            "bookmark_bar": {
+              "type": "folder",
+              "children": [
+                { "type": "url", "name": "Local One", "url": "https://local.example.com" },
+                { "type": "url", "name": "Shared", "url": "https://shared.example.com" }
+              ]
+            }
+          }
+        }
+        """
+        let accountBookmarks = """
+        {
+          "roots": {
+            "bookmark_bar": {
+              "type": "folder",
+              "children": [
+                { "type": "url", "name": "Shared Dup", "url": "https://shared.example.com" },
+                { "type": "url", "name": "Account Cloud", "url": "https://account.example.com" }
+              ]
+            }
+          }
+        }
+        """
+        try localBookmarks.write(
+            to: profileDir.appendingPathComponent("Bookmarks"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try accountBookmarks.write(
+            to: profileDir.appendingPathComponent("AccountBookmarks"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let service = BrowserImporterService(homeDirectory: tempHome)
+        let payload = try service.loadPayload(for: .chrome)
+        let urls = payload.spaces.flatMap(\.items).map(\.url.absoluteString)
+        #expect(urls == [
+            "https://local.example.com",
+            "https://shared.example.com",
+            "https://account.example.com"
+        ])
+
+        let sampleHistory = (0 ..< 5).map { idx in
+            ImportedHistoryItem(
+                title: "Page \(idx)",
+                url: URL(string: "https://example.com/\(idx)")!,
+                visitCount: 1,
+                lastAccessedAt: Date()
+            )
+        }
+        let uncapped = BrowserImporterService.capHistory(sampleHistory, maxCount: 5)
+        #expect(uncapped.items.count == 5)
+        #expect(uncapped.isCapped == false)
+
+        let capped = BrowserImporterService.capHistory(sampleHistory, maxCount: 4)
+        #expect(capped.items.count == 4)
+        #expect(capped.isCapped == true)
+    }
 }
