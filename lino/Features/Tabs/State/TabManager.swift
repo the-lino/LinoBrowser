@@ -159,6 +159,8 @@ class TabManager: ObservableObject {
         }
     }
     @Published private(set) var popupTabChangeVersion: UInt64 = 0
+    @Published private(set) var splitLayoutVersion: UInt64 = 0
+    let splitViewStore: SplitViewStore
     let modelContainer: ModelContainer
     let modelContext: ModelContext
     let mediaController: MediaController
@@ -245,6 +247,7 @@ class TabManager: ObservableObject {
         tabSearchingService: TabSearchingProviding = TabSearchingService(),
         startBackgroundMaintenance: Bool = true,
         isPrivateWindow: Bool = false,
+        splitViewStore: SplitViewStore? = nil,
         persistentModelContainerProvider: @escaping () -> ModelContainer? = { nil }
     ) {
         self.modelContainer = modelContainer
@@ -252,6 +255,8 @@ class TabManager: ObservableObject {
         self.mediaController = mediaController
         self.tabSearchingService = tabSearchingService
         self.isPrivateWindow = isPrivateWindow
+        let isInMemoryStore = modelContainer.configurations.allSatisfy(\.isStoredInMemoryOnly)
+        self.splitViewStore = splitViewStore ?? ((isPrivateWindow || isInMemoryStore) ? SplitViewStore.ephemeral() : SplitViewStore.shared)
         self.persistentModelContainerProvider = persistentModelContainerProvider
 
         initializeActiveContainerAndTab()
@@ -299,6 +304,276 @@ class TabManager: ObservableObject {
         return false
     }
 
+    // MARK: - Split View API
+
+    /// Active split group containing the focused `activeTab` (only when >= 2 live tabs resolve in the same Space).
+    var activeSplitGroup: SplitViewGroup? {
+        guard let activeTab else { return nil }
+        return resolvedSplitGroup(containing: activeTab)?.group
+    }
+
+    /// All currently visible tabs in pane order (1 tab normally, 2 tabs when in Split View).
+    var visibleTabs: [Tab] {
+        guard let activeTab else { return [] }
+        if let resolved = resolvedSplitGroup(containing: activeTab) {
+            return resolved.tabs
+        }
+        return [activeTab]
+    }
+
+    var visibleTabIDs: Set<UUID> {
+        Set(visibleTabs.map(\.id))
+    }
+
+    func splitGroup(containing tab: Tab) -> SplitViewGroup? {
+        resolvedSplitGroup(containing: tab)?.group
+    }
+
+    func isTabInSplitView(_ tab: Tab) -> Bool {
+        splitGroup(containing: tab) != nil
+    }
+
+    private func resolvedSplitGroup(containing tab: Tab) -> (group: SplitViewGroup, tabs: [Tab])? {
+        let spaceID = tab.container.id
+        guard let group = splitViewStore.group(containing: tab.id, in: spaceID) else {
+            return nil
+        }
+        let tabsByID = Dictionary(uniqueKeysWithValues: tab.container.tabs.map { ($0.id, $0) })
+        let resolved = group.tabIDs.compactMap { tabsByID[$0] }
+        guard resolved.count >= 2 else { return nil }
+        return (group, resolved)
+    }
+
+    private func visibleWebContentProcessIDs(using pidProvider: (Tab) -> pid_t? = { $0.browserPage?.webContentProcessID }) -> Set<pid_t> {
+        var pids: Set<pid_t> = []
+        for tab in visibleTabs {
+            if let pid = pidProvider(tab), pid > 0 {
+                pids.insert(pid)
+            }
+        }
+        return pids
+    }
+
+    private func ensureVisibleSplitPanesReady(for tabs: [Tab], now: Date) {
+        for tab in tabs {
+            tab.lastAccessedAt = now
+            if !suppressesWebViewCreation {
+                if !tab.isWebViewReady {
+                    tab.isAgentLiteMode = false
+                    tab.restoreTransientState(
+                        historyManager: tab.historyManager ?? resolvedHistoryManager(),
+                        downloadManager: tab.downloadManager ?? resolvedDownloadManager(),
+                        tabManager: self,
+                        isPrivate: tab.isPrivate
+                    )
+                } else if tab.isAgentLiteMode {
+                    tab.isAgentLiteMode = false
+                    if let page = tab.browserPage {
+                        page.resumePageIfNeeded()
+                        Task { @MainActor in
+                            await page.setLiteResourceBlocking(false)
+                            page.reload()
+                        }
+                    }
+                } else {
+                    tab.browserPage?.resumePageIfNeeded()
+                }
+                tab.browserPage?.setHidden(false)
+                if !tab.colorUpdated {
+                    tab.updateHeaderColor()
+                }
+            }
+        }
+    }
+
+    /// Pairs two tabs in the exact same Space into a Split View group.
+    @discardableResult
+    func splitTab(
+        _ primaryTab: Tab,
+        with secondaryTab: Tab,
+        axis: SplitViewAxis = .horizontal,
+        insertFirst: Bool = false,
+        focusSecondary: Bool = true
+    ) -> SplitViewGroup? {
+        guard primaryTab.id != secondaryTab.id else { return nil }
+        guard primaryTab.container.id == secondaryTab.container.id else { return nil }
+
+        let previousVisible = visibleTabs
+        let spaceID = primaryTab.container.id
+        let targetFocusTab = focusSecondary ? secondaryTab : primaryTab
+
+        guard let result = splitViewStore.createOrUpdateSplit(
+            anchorTabID: primaryTab.id,
+            newTabID: secondaryTab.id,
+            in: spaceID,
+            axis: axis,
+            insertFirst: insertFirst,
+            focusedTabID: targetFocusTab.id
+        ) else {
+            return nil
+        }
+
+        let now = Date()
+        let nextVisible = [primaryTab, secondaryTab]
+        let nextVisibleIDs = Set(nextVisible.map(\.id))
+
+        for prev in previousVisible where !nextVisibleIDs.contains(prev.id) {
+            if !prev.isPlayingMedia, !hasActivePopupTab(for: prev.id) {
+                prev.browserPage?.setHidden(true)
+            }
+            prev.lastAccessedAt = now
+        }
+
+        if activeContainer?.id != primaryTab.container.id {
+            activeContainer = primaryTab.container
+            primaryTab.container.lastAccessedAt = now
+        }
+
+        if activeTab?.id != targetFocusTab.id {
+            activeTab?.maybeIsActive = false
+            activeTab = targetFocusTab
+            activeTab?.maybeIsActive = true
+        } else {
+            activeTab?.maybeIsActive = true
+        }
+
+        ensureVisibleSplitPanesReady(for: nextVisible, now: now)
+        splitLayoutVersion &+= 1
+        scheduleDeferredSave()
+        return result.group
+    }
+
+    /// Opens a new tab for `url` in `anchorTab`'s Space and pairs it in Split View.
+    @discardableResult
+    func openURLInSplitView(
+        _ url: URL,
+        alongside anchorTab: Tab,
+        axis: SplitViewAxis = .horizontal,
+        insertFirst: Bool = false,
+        historyManager: HistoryManager? = nil,
+        downloadManager: DownloadManager? = nil,
+        focusNewPane: Bool = true
+    ) -> Tab? {
+        let container = anchorTab.container
+        let resolvedHistory = historyManager ?? anchorTab.historyManager ?? resolvedHistoryManager()
+        let resolvedDownload = downloadManager ?? anchorTab.downloadManager ?? resolvedDownloadManager()
+        let envSettings = SettingsStore.shared.environmentSettings(for: container.id)
+        let effectivePrivate = isPrivateWindow || anchorTab.isPrivate || container.isEphemeral || envSettings.isEphemeral
+
+        let host = url.host
+        let faviconURL = host.flatMap { FaviconService.shared.faviconURL(for: $0) }
+        let cleanTitle: String = {
+            if let host, !host.isEmpty {
+                return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            }
+            if url.isFileURL {
+                return url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
+            }
+            return url.absoluteString
+        }()
+
+        let newTab = Tab(
+            url: url,
+            title: cleanTitle,
+            favicon: faviconURL,
+            container: container,
+            type: .normal,
+            isPlayingMedia: false,
+            order: nextTabOrder(in: container),
+            historyManager: resolvedHistory,
+            downloadManager: resolvedDownload,
+            tabManager: self,
+            isPrivate: effectivePrivate
+        )
+        if !effectivePrivate {
+            newTab.faviconLocalFile = FaviconService.shared.cachedFaviconFileURL(for: url)
+        }
+        modelContext.insert(newTab)
+        container.tabs.append(newTab)
+        container.lastAccessedAt = Date()
+
+        _ = splitTab(
+            anchorTab,
+            with: newTab,
+            axis: axis,
+            insertFirst: insertFirst,
+            focusSecondary: focusNewPane
+        )
+        if !suppressesWebViewCreation {
+            enforceLiveWebViewBudget()
+        }
+        return newTab
+    }
+
+    func focusAdjacentSplitPane() {
+        guard let activeTab,
+              let resolved = resolvedSplitGroup(containing: activeTab),
+              let nextID = resolved.group.adjacentTabID(from: activeTab.id),
+              let nextTab = resolved.tabs.first(where: { $0.id == nextID })
+        else { return }
+        activateTab(nextTab)
+    }
+
+    func swapActiveSplitPanes() {
+        guard let activeTab, let group = activeSplitGroup else { return }
+        guard splitViewStore.swapPanes(in: group.id, spaceID: activeTab.container.id) != nil else { return }
+        splitLayoutVersion &+= 1
+    }
+
+    func swapSplitPanes(containing tab: Tab) {
+        guard let group = splitGroup(containing: tab) else { return }
+        guard splitViewStore.swapPanes(in: group.id, spaceID: tab.container.id) != nil else { return }
+        if activeTab.map({ group.contains($0.id) }) == true {
+            splitLayoutVersion &+= 1
+        }
+    }
+
+    func toggleActiveSplitAxis() {
+        guard let activeTab, let group = activeSplitGroup else { return }
+        guard splitViewStore.toggleAxis(in: group.id, spaceID: activeTab.container.id) != nil else { return }
+        splitLayoutVersion &+= 1
+    }
+
+    func toggleSplitAxis(containing tab: Tab) {
+        guard let group = splitGroup(containing: tab) else { return }
+        guard splitViewStore.toggleAxis(in: group.id, spaceID: tab.container.id) != nil else { return }
+        if activeTab.map({ group.contains($0.id) }) == true {
+            splitLayoutVersion &+= 1
+        }
+    }
+
+    func updateActiveSplitRatio(_ primaryRatio: CGFloat, persist: Bool) {
+        guard let activeTab, let group = activeSplitGroup else { return }
+        splitViewStore.updateRatios(
+            [primaryRatio, 1.0 - primaryRatio],
+            for: group.id,
+            spaceID: activeTab.container.id,
+            persist: persist
+        )
+    }
+
+    func unsplitActiveTab() {
+        guard let activeTab else { return }
+        unsplitTab(activeTab)
+    }
+
+    func unsplitTab(_ tab: Tab) {
+        let spaceID = tab.container.id
+        let previousVisible = visibleTabs
+        guard let removedGroup = splitViewStore.unsplit(tabID: tab.id, in: spaceID) else { return }
+
+        let wasAffectingActive = activeTab.map { removedGroup.contains($0.id) } ?? false
+        if wasAffectingActive {
+            let activeID = activeTab?.id
+            for prev in previousVisible where prev.id != activeID {
+                if !prev.isPlayingMedia, !hasActivePopupTab(for: prev.id) {
+                    prev.browserPage?.setHidden(true)
+                }
+            }
+            splitLayoutVersion &+= 1
+        }
+    }
+
     private func nextTabOrder(in container: TabContainer) -> Int {
         (container.tabs.map(\.order).max() ?? 0) + 1
     }
@@ -325,6 +600,13 @@ class TabManager: ObservableObject {
 
     func moveTabToContainer(_ tab: Tab, toContainer: TabContainer) {
         let oldContainerID = tab.container.id
+        if oldContainerID != toContainer.id {
+            if let removed = splitViewStore.removeTab(tab.id, in: oldContainerID),
+               activeTab.map({ removed.contains($0.id) }) == true
+            {
+                splitLayoutVersion &+= 1
+            }
+        }
         if !isPrivateWindow, tab.type == .pinned, oldContainerID != toContainer.id {
             PinnedFolderStore.shared.moveTab(tab.id, to: nil, in: oldContainerID)
         }
@@ -344,6 +626,12 @@ class TabManager: ObservableObject {
             UserscriptStore.shared.migrateLegacySpaceEnablementIfNeeded(
                 knownSpaceIDs: Set(containers.map(\.id))
             )
+            for container in containers {
+                splitViewStore.pruneMissingTabs(
+                    validTabIDs: Set(container.tabs.map(\.id)),
+                    in: container.id
+                )
+            }
         }
 
         // Get the last accessed container
@@ -595,6 +883,7 @@ class TabManager: ObservableObject {
             SettingsStore.shared.removeContainerSettings(for: containerId)
             UserscriptStore.shared.purgeSpace(containerId)
             PinnedFolderStore.shared.removeSpaceData(for: containerId)
+            splitViewStore.removeSpace(containerId)
             WebExtensionStore.shared.purgeSpace(containerId)
             if #available(macOS 15.4, *) {
                 WebExtensionManager.shared.purgeSpace(containerId)
@@ -612,8 +901,10 @@ class TabManager: ObservableObject {
         }
 
         let now = Date()
-        let previousTab = activeTab
-        previousTab?.lastAccessedAt = now
+        let previousVisibleTabs = visibleTabs
+        for prev in previousVisibleTabs {
+            prev.lastAccessedAt = now
+        }
         activeContainer = container
         container.lastAccessedAt = now
 
@@ -624,18 +915,16 @@ class TabManager: ObservableObject {
            }),
            lastAccessedTab.isWebViewReady
         {
-            if previousTab?.id != lastAccessedTab.id, previousTab?.isPlayingMedia == false {
-                previousTab?.browserPage?.setHidden(true)
+            for prev in previousVisibleTabs where prev.id != lastAccessedTab.id && !prev.isPlayingMedia {
+                prev.browserPage?.setHidden(true)
             }
             activeTab?.maybeIsActive = false
             activeTab = lastAccessedTab
             activeTab?.maybeIsActive = true
-            lastAccessedTab.browserPage?.resumePageIfNeeded()
-            lastAccessedTab.browserPage?.setHidden(false)
-            lastAccessedTab.lastAccessedAt = now
+            ensureVisibleSplitPanesReady(for: visibleTabs, now: now)
         } else {
-            if previousTab?.isPlayingMedia == false {
-                previousTab?.browserPage?.setHidden(true)
+            for prev in previousVisibleTabs where !prev.isPlayingMedia {
+                prev.browserPage?.setHidden(true)
             }
             activeTab?.maybeIsActive = false
             activeTab = nil
@@ -932,19 +1221,23 @@ class TabManager: ObservableObject {
 
     /// Background opener WebViews that must stay attached in-window so OAuth/SSO popups
     /// can finish `window.opener.postMessage` / `popup.closed` handshakes without suspension.
-    func activeOpenerContentViews(excluding activeTabID: UUID?) -> [NSView] {
+    func activeOpenerContentViews(excluding excludedTabIDs: Set<UUID>) -> [NSView] {
         let allContainers = cachedContainers ?? fetchContainers()
         let openerIDs = activeOpenerTabIDs(in: allContainers)
         guard !openerIDs.isEmpty else { return [] }
         var views: [NSView] = []
         for container in allContainers {
-            for tab in container.tabs where openerIDs.contains(tab.id) && tab.id != activeTabID && tab.isWebViewReady {
+            for tab in container.tabs where openerIDs.contains(tab.id) && !excludedTabIDs.contains(tab.id) && tab.isWebViewReady {
                 if let view = tab.browserPage?.contentView {
                     views.append(view)
                 }
             }
         }
         return views
+    }
+
+    func activeOpenerContentViews(excluding activeTabID: UUID?) -> [NSView] {
+        activeOpenerContentViews(excluding: activeTabID.map { [$0] } ?? [])
     }
 
     func reorderTabs(from: Tab, toTab: Tab) {
@@ -961,12 +1254,26 @@ class TabManager: ObservableObject {
     }
 
     func closeTab(tab: Tab, shouldTrackForRestore: Bool = true) {
-        // If the closed tab was active, select another tab
+        let priorSplitGroup = splitViewStore.group(containing: tab.id, in: tab.container.id)
+        let splitSiblingTab: Tab? = priorSplitGroup
+            .flatMap { $0.otherTabID(from: tab.id) }
+            .flatMap { siblingID in tab.container.tabs.first(where: { $0.id == siblingID }) }
+        let affectedActiveSplit = priorSplitGroup.map { group in
+            activeTab.map { group.contains($0.id) } ?? false
+        } ?? false
+
+        if priorSplitGroup != nil {
+            splitViewStore.removeTab(tab.id, in: tab.container.id)
+        }
+
+        // If the closed tab was active, prefer its remaining split sibling before falling back.
         if self.activeTab?.id == tab.id {
-            if let opener = tab.openerTab,
-               opener.id != tab.id,
-               tab.container.tabs.contains(where: { $0.id == opener.id }),
-               opener.isWebViewReady
+            if let splitSiblingTab {
+                self.activateTab(splitSiblingTab)
+            } else if let opener = tab.openerTab,
+                      opener.id != tab.id,
+                      tab.container.tabs.contains(where: { $0.id == opener.id }),
+                      opener.isWebViewReady
             {
                 self.activateTab(opener)
             } else {
@@ -985,6 +1292,9 @@ class TabManager: ObservableObject {
                     self.activeTab = nil
                 }
             }
+        } else if affectedActiveSplit {
+            // Closing the unfocused visible sibling in the active Split View collapses back to single pane.
+            splitLayoutVersion &+= 1
         }
         if let nextActive = activeTab, !nextActive.isWebViewReady,
            let historyManager = tab.historyManager ?? defaultHistoryManager,
@@ -1087,21 +1397,31 @@ class TabManager: ObservableObject {
         let signpost = PerformanceSignposts.signposter.beginInterval("TabSwitch")
         defer { PerformanceSignposts.signposter.endInterval("TabSwitch", signpost) }
 
-        let previousTab = activeTab
-        if let previousTab,
-           !previousTab.isPlayingMedia,
-           tab.openerTab?.id != previousTab.id,
-           !hasActivePopupTab(for: previousTab.id)
-        {
-            previousTab.browserPage?.setHidden(true)
+        let previousVisibleTabs = visibleTabs
+        let targetResolvedGroup = resolvedSplitGroup(containing: tab)
+        let nextVisibleTabs = targetResolvedGroup?.tabs ?? [tab]
+        let nextVisibleIDs = Set(nextVisibleTabs.map(\.id))
+
+        for previousTab in previousVisibleTabs where !nextVisibleIDs.contains(previousTab.id) {
+            if !previousTab.isPlayingMedia,
+               tab.openerTab?.id != previousTab.id,
+               !hasActivePopupTab(for: previousTab.id)
+            {
+                previousTab.browserPage?.setHidden(true)
+            }
         }
 
         let now = Date()
-        previousTab?.lastAccessedAt = now
+        for previousTab in previousVisibleTabs where !nextVisibleIDs.contains(previousTab.id) {
+            previousTab.lastAccessedAt = now
+        }
         // Activate the tab
         activeTab?.maybeIsActive = false
         activeTab = tab
         activeTab?.maybeIsActive = true
+        if let group = targetResolvedGroup?.group {
+            splitViewStore.setLastFocusedTab(tab.id, in: group.id, spaceID: tab.container.id)
+        }
         if #available(macOS 15.4, *) {
             WebExtensionManager.shared.activateTab(
                 tabID: tab.id,
@@ -1109,58 +1429,35 @@ class TabManager: ObservableObject {
                 isPrivate: tab.isPrivate
             )
         }
-        tab.lastAccessedAt = now
         if activeContainer?.id != tab.container.id {
             activeContainer = tab.container
             tab.container.lastAccessedAt = now
         }
 
-        // Lazy load WebView if not ready
+        ensureVisibleSplitPanesReady(for: nextVisibleTabs, now: now)
         if !suppressesWebViewCreation {
-            if !tab.isWebViewReady {
-                tab.isAgentLiteMode = false
-                tab.restoreTransientState(
-                    historyManager: tab.historyManager ?? resolvedHistoryManager(),
-                    downloadManager: tab.downloadManager ?? resolvedDownloadManager(),
-                    tabManager: self,
-                    isPrivate: tab.isPrivate
-                )
-            } else if tab.isAgentLiteMode {
-                // Auto-upgrade smart lite Agent tab to full rendering when the user views it
-                tab.isAgentLiteMode = false
-                if let page = tab.browserPage {
-                    page.resumePageIfNeeded()
-                    Task { @MainActor in
-                        await page.setLiteResourceBlocking(false)
-                        page.reload()
-                    }
-                }
-            } else {
-                tab.browserPage?.resumePageIfNeeded()
-            }
-            tab.browserPage?.setHidden(false)
-            if !tab.colorUpdated {
-                tab.updateHeaderColor()
-            }
-            schedulePostSwitchMaintenance(previousTab: previousTab)
+            let backgroundedTabs = previousVisibleTabs.filter { !nextVisibleIDs.contains($0.id) }
+            schedulePostSwitchMaintenance(backgroundedTabs: backgroundedTabs)
         }
         scheduleDeferredSave()
     }
 
     /// Defers non-urgent BFCache trimming and live-tab budget checks off the click-to-paint frame
     /// so rapid tab switching stays instantaneous.
-    private func schedulePostSwitchMaintenance(previousTab: Tab?) {
+    private func schedulePostSwitchMaintenance(backgroundedTabs: [Tab]) {
         postSwitchMaintenanceWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self, weak previousTab] in
+        let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if let previousTab,
-               previousTab.id != self.activeTab?.id,
-               !previousTab.isPlayingMedia,
-               previousTab.isWebViewReady,
-               !previousTab.isFrozen,
-               !self.hasActivePopupTab(for: previousTab.id)
-            {
-                previousTab.browserPage?.trimMemoryForBackgrounding()
+            let currentlyVisibleIDs = self.visibleTabIDs
+            for previousTab in backgroundedTabs {
+                if !currentlyVisibleIDs.contains(previousTab.id),
+                   !previousTab.isPlayingMedia,
+                   previousTab.isWebViewReady,
+                   !previousTab.isFrozen,
+                   !self.hasActivePopupTab(for: previousTab.id)
+                {
+                    previousTab.browserPage?.trimMemoryForBackgrounding()
+                }
             }
             self.enforceLiveWebViewBudget()
         }
@@ -1173,6 +1470,7 @@ class TabManager: ObservableObject {
         deferredSaveWorkItem = nil
         postSwitchMaintenanceWorkItem?.cancel()
         postSwitchMaintenanceWorkItem = nil
+        splitViewStore.flushToDisk()
         try? modelContext.save()
         if let historyManager = defaultHistoryManager {
             Task { await historyManager.flushPendingSaves() }
@@ -1214,6 +1512,7 @@ class TabManager: ObservableObject {
         let isNeverTimeout = configuredTimeout >= 365 * 24 * 60 * 60
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
         let now = Date()
         var liveNormalTabs: [Tab] = []
         var livePinnedFavTabs: [Tab] = []
@@ -1222,7 +1521,7 @@ class TabManager: ObservableObject {
 
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id {
+                if visibleIDs.contains(tab.id) {
                     activeCount += 1
                     continue
                 }
@@ -1310,11 +1609,12 @@ class TabManager: ObservableObject {
 
         let allContainers = containers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
         for container in allContainers {
             for tab in container.tabs {
                 if !tab.isAlive,
                    tab.isWebViewReady,
-                   tab.id != activeTab?.id,
+                   !visibleIDs.contains(tab.id),
                    !tab.isPlayingMedia,
                    !(tab.browserPage?.isCapturingMedia ?? false),
                    !activeOpenerIDs.contains(tab.id),
@@ -1333,12 +1633,13 @@ class TabManager: ObservableObject {
         let cutoffDate = Date().addingTimeInterval(-SettingsStore.shared.tabRemovalTimeout)
         let allContainers = containers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
 
         for container in allContainers {
             let tabsToClose = container.tabs.filter { tab in
                 guard let lastAccessed = tab.lastAccessedAt else { return false }
                 return lastAccessed < cutoffDate
-                    && tab.id != activeTab?.id
+                    && !visibleIDs.contains(tab.id)
                     && !tab.isPlayingMedia
                     && !activeOpenerIDs.contains(tab.id)
                     && tab.type == .normal
@@ -1354,6 +1655,7 @@ class TabManager: ObservableObject {
         let settings = SettingsStore.shared
         let allContainers = containers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
 
         for container in allContainers {
             let policy = settings.autoClearTabsAfter(for: container.id)
@@ -1363,7 +1665,7 @@ class TabManager: ObservableObject {
             let tabsToClose = container.tabs.filter { tab in
                 guard let lastAccessed = tab.lastAccessedAt else { return false }
                 return lastAccessed < cutoffDate
-                    && tab.id != activeTab?.id
+                    && !visibleIDs.contains(tab.id)
                     && !tab.isPlayingMedia
                     && !activeOpenerIDs.contains(tab.id)
                     && tab.type == .normal
@@ -1456,7 +1758,8 @@ class TabManager: ObservableObject {
         let settings = SettingsStore.shared
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
-        let activePID: pid_t? = activeTab?.browserPage?.webContentProcessID.flatMap { $0 > 0 ? $0 : nil }
+        let visibleIDs = visibleTabIDs
+        let visiblePIDs = visibleWebContentProcessIDs()
         let performFreeze = freezeAction ?? { tab in
             tab.browserPage?.freezePageIfEligible() ?? false
         }
@@ -1464,9 +1767,9 @@ class TabManager: ObservableObject {
         var frozenCount = 0
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id { continue }
+                if visibleIDs.contains(tab.id) { continue }
                 if tab.isLoading || tab.isPlayingMedia || tab.isFrozen { continue }
-                if let activePID, let pid = tab.browserPage?.webContentProcessID, pid == activePID { continue }
+                if let pid = tab.browserPage?.webContentProcessID, visiblePIDs.contains(pid) { continue }
                 if tab.browserPage?.isCapturingMedia == true { continue }
                 if activeOpenerIDs.contains(tab.id) { continue }
                 if AgentActivityTracker.shared.isTabProtectedFromEviction(tab.id, now: now) { continue }
@@ -1501,10 +1804,10 @@ class TabManager: ObservableObject {
         enforceLiveWebViewBudget(containers: allContainers)
 
         // 3) Non-destructively trim BFCache on active & still-warm heavy tabs (never wake frozen tabs).
-        let activeID = activeTab?.id
+        let visibleIDs = visibleTabIDs
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                let isActive = (tab.id == activeID)
+                let isActive = visibleIDs.contains(tab.id)
                 if !isActive && tab.isFrozen { continue }
                 tab.browserPage?.trimMemoryIfHeavy(isActive: isActive)
             }
@@ -1549,13 +1852,14 @@ class TabManager: ObservableObject {
         let pinnedMinIdle = max(normalMinIdle, 20 * 60)
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
         let measureFootprint = footprintProvider ?? { $0.browserPage?.webContentFootprintBytes }
 
         var heaviestNormal: (tab: Tab, footprint: UInt64, idle: TimeInterval, score: Double)?
         var heaviestPinned: (tab: Tab, footprint: UInt64, idle: TimeInterval, score: Double)?
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id || tab.isPlayingMedia || tab.browserPage?.isCapturingMedia == true { continue }
+                if visibleIDs.contains(tab.id) || tab.isPlayingMedia || tab.browserPage?.isCapturingMedia == true { continue }
                 if activeOpenerIDs.contains(tab.id) { continue }
                 if AgentActivityTracker.shared.isTabProtectedFromEviction(tab.id, now: now) { continue }
                 if settings.isAlwaysActiveDomain(for: tab.url) { continue }
@@ -1640,9 +1944,10 @@ class TabManager: ObservableObject {
         let effectiveBudget = isNeverTimeout ? baseBudget.multipliedReportingOverflow(by: 2).partialValue : baseBudget
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
         let measureFootprint = footprintProvider ?? { $0.browserPage?.webContentFootprintBytes }
         let measurePID = pidProvider ?? { $0.browserPage?.webContentProcessID }
-        let activePID: pid_t? = activeTab.flatMap(measurePID).flatMap { $0 > 0 ? $0 : nil }
+        let visiblePIDs = visibleWebContentProcessIDs(using: measurePID)
 
         var footprintByProcess: [ProcessIdentity: UInt64] = [:]
         var liveTabsPerProcess: [ProcessIdentity: Int] = [:]
@@ -1651,10 +1956,10 @@ class TabManager: ObservableObject {
 
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id { continue }
+                if visibleIDs.contains(tab.id) { continue }
                 let pid = measurePID(tab)
-                // Skip tabs sharing the active tab's WebContent process — evicting them frees 0 bytes.
-                if let activePID, let pid, pid == activePID { continue }
+                // Skip tabs sharing any visible split/active tab's WebContent process — evicting them frees 0 bytes.
+                if let pid, visiblePIDs.contains(pid) { continue }
 
                 let process = Self.processIdentity(for: tab, pid: pid)
                 let footprint = measureFootprint(tab) ?? 0
@@ -1731,8 +2036,9 @@ class TabManager: ObservableObject {
         guard aggressive else { return }
         // Drop stale serialized WebKit interactionState blobs on long-unloaded tabs so UI-process
         // memory stays bounded across multi-day sessions.
+        let visibleIDs = visibleTabIDs
         for container in allContainers {
-            for tab in container.tabs where !tab.isWebViewReady && tab.id != activeTab?.id && tab.savedInteractionState != nil {
+            for tab in container.tabs where !tab.isWebViewReady && !visibleIDs.contains(tab.id) && tab.savedInteractionState != nil {
                 let idle = now.timeIntervalSince(tab.lastAccessedAt ?? .distantPast)
                 if idle >= 2 * 60 * 60 {
                     tab.savedInteractionState = nil
@@ -1753,10 +2059,11 @@ class TabManager: ObservableObject {
     }
 
     private func enforceAgentWebViewCap(in allContainers: [TabContainer], now: Date) {
+        let visibleIDs = visibleTabIDs
         var liveProtectedAgentTabs: [Tab] = []
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id || tab.isPlayingMedia { continue }
+                if visibleIDs.contains(tab.id) || tab.isPlayingMedia { continue }
                 if AgentActivityTracker.shared.isTabProtectedFromEviction(tab.id, now: now) {
                     liveProtectedAgentTabs.append(tab)
                 }
@@ -1789,9 +2096,10 @@ class TabManager: ObservableObject {
         let settings = SettingsStore.shared
         let allContainers = containers ?? cachedContainers ?? fetchContainers()
         let activeOpenerIDs = activeOpenerTabIDs(in: allContainers)
+        let visibleIDs = visibleTabIDs
         let measureFootprint = footprintProvider ?? { $0.browserPage?.webContentFootprintBytes }
         let measurePID = pidProvider ?? { $0.browserPage?.webContentProcessID }
-        let activePID: pid_t? = activeTab.flatMap(measurePID).flatMap { $0 > 0 ? $0 : nil }
+        let visiblePIDs = visibleWebContentProcessIDs(using: measurePID)
 
         enforceAgentWebViewCap(in: allContainers, now: now)
 
@@ -1802,10 +2110,10 @@ class TabManager: ObservableObject {
         var whitelistedEmergencyCandidates: [(tab: Tab, process: ProcessIdentity, idle: TimeInterval, footprint: UInt64, score: Double)] = []
         for container in allContainers {
             for tab in container.tabs where tab.isWebViewReady {
-                if tab.id == activeTab?.id || tab.isPlayingMedia || tab.browserPage?.isCapturingMedia == true { continue }
+                if visibleIDs.contains(tab.id) || tab.isPlayingMedia || tab.browserPage?.isCapturingMedia == true { continue }
                 if activeOpenerIDs.contains(tab.id) { continue }
                 let pid = measurePID(tab)
-                if let activePID, let pid, pid == activePID { continue }
+                if let pid, visiblePIDs.contains(pid) { continue }
                 let process = Self.processIdentity(for: tab, pid: pid)
                 let footprint = measureFootprint(tab) ?? 0
                 if footprint > (footprintByProcess[process] ?? 0) {
