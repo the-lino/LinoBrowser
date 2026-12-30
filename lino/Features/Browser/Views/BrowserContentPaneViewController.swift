@@ -130,6 +130,7 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
     var capturesFullPageHits = false
     /// Weak refs to non-modal floating chrome regions (e.g. PiP card) rendered purely by SwiftUI.
     private var interactiveRegions: [WeakHitRegion] = []
+    private var needsOverlayRegionsRefresh = true
 
     private struct WeakHitRegion {
         weak var view: InteractiveHitRegionNSView?
@@ -137,10 +138,20 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
 
     override var isHidden: Bool {
         didSet {
-            if oldValue, !isHidden {
+            if oldValue, !isHidden, needsOverlayRegionsRefresh {
                 refreshOverlayRegions()
             }
         }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        needsOverlayRegionsRefresh = true
+    }
+
+    override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        needsOverlayRegionsRefresh = true
     }
 
     override func viewDidMoveToWindow() {
@@ -150,6 +161,8 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
         }
         if !isHidden {
             refreshOverlayRegions()
+        } else {
+            needsOverlayRegionsRefresh = true
         }
     }
 
@@ -158,7 +171,7 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
         if !registeredDraggedTypes.isEmpty {
             unregisterDraggedTypes()
         }
-        if !isHidden {
+        if !isHidden, needsOverlayRegionsRefresh {
             refreshOverlayRegions()
         }
     }
@@ -198,6 +211,11 @@ final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
     }
 
     fileprivate func refreshOverlayRegions() {
+        if isHidden {
+            needsOverlayRegionsRefresh = true
+            return
+        }
+        needsOverlayRegionsRefresh = false
         var foundScrim = false
         var regions: [WeakHitRegion] = []
         var stack: [NSView] = subviews
@@ -309,17 +327,20 @@ final class BrowserContentPaneViewController: NSViewController {
     private let services: WindowServicesHost
     private weak var hostWindow: NSWindow?
 
-    private var primarySlot: BrowserPaneSlot!
-    private var secondarySlot: BrowserPaneSlot?
-    private let splitDividerView = SplitDividerNSView(frame: .zero)
+    private var paneSlots: [BrowserPaneSlot] = []
+    private var dividerViews: [SplitDividerNSView] = []
     private var homeHostingView: NSHostingView<AnyView>!
+
+    private var primarySlot: BrowserPaneSlot {
+        paneSlots[0]
+    }
 
     var cardClipView: NSView {
         primarySlot.cardClipView
     }
 
     var hasSecondarySlotInstantiated: Bool {
-        secondarySlot != nil
+        paneSlots.count > 1
     }
 
     private let cornerRadiusBox = BrowserContentCornerRadiusBox()
@@ -329,7 +350,8 @@ final class BrowserContentPaneViewController: NSViewController {
     private var mouseEventMonitor: Any?
     private(set) var currentCornerRadius: CGFloat = 0
     private var lastChromeLayoutState: (isFullscreen: Bool, isSidebarHidden: Bool, sidebarPosition: SidebarPosition, isToolbarHidden: Bool)?
-    private var liveSplitDragRatio: CGFloat?
+    private var liveDragBranchRatio: (branchID: UUID, ratio: CGFloat)?
+    private var lastDividerSubtreeBounds: [UUID: CGRect] = [:]
 
     var onCardGeometryDidChange: (() -> Void)?
     var onTransientOverlayVisibilityDidChange: (() -> Void)?
@@ -341,70 +363,185 @@ final class BrowserContentPaneViewController: NSViewController {
         let dividerFrame: CGRect
     }
 
+    struct SplitPanePlacement: Equatable {
+        let tabID: UUID
+        let frame: CGRect
+        let isTopLeadingCorner: Bool
+        let isTopTrailingCorner: Bool
+    }
+
+    struct SplitDividerPlacement: Equatable {
+        let branchID: UUID
+        let axis: SplitViewAxis
+        let frame: CGRect
+        let subtreeBounds: CGRect
+        let ratio: CGFloat
+        let minFirstSpan: CGFloat
+        let minSecondSpan: CGFloat
+        let isTwoLeafBranch: Bool
+    }
+
+    struct SplitTreeLayoutGeometry: Equatable {
+        let panes: [SplitPanePlacement]
+        let dividers: [SplitDividerPlacement]
+    }
+
+    static func computeTreeLayout(
+        root: SplitNode,
+        containerFrame: CGRect,
+        gap: CGFloat = 6,
+        liveDragOverride: (branchID: UUID, ratio: CGFloat)? = nil
+    ) -> SplitTreeLayoutGeometry {
+        var panes: [SplitPanePlacement] = []
+        var dividers: [SplitDividerPlacement] = []
+
+        func walk(_ node: SplitNode, in rect: CGRect) {
+            switch node {
+            case let .leaf(tabID):
+                let isTopLeading = abs(rect.minX - containerFrame.minX) <= 1.0
+                    && abs(rect.maxY - containerFrame.maxY) <= 1.0
+                let isTopTrailing = abs(rect.maxX - containerFrame.maxX) <= 1.0
+                    && abs(rect.maxY - containerFrame.maxY) <= 1.0
+                panes.append(
+                    SplitPanePlacement(
+                        tabID: tabID,
+                        frame: rect,
+                        isTopLeadingCorner: isTopLeading,
+                        isTopTrailingCorner: isTopTrailing
+                    )
+                )
+            case let .branch(id, axis, storedRatio, first, second):
+                let effectiveRatio = (liveDragOverride?.branchID == id) ? (liveDragOverride?.ratio ?? storedRatio) : storedRatio
+                let firstCount = max(1, first.maxSpanCount(along: axis))
+                let secondCount = max(1, second.maxSpanCount(along: axis))
+                let totalCount = firstCount + secondCount
+                let isTwoLeaf = (first.paneCount == 1 && second.paneCount == 1)
+                let baseLower = isTwoLeaf ? SplitViewGroup.minPrimaryRatio : SplitNode.minBranchRatio
+                let baseUpper = isTwoLeaf ? SplitViewGroup.maxPrimaryRatio : SplitNode.maxBranchRatio
+                let idealMinPerPane: CGFloat = (axis == .horizontal) ? 260 : 200
+
+                switch axis {
+                case .horizontal:
+                    let usable = max(0, rect.width - gap)
+                    let perPaneMin = min(idealMinPerPane, (usable / CGFloat(totalCount)) * 0.6)
+                    let minFirstSpan = perPaneMin * CGFloat(firstCount)
+                    let minSecondSpan = perPaneMin * CGFloat(secondCount)
+                    let clampedRatio = clampBranchRatio(
+                        effectiveRatio,
+                        usable: usable,
+                        minFirstSpan: minFirstSpan,
+                        minSecondSpan: minSecondSpan,
+                        baseLower: baseLower,
+                        baseUpper: baseUpper,
+                        fallbackRatio: CGFloat(firstCount) / CGFloat(totalCount)
+                    )
+                    let firstW = floor(usable * clampedRatio)
+                    let secondW = max(0, usable - firstW)
+                    let firstRect = CGRect(x: rect.minX, y: rect.minY, width: firstW, height: rect.height)
+                    let dividerRect = CGRect(x: firstRect.maxX, y: rect.minY, width: gap, height: rect.height)
+                    let secondRect = CGRect(x: dividerRect.maxX, y: rect.minY, width: secondW, height: rect.height)
+                    dividers.append(
+                        SplitDividerPlacement(
+                            branchID: id,
+                            axis: .horizontal,
+                            frame: dividerRect,
+                            subtreeBounds: rect,
+                            ratio: clampedRatio,
+                            minFirstSpan: minFirstSpan,
+                            minSecondSpan: minSecondSpan,
+                            isTwoLeafBranch: isTwoLeaf
+                        )
+                    )
+                    walk(first, in: firstRect)
+                    walk(second, in: secondRect)
+
+                case .vertical:
+                    let usable = max(0, rect.height - gap)
+                    let perPaneMin = min(idealMinPerPane, (usable / CGFloat(totalCount)) * 0.6)
+                    let minFirstSpan = perPaneMin * CGFloat(firstCount)
+                    let minSecondSpan = perPaneMin * CGFloat(secondCount)
+                    let clampedRatio = clampBranchRatio(
+                        effectiveRatio,
+                        usable: usable,
+                        minFirstSpan: minFirstSpan,
+                        minSecondSpan: minSecondSpan,
+                        baseLower: baseLower,
+                        baseUpper: baseUpper,
+                        fallbackRatio: CGFloat(firstCount) / CGFloat(totalCount)
+                    )
+                    let firstH = floor(usable * clampedRatio)
+                    let secondH = max(0, usable - firstH)
+                    // Unflipped AppKit coordinates: first subtree sits at top (higher Y), second at bottom.
+                    let secondRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: secondH)
+                    let dividerRect = CGRect(x: rect.minX, y: secondRect.maxY, width: rect.width, height: gap)
+                    let firstRect = CGRect(x: rect.minX, y: dividerRect.maxY, width: rect.width, height: firstH)
+                    dividers.append(
+                        SplitDividerPlacement(
+                            branchID: id,
+                            axis: .vertical,
+                            frame: dividerRect,
+                            subtreeBounds: rect,
+                            ratio: clampedRatio,
+                            minFirstSpan: minFirstSpan,
+                            minSecondSpan: minSecondSpan,
+                            isTwoLeafBranch: isTwoLeaf
+                        )
+                    )
+                    walk(first, in: firstRect)
+                    walk(second, in: secondRect)
+                }
+            }
+        }
+
+        walk(root, in: containerFrame)
+        return SplitTreeLayoutGeometry(panes: panes, dividers: dividers)
+    }
+
+    private static func clampBranchRatio(
+        _ raw: CGFloat,
+        usable: CGFloat,
+        minFirstSpan: CGFloat,
+        minSecondSpan: CGFloat,
+        baseLower: CGFloat,
+        baseUpper: CGFloat,
+        fallbackRatio: CGFloat
+    ) -> CGFloat {
+        let safe = raw.isFinite ? raw : fallbackRatio
+        guard usable > 0 else { return min(max(safe, baseLower), baseUpper) }
+        let lowerByPx = minFirstSpan / usable
+        let upperByPx = 1.0 - (minSecondSpan / usable)
+        if lowerByPx <= upperByPx {
+            let lower = max(baseLower, min(lowerByPx, upperByPx))
+            let upper = min(baseUpper, max(upperByPx, lower))
+            return min(max(safe, lower), upper)
+        }
+        return fallbackRatio
+    }
+
     static func computeSplitLayout(
         containerFrame: CGRect,
         axis: SplitViewAxis,
         primaryRatio: CGFloat,
         gap: CGFloat = 6
     ) -> SplitLayoutGeometry {
-        let clamped = min(max(primaryRatio, SplitViewGroup.minPrimaryRatio), SplitViewGroup.maxPrimaryRatio)
-        switch axis {
-        case .horizontal:
-            let usableWidth = max(0, containerFrame.width - gap)
-            let firstW = floor(usableWidth * clamped)
-            let secondW = max(0, usableWidth - firstW)
-            let firstFrame = CGRect(
-                x: containerFrame.minX,
-                y: containerFrame.minY,
-                width: firstW,
-                height: containerFrame.height
-            )
-            let dividerFrame = CGRect(
-                x: firstFrame.maxX,
-                y: containerFrame.minY,
-                width: gap,
-                height: containerFrame.height
-            )
-            let secondFrame = CGRect(
-                x: dividerFrame.maxX,
-                y: containerFrame.minY,
-                width: secondW,
-                height: containerFrame.height
-            )
-            return SplitLayoutGeometry(
-                firstCardFrame: firstFrame,
-                secondCardFrame: secondFrame,
-                dividerFrame: dividerFrame
-            )
-        case .vertical:
-            let usableHeight = max(0, containerFrame.height - gap)
-            let firstH = floor(usableHeight * clamped)
-            let secondH = max(0, usableHeight - firstH)
-            // Unflipped AppKit coordinates: Pane 0 sits at the top (higher Y), Pane 1 at the bottom.
-            let secondFrame = CGRect(
-                x: containerFrame.minX,
-                y: containerFrame.minY,
-                width: containerFrame.width,
-                height: secondH
-            )
-            let dividerFrame = CGRect(
-                x: containerFrame.minX,
-                y: secondFrame.maxY,
-                width: containerFrame.width,
-                height: gap
-            )
-            let firstFrame = CGRect(
-                x: containerFrame.minX,
-                y: dividerFrame.maxY,
-                width: containerFrame.width,
-                height: firstH
-            )
-            return SplitLayoutGeometry(
-                firstCardFrame: firstFrame,
-                secondCardFrame: secondFrame,
-                dividerFrame: dividerFrame
-            )
-        }
+        let firstID = UUID()
+        let secondID = UUID()
+        let root: SplitNode = .branch(
+            id: UUID(),
+            axis: axis,
+            ratio: SplitNode.clampRatio(primaryRatio, isTwoLeafBranch: true),
+            first: .leaf(tabID: firstID),
+            second: .leaf(tabID: secondID)
+        )
+        let tree = computeTreeLayout(root: root, containerFrame: containerFrame, gap: gap)
+        let firstFrame = tree.panes.first(where: { $0.tabID == firstID })?.frame ?? .zero
+        let secondFrame = tree.panes.first(where: { $0.tabID == secondID })?.frame ?? .zero
+        let dividerFrame = tree.dividers.first?.frame ?? .zero
+        return SplitLayoutGeometry(
+            firstCardFrame: firstFrame,
+            secondCardFrame: secondFrame,
+            dividerFrame: dividerFrame
+        )
     }
 
     init(services: WindowServicesHost) {
@@ -458,17 +595,25 @@ final class BrowserContentPaneViewController: NSViewController {
             return [computeFullCardFrame(in: view.bounds)]
         }
         var frames: [CGRect] = []
-        if !primarySlot.cardClipView.isHidden, primarySlot.cardClipView.frame.width > 0, primarySlot.cardClipView.frame.height > 0 {
-            frames.append(primarySlot.cardClipView.frame)
-        }
-        if let secondarySlot,
-           !secondarySlot.cardClipView.isHidden,
-           secondarySlot.cardClipView.frame.width > 0,
-           secondarySlot.cardClipView.frame.height > 0
-        {
-            frames.append(secondarySlot.cardClipView.frame)
+        for slot in paneSlots where !slot.cardClipView.isHidden {
+            let f = slot.cardClipView.frame
+            if f.width > 0, f.height > 0 {
+                frames.append(f)
+            }
         }
         return frames.isEmpty ? [computeFullCardFrame(in: view.bounds)] : frames
+    }
+
+    func visiblePaneFramesInSelf() -> [(tabID: UUID, frame: CGRect)] {
+        guard services.tabManager.activeTab != nil else { return [] }
+        var result: [(tabID: UUID, frame: CGRect)] = []
+        for slot in paneSlots where !slot.cardClipView.isHidden {
+            let f = slot.cardClipView.frame
+            if let tabID = slot.slotState.tab?.id, f.width > 0, f.height > 0 {
+                result.append((tabID: tabID, frame: f))
+            }
+        }
+        return result
     }
 
     func visibleWebViews() -> [WKWebView] {
@@ -484,26 +629,37 @@ final class BrowserContentPaneViewController: NSViewController {
     }
 
     private var activeSlots: [BrowserPaneSlot] {
-        if let secondarySlot {
-            return [primarySlot, secondarySlot]
-        }
-        return [primarySlot]
+        paneSlots
     }
 
-    private func ensureSecondarySlot() -> BrowserPaneSlot {
-        if let secondarySlot {
-            return secondarySlot
+    private func ensureSlot(at index: Int) -> BrowserPaneSlot {
+        while paneSlots.count <= index {
+            let slot = makePaneSlot()
+            let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            slot.applyAppearanceColors(isDark: isDark)
+            slot.updateCorners(
+                radius: currentCornerRadius,
+                roundTopCorners: services.toolbarManager.isToolbarHidden
+            )
+            slot.slotState.isFullscreen = services.appState.isFullscreen
+            if let firstDivider = dividerViews.first {
+                view.addSubview(slot.cardClipView, positioned: .below, relativeTo: firstDivider)
+            } else {
+                view.addSubview(slot.cardClipView)
+            }
+            paneSlots.append(slot)
         }
-        let slot = makePaneSlot()
-        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        slot.applyAppearanceColors(isDark: isDark)
-        slot.updateCorners(
-            radius: currentCornerRadius,
-            roundTopCorners: services.toolbarManager.isToolbarHidden
-        )
-        view.addSubview(slot.cardClipView, positioned: .below, relativeTo: splitDividerView)
-        secondarySlot = slot
-        return slot
+        return paneSlots[index]
+    }
+
+    private func ensureDividerView(at index: Int) -> SplitDividerNSView {
+        while dividerViews.count <= index {
+            let divider = SplitDividerNSView(frame: .zero)
+            divider.isHidden = true
+            view.addSubview(divider)
+            dividerViews.append(divider)
+        }
+        return dividerViews[index]
     }
 
     private func makePaneSlot() -> BrowserPaneSlot {
@@ -524,33 +680,16 @@ final class BrowserContentPaneViewController: NSViewController {
     // MARK: - View Hierarchy
 
     private func setupHierarchy() {
-        primarySlot = makePaneSlot()
+        let initialSlot = makePaneSlot()
+        paneSlots = [initialSlot]
 
         homeHostingView = NSHostingView(rootView: buildHomeRoot())
         homeHostingView.safeAreaRegions = []
         homeHostingView.wantsLayer = true
         homeHostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        splitDividerView.isHidden = true
-        splitDividerView.containerFrameProvider = { [weak self] in
-            guard let self else { return .zero }
-            return self.computeFullCardFrame(in: self.view.bounds)
-        }
-        splitDividerView.currentRatioProvider = { [weak self] in
-            guard let self else { return 0.5 }
-            return self.liveSplitDragRatio ?? self.services.tabManager.activeSplitGroup?.primaryRatio ?? 0.5
-        }
-        splitDividerView.onRatioChange = { [weak self] ratio, isFinal in
-            guard let self else { return }
-            self.liveSplitDragRatio = isFinal ? nil : ratio
-            self.services.tabManager.updateActiveSplitRatio(ratio, persist: isFinal)
-            self.layoutSubviews()
-            self.onCardGeometryDidChange?()
-        }
-
         view.addSubview(homeHostingView)
-        view.addSubview(primarySlot.cardClipView)
-        view.addSubview(splitDividerView)
+        view.addSubview(initialSlot.cardClipView)
 
         applyAppearanceColors()
     }
@@ -588,6 +727,7 @@ final class BrowserContentPaneViewController: NSViewController {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.syncSlotEditingStates()
                 self?.layoutSubviews()
             }
             .store(in: &cancellables)
@@ -596,7 +736,18 @@ final class BrowserContentPaneViewController: NSViewController {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.syncSlotEditingStates()
                 self?.layoutSubviews()
+            }
+            .store(in: &cancellables)
+
+        services.appState.$showLauncher
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] showing in
+                guard let self, showing, self.services.appState.isURLBarEditing else { return }
+                self.services.appState.editingURLBarTabID = nil
+                self.services.appState.isURLBarEditing = false
             }
             .store(in: &cancellables)
 
@@ -679,31 +830,26 @@ final class BrowserContentPaneViewController: NSViewController {
         homeHostingView.isHidden = hasActiveTab
 
         guard let activeTab else {
-            primarySlot.cardClipView.isHidden = true
-            primarySlot.bind(
-                tab: nil,
-                isFocusedPane: true,
-                isInSplitView: false,
-                paneIndex: 0,
-                splitAxis: .horizontal,
-                isLeadingEdgePane: true,
-                isTrailingEdgePane: true,
-                hostWindow: hostWindow
-            )
-            if let secondarySlot {
-                secondarySlot.cardClipView.isHidden = true
-                secondarySlot.bind(
+            for (idx, slot) in paneSlots.enumerated() {
+                slot.cardClipView.isHidden = true
+                slot.bind(
                     tab: nil,
-                    isFocusedPane: false,
+                    isFocusedPane: idx == 0,
                     isInSplitView: false,
-                    paneIndex: 1,
+                    paneIndex: idx,
                     splitAxis: .horizontal,
-                    isLeadingEdgePane: false,
-                    isTrailingEdgePane: false,
+                    isLeadingEdgePane: idx == 0,
+                    isTrailingEdgePane: idx == 0,
+                    isTopLeadingCornerPane: idx == 0,
+                    isTopTrailingCornerPane: idx == 0,
                     hostWindow: hostWindow
                 )
             }
-            splitDividerView.isHidden = true
+            for divider in dividerViews {
+                divider.isHidden = true
+            }
+            liveDragBranchRatio = nil
+            lastDividerSubtreeBounds.removeAll(keepingCapacity: true)
             onCardGeometryDidChange?()
             onActivePageDidSync?()
             return
@@ -713,44 +859,58 @@ final class BrowserContentPaneViewController: NSViewController {
         let splitGroup = services.tabManager.activeSplitGroup
         let isSplit = (splitGroup != nil && visibleTabs.count >= 2)
 
-        primarySlot.cardClipView.isHidden = false
         if isSplit, let splitGroup {
-            let firstTab = visibleTabs[0]
-            let secondTab = visibleTabs[1]
-            let axis = splitGroup.axis
-
-            let primaryIsLeading = true
-            let primaryIsTrailing = (axis == .vertical)
-            let secondaryIsLeading = (axis == .vertical)
-            let secondaryIsTrailing = true
-
-            primarySlot.bind(
-                tab: firstTab,
-                isFocusedPane: firstTab.id == activeTab.id,
-                isInSplitView: true,
-                paneIndex: 0,
-                splitAxis: axis,
-                isLeadingEdgePane: primaryIsLeading,
-                isTrailingEdgePane: primaryIsTrailing,
-                hostWindow: hostWindow
+            if let live = liveDragBranchRatio, !splitGroup.root.containsBranch(live.branchID) {
+                liveDragBranchRatio = nil
+            }
+            let treeGeometry = Self.computeTreeLayout(
+                root: splitGroup.root,
+                containerFrame: fullCardFrame.width > 0 ? fullCardFrame : CGRect(x: 0, y: 0, width: 1000, height: 700),
+                gap: splitGap,
+                liveDragOverride: liveDragBranchRatio
             )
+            let placementByTabID = Dictionary(uniqueKeysWithValues: treeGeometry.panes.map { ($0.tabID, $0) })
 
-            let secondSlot = ensureSecondarySlot()
-            secondSlot.cardClipView.isHidden = false
-            secondSlot.bind(
-                tab: secondTab,
-                isFocusedPane: secondTab.id == activeTab.id,
-                isInSplitView: true,
-                paneIndex: 1,
-                splitAxis: axis,
-                isLeadingEdgePane: secondaryIsLeading,
-                isTrailingEdgePane: secondaryIsTrailing,
-                hostWindow: hostWindow
-            )
+            for (idx, tab) in visibleTabs.enumerated() {
+                let slot = ensureSlot(at: idx)
+                let placement = placementByTabID[tab.id]
+                let isTopLeading = placement?.isTopLeadingCorner ?? (idx == 0)
+                let isTopTrailing = placement?.isTopTrailingCorner ?? (idx == visibleTabs.count - 1)
+                slot.cardClipView.isHidden = false
+                slot.bind(
+                    tab: tab,
+                    isFocusedPane: tab.id == activeTab.id,
+                    isInSplitView: true,
+                    paneIndex: idx,
+                    splitAxis: splitGroup.axis,
+                    isLeadingEdgePane: isTopLeading,
+                    isTrailingEdgePane: isTopTrailing,
+                    isTopLeadingCornerPane: isTopLeading,
+                    isTopTrailingCornerPane: isTopTrailing,
+                    hostWindow: hostWindow
+                )
+            }
 
-            splitDividerView.axis = axis
-            splitDividerView.isHidden = false
+            if paneSlots.count > visibleTabs.count {
+                for idx in visibleTabs.count..<paneSlots.count {
+                    let unusedSlot = paneSlots[idx]
+                    unusedSlot.cardClipView.isHidden = true
+                    unusedSlot.bind(
+                        tab: nil,
+                        isFocusedPane: false,
+                        isInSplitView: false,
+                        paneIndex: idx,
+                        splitAxis: .horizontal,
+                        isLeadingEdgePane: false,
+                        isTrailingEdgePane: false,
+                        isTopLeadingCornerPane: false,
+                        isTopTrailingCornerPane: false,
+                        hostWindow: hostWindow
+                    )
+                }
+            }
         } else {
+            primarySlot.cardClipView.isHidden = false
             primarySlot.bind(
                 tab: activeTab,
                 isFocusedPane: true,
@@ -759,28 +919,58 @@ final class BrowserContentPaneViewController: NSViewController {
                 splitAxis: .horizontal,
                 isLeadingEdgePane: true,
                 isTrailingEdgePane: true,
+                isTopLeadingCornerPane: true,
+                isTopTrailingCornerPane: true,
                 hostWindow: hostWindow
             )
 
-            if let secondarySlot {
-                secondarySlot.cardClipView.isHidden = true
-                secondarySlot.bind(
-                    tab: nil,
-                    isFocusedPane: false,
-                    isInSplitView: false,
-                    paneIndex: 1,
-                    splitAxis: .horizontal,
-                    isLeadingEdgePane: false,
-                    isTrailingEdgePane: false,
-                    hostWindow: hostWindow
-                )
+            if paneSlots.count > 1 {
+                for idx in 1..<paneSlots.count {
+                    let unusedSlot = paneSlots[idx]
+                    unusedSlot.cardClipView.isHidden = true
+                    unusedSlot.bind(
+                        tab: nil,
+                        isFocusedPane: false,
+                        isInSplitView: false,
+                        paneIndex: idx,
+                        splitAxis: .horizontal,
+                        isLeadingEdgePane: false,
+                        isTrailingEdgePane: false,
+                        isTopLeadingCornerPane: false,
+                        isTopTrailingCornerPane: false,
+                        hostWindow: hostWindow
+                    )
+                }
             }
-            splitDividerView.isHidden = true
+            for divider in dividerViews {
+                divider.isHidden = true
+            }
+            liveDragBranchRatio = nil
+            lastDividerSubtreeBounds.removeAll(keepingCapacity: true)
         }
 
+        syncSlotEditingStates()
         layoutSubviews()
         onCardGeometryDidChange?()
         onActivePageDidSync?()
+    }
+
+    private func syncSlotEditingStates() {
+        let isEditing = services.appState.isURLBarEditing
+        let editingTabID = services.appState.editingURLBarTabID
+        for slot in activeSlots {
+            let paneEditing: Bool
+            if !isEditing || slot.slotState.tab == nil {
+                paneEditing = false
+            } else if let editingTabID {
+                paneEditing = (editingTabID == slot.slotState.tab?.id)
+            } else {
+                paneEditing = slot.slotState.isFocusedPane
+            }
+            if slot.slotState.isURLBarEditing != paneEditing {
+                slot.slotState.isURLBarEditing = paneEditing
+            }
+        }
     }
 
     private func syncChromeLayoutAndCorners() {
@@ -806,6 +996,9 @@ final class BrowserContentPaneViewController: NSViewController {
 
         let roundTopCorners = state.isToolbarHidden
         for slot in activeSlots {
+            if slot.slotState.isFullscreen != state.isFullscreen {
+                slot.slotState.isFullscreen = state.isFullscreen
+            }
             slot.updateCorners(radius: radius, roundTopCorners: roundTopCorners)
             slot.syncURLBarVisibility()
         }
@@ -868,29 +1061,89 @@ final class BrowserContentPaneViewController: NSViewController {
         }
 
         if let splitGroup = services.tabManager.activeSplitGroup,
-           let secondarySlot,
-           !secondarySlot.cardClipView.isHidden
+           services.tabManager.visibleTabs.count >= 2
         {
-            let ratio = liveSplitDragRatio ?? splitGroup.primaryRatio
-            let geo = Self.computeSplitLayout(
+            let treeGeometry = Self.computeTreeLayout(
+                root: splitGroup.root,
                 containerFrame: fullCardFrame,
-                axis: splitGroup.axis,
-                primaryRatio: ratio,
-                gap: splitGap
+                gap: splitGap,
+                liveDragOverride: liveDragBranchRatio
             )
-            if primarySlot.cardClipView.frame != geo.firstCardFrame || secondarySlot.cardClipView.frame != geo.secondCardFrame {
-                cardGeometryChanged = true
+            let placementByTabID = Dictionary(uniqueKeysWithValues: treeGeometry.panes.map { ($0.tabID, $0) })
+
+            for slot in paneSlots where !slot.cardClipView.isHidden {
+                guard let tabID = slot.slotState.tab?.id,
+                      let placement = placementByTabID[tabID]
+                else { continue }
+                if slot.cardClipView.frame != placement.frame {
+                    cardGeometryChanged = true
+                }
+                if slot.slotState.isTopLeadingCornerPane != placement.isTopLeadingCorner {
+                    slot.slotState.isTopLeadingCornerPane = placement.isTopLeadingCorner
+                    slot.slotState.isLeadingEdgePane = placement.isTopLeadingCorner
+                }
+                if slot.slotState.isTopTrailingCornerPane != placement.isTopTrailingCorner {
+                    slot.slotState.isTopTrailingCornerPane = placement.isTopTrailingCorner
+                    slot.slotState.isTrailingEdgePane = placement.isTopTrailingCorner
+                }
+                slot.layout(cardFrame: placement.frame)
             }
-            primarySlot.layout(cardFrame: geo.firstCardFrame)
-            secondarySlot.layout(cardFrame: geo.secondCardFrame)
-            if splitDividerView.frame != geo.dividerFrame {
-                splitDividerView.frame = geo.dividerFrame
+
+            lastDividerSubtreeBounds.removeAll(keepingCapacity: true)
+            for (idx, dividerPlacement) in treeGeometry.dividers.enumerated() {
+                let divider = ensureDividerView(at: idx)
+                let branchID = dividerPlacement.branchID
+                lastDividerSubtreeBounds[branchID] = dividerPlacement.subtreeBounds
+
+                divider.branchID = branchID
+                divider.axis = dividerPlacement.axis
+                divider.minFirstSpan = dividerPlacement.minFirstSpan
+                divider.minSecondSpan = dividerPlacement.minSecondSpan
+                divider.isTwoLeafBranch = dividerPlacement.isTwoLeafBranch
+                divider.containerFrameProvider = { [weak self] in
+                    guard let self else { return .zero }
+                    return self.lastDividerSubtreeBounds[branchID] ?? self.computeFullCardFrame(in: self.view.bounds)
+                }
+                divider.currentRatioProvider = { [weak self] in
+                    guard let self else { return 0.5 }
+                    if self.liveDragBranchRatio?.branchID == branchID {
+                        return self.liveDragBranchRatio?.ratio ?? 0.5
+                    }
+                    return self.services.tabManager.activeSplitGroup?.root.branchRatio(for: branchID) ?? 0.5
+                }
+                divider.onRatioChange = { [weak self] ratio, isFinal in
+                    guard let self else { return }
+                    self.liveDragBranchRatio = isFinal ? nil : (branchID, ratio)
+                    self.services.tabManager.updateActiveSplitBranchRatio(ratio, branchID: branchID, persist: isFinal)
+                    self.layoutSubviews()
+                    self.onCardGeometryDidChange?()
+                }
+                divider.onDoubleClickReset = { [weak self] in
+                    guard let self else { return }
+                    self.liveDragBranchRatio = nil
+                    self.services.tabManager.equalizeActiveSplitBranch(branchID)
+                }
+                if divider.frame != dividerPlacement.frame {
+                    divider.frame = dividerPlacement.frame
+                }
+                if divider.isHidden {
+                    divider.isHidden = false
+                }
+            }
+
+            if dividerViews.count > treeGeometry.dividers.count {
+                for idx in treeGeometry.dividers.count..<dividerViews.count {
+                    dividerViews[idx].isHidden = true
+                }
             }
         } else {
             if primarySlot.cardClipView.frame != fullCardFrame {
                 cardGeometryChanged = true
             }
             primarySlot.layout(cardFrame: fullCardFrame)
+            for divider in dividerViews where !divider.isHidden {
+                divider.isHidden = true
+            }
         }
 
         if cardGeometryChanged {

@@ -6,7 +6,19 @@ import SwiftUI
 /// exact visual rhythm. Clicking either half activates the split group and focuses that pane;
 /// hovering a half reveals its full title tooltip and compact close button; right-clicking
 /// exposes dedicated Unsplit, Swap, Orientation, and tab management actions.
-struct SplitTabCapsuleItem: View {
+struct SplitTabCapsuleItem: View, Equatable {
+    private struct TabRenderSnapshot: Equatable {
+        let id: UUID
+        let title: String
+        let faviconLocalFile: URL?
+        let favicon: URL?
+        let faviconVersion: Int
+        let isWebViewReady: Bool
+        let isPlayingMedia: Bool
+        let type: TabType
+        let isAgentActive: Bool
+    }
+
     let group: SplitViewGroup
     let tabs: [Tab]
     let activeTabID: UUID?
@@ -22,13 +34,86 @@ struct SplitTabCapsuleItem: View {
     let onDuplicate: (Tab) -> Void
     let onMoveToContainer: (Tab, TabContainer) -> Void
     let onUnsplit: (Tab) -> Void
+    var onUnsplitAll: (() -> Void)? = nil
     let onSwap: (Tab) -> Void
     let onToggleAxis: (Tab) -> Void
+    var onApplyPreset: ((SplitLayoutPreset) -> Void)? = nil
     let availableContainers: [TabContainer]
+
+    private let snapshots: [TabRenderSnapshot]
+    private let focusedTabIDInGroup: UUID?
 
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredTabID: UUID?
+
+    init(
+        group: SplitViewGroup,
+        tabs: [Tab],
+        activeTabID: UUID?,
+        draggedItem: UUID?,
+        activeAgentTabIDs: Set<UUID>,
+        agentInterfaceEnabled: Bool,
+        scrollGate: SidebarScrollGate? = nil,
+        onDrag: @escaping (UUID) -> NSItemProvider,
+        onSelect: @escaping (Tab) -> Void,
+        onPinToggle: @escaping (Tab) -> Void,
+        onFavoriteToggle: @escaping (Tab) -> Void,
+        onClose: @escaping (Tab) -> Void,
+        onDuplicate: @escaping (Tab) -> Void,
+        onMoveToContainer: @escaping (Tab, TabContainer) -> Void,
+        onUnsplit: @escaping (Tab) -> Void,
+        onUnsplitAll: (() -> Void)? = nil,
+        onSwap: @escaping (Tab) -> Void,
+        onToggleAxis: @escaping (Tab) -> Void,
+        onApplyPreset: ((SplitLayoutPreset) -> Void)? = nil,
+        availableContainers: [TabContainer]
+    ) {
+        self.group = group
+        self.tabs = tabs
+        self.activeTabID = activeTabID
+        self.draggedItem = draggedItem
+        self.activeAgentTabIDs = activeAgentTabIDs
+        self.agentInterfaceEnabled = agentInterfaceEnabled
+        self.scrollGate = scrollGate
+        self.onDrag = onDrag
+        self.onSelect = onSelect
+        self.onPinToggle = onPinToggle
+        self.onFavoriteToggle = onFavoriteToggle
+        self.onClose = onClose
+        self.onDuplicate = onDuplicate
+        self.onMoveToContainer = onMoveToContainer
+        self.onUnsplit = onUnsplit
+        self.onUnsplitAll = onUnsplitAll
+        self.onSwap = onSwap
+        self.onToggleAxis = onToggleAxis
+        self.onApplyPreset = onApplyPreset
+        self.availableContainers = availableContainers
+        self.focusedTabIDInGroup = activeTabID.flatMap { id in
+            tabs.contains(where: { $0.id == id }) ? id : nil
+        }
+        self.snapshots = tabs.map { tab in
+            TabRenderSnapshot(
+                id: tab.id,
+                title: tab.title,
+                faviconLocalFile: tab.faviconLocalFile,
+                favicon: tab.favicon,
+                faviconVersion: tab.faviconVersion,
+                isWebViewReady: tab.isWebViewReady,
+                isPlayingMedia: tab.isPlayingMedia,
+                type: tab.type,
+                isAgentActive: agentInterfaceEnabled && activeAgentTabIDs.contains(tab.id)
+            )
+        }
+    }
+
+    static func == (lhs: SplitTabCapsuleItem, rhs: SplitTabCapsuleItem) -> Bool {
+        lhs.group == rhs.group
+            && lhs.focusedTabIDInGroup == rhs.focusedTabIDInGroup
+            && lhs.draggedItem == rhs.draggedItem
+            && lhs.availableContainers.count == rhs.availableContainers.count
+            && lhs.snapshots == rhs.snapshots
+    }
 
     private var isGroupActive: Bool {
         guard let activeTabID else { return false }
@@ -44,11 +129,54 @@ struct SplitTabCapsuleItem: View {
         !isGroupActive && hoveredTabID == nil
     }
 
+    private var isTwoRowLayout: Bool {
+        tabs.count >= 3
+    }
+
     var body: some View {
         let outerShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
+        Group {
+            if isTwoRowLayout {
+                let firstRow = Array(tabs.prefix(2))
+                let secondRow = Array(tabs.dropFirst(2))
+                VStack(spacing: 2) {
+                    capsuleRow(firstRow, rowHeight: 28)
+
+                    Capsule()
+                        .fill(
+                            theme.invertedSolidWindowBackgroundColor.opacity(
+                                colorScheme == .dark ? 0.14 : 0.11
+                            )
+                        )
+                        .frame(height: 1)
+                        .padding(.horizontal, 6)
+                        .opacity(showCenterDivider ? 1 : 0.35)
+
+                    capsuleRow(secondRow, rowHeight: 28)
+                }
+            } else {
+                capsuleRow(tabs, rowHeight: 28)
+                    .frame(height: 28)
+            }
+        }
+        .padding(3)
+        .frame(height: isTwoRowLayout ? 64 : 34)
+        .background(outerBackground, in: outerShape)
+        .overlay {
+            outerShape
+                .stroke(outerBorderColor, lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .opacity(isAnyDragging ? 0.45 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: focusedTabIDInGroup)
+        .animation(.easeOut(duration: 0.12), value: hoveredTabID)
+    }
+
+    @ViewBuilder
+    private func capsuleRow(_ rowTabs: [Tab], rowHeight: CGFloat) -> some View {
         HStack(spacing: 2) {
-            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+            ForEach(Array(rowTabs.enumerated()), id: \.element.id) { index, tab in
                 if index > 0 {
                     Capsule()
                         .fill(
@@ -63,17 +191,7 @@ struct SplitTabCapsuleItem: View {
                 splitHalf(for: tab)
             }
         }
-        .padding(3)
-        .frame(height: 34)
-        .background(outerBackground, in: outerShape)
-        .overlay {
-            outerShape
-                .stroke(outerBorderColor, lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
-        .opacity(isAnyDragging ? 0.45 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: activeTabID)
-        .animation(.easeOut(duration: 0.12), value: hoveredTabID)
+        .frame(height: rowHeight)
     }
 
     private var outerBackground: Color {
@@ -197,21 +315,54 @@ struct SplitTabCapsuleItem: View {
                 Label(L10n.string("Unsplit Tab"), systemImage: "rectangle.split.2x1.slash")
             }
 
-            Button {
-                onSwap(tab)
-            } label: {
-                Label(L10n.string("Swap Split Panes"), systemImage: "arrow.left.arrow.right")
+            if tabs.count >= 3, let onUnsplitAll {
+                Button {
+                    onUnsplitAll()
+                } label: {
+                    Label(L10n.string("Unsplit All"), systemImage: "rectangle.on.rectangle.slash")
+                }
             }
 
             Button {
-                onToggleAxis(tab)
+                onSwap(tab)
             } label: {
                 Label(
-                    group.axis == .horizontal
-                        ? L10n.string("Switch to Vertical Split")
-                        : L10n.string("Switch to Horizontal Split"),
-                    systemImage: group.axis == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1"
+                    tabs.count >= 3 ? L10n.string("Rotate Split Panes") : L10n.string("Swap Split Panes"),
+                    systemImage: tabs.count >= 3 ? "arrow.triangle.2.circlepath" : "arrow.left.arrow.right"
                 )
+            }
+
+            if tabs.count >= 3, let onApplyPreset {
+                Menu {
+                    Button {
+                        onApplyPreset(.horizontal)
+                    } label: {
+                        Label(L10n.string("Columns Layout"), systemImage: "rectangle.split.3x1")
+                    }
+                    Button {
+                        onApplyPreset(.vertical)
+                    } label: {
+                        Label(L10n.string("Rows Layout"), systemImage: "rectangle.split.1x2")
+                    }
+                    Button {
+                        onApplyPreset(.grid)
+                    } label: {
+                        Label(L10n.string("Grid Layout"), systemImage: "rectangle.split.2x2")
+                    }
+                } label: {
+                    Label(L10n.string("Split Layout"), systemImage: "rectangle.split.2x2")
+                }
+            } else {
+                Button {
+                    onToggleAxis(tab)
+                } label: {
+                    Label(
+                        group.axis == .horizontal
+                            ? L10n.string("Switch to Vertical Split")
+                            : L10n.string("Switch to Horizontal Split"),
+                        systemImage: group.axis == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1"
+                    )
+                }
             }
 
             Divider()

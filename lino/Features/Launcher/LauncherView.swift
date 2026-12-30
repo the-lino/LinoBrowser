@@ -14,7 +14,7 @@ struct LauncherView: View {
     @State private var input = ""
     @State private var isVisible = false
     @State private var isDismissing = false
-    @FocusState private var isTextFieldFocused: Bool
+    @State private var isTextFieldFocused = false
     @State private var match: LauncherMatch?
     @State private var mouseHasMoved = false
     @State private var mouseMonitor: Any?
@@ -149,6 +149,15 @@ struct LauncherView: View {
                 splitTargetAxis: isEmbeddedHomeLauncher ? nil : splitLauncherAxis,
                 onTabPress: onTabPress,
                 onSubmit: onSubmit,
+                onCancel: {
+                    if isEmbeddedHomeLauncher {
+                        if isTextFieldFocused || !viewModel.suggestions.isEmpty || !input.isEmpty || match != nil {
+                            collapseEmbeddedLauncher()
+                        }
+                    } else if tabManager.activeTab != nil {
+                        dismissLauncher()
+                    }
+                },
                 viewModel: viewModel
             )
             .gradientAnimatingBorder(
@@ -185,7 +194,7 @@ struct LauncherView: View {
                     onDismiss: { dismissLauncher() },
                     splitTargetMode: isEmbeddedHomeLauncher ? .newTab : appState.launcherTargetMode
                 )
-                if isTextFieldFocused {
+                if isTextFieldFocused, viewModel.suggestions.isEmpty {
                     viewModel.currentText = input
                     viewModel.searchHandler(input)
                 }
@@ -229,8 +238,10 @@ struct LauncherView: View {
             }
             .onChange(of: isTextFieldFocused) { _, focused in
                 if focused {
-                    viewModel.currentText = input
-                    viewModel.searchHandler(input)
+                    if viewModel.suggestions.isEmpty || viewModel.currentText != input {
+                        viewModel.currentText = input
+                        viewModel.searchHandler(input)
+                    }
                 } else if isEmbeddedHomeLauncher {
                     viewModel.reset()
                 }

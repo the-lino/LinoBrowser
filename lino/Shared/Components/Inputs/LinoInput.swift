@@ -99,7 +99,7 @@ struct LinoInput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let label {
-                Text(LocalizedStringKey(label))
+                Text(verbatim: L10n.string(label))
                     .font(.system(size: fontSize - 0.5, weight: .medium))
                     .foregroundColor(isDisabled ? theme.disabledForeground : theme.foreground)
             }
@@ -113,9 +113,9 @@ struct LinoInput: View {
 
                 Group {
                     if isSecure {
-                        SecureField(LocalizedStringKey(placeholder), text: $text)
+                        SecureField(L10n.string(placeholder), text: $text)
                     } else {
-                        TextField(LocalizedStringKey(placeholder), text: $text)
+                        TextField(L10n.string(placeholder), text: $text)
                     }
                 }
                 .textFieldStyle(.plain)
@@ -142,12 +142,12 @@ struct LinoInput: View {
             .disabled(isDisabled)
 
             if let error {
-                Text(LocalizedStringKey(error))
+                Text(verbatim: L10n.string(error))
                     .font(.system(size: fontSize - 2))
                     .foregroundColor(theme.destructive)
                     .transition(.opacity.combined(with: .offset(y: -4)))
             } else if let hint {
-                Text(LocalizedStringKey(hint))
+                Text(verbatim: L10n.string(hint))
                     .font(.system(size: fontSize - 2))
                     .foregroundColor(theme.mutedForeground)
             }

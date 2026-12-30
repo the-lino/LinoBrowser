@@ -6,8 +6,11 @@ struct NormalTabsList: View {
     @Binding var draggedItem: UUID?
     var scrollGate: SidebarScrollGate?
     var dragCoordinator: TabDragCoordinator?
+    var selectedTabIDs: Set<UUID> = []
     let onDrag: (UUID) -> NSItemProvider
     let onSelect: (Tab) -> Void
+    var onTileSelected: ((SplitLayoutPreset) -> Void)? = nil
+    var onClearSelection: (() -> Void)? = nil
     let onPinToggle: (Tab) -> Void
     let onFavoriteToggle: (Tab) -> Void
     let onClose: (Tab) -> Void
@@ -41,6 +44,7 @@ struct NormalTabsList: View {
         )
         let _ = splitRevision
 
+        let isDragActive = draggedItem != nil
         LazyVStack(spacing: 8) {
             NewTabButton(
                 openTabCount: showSpaceTabCount && !tabs.isEmpty ? tabs.count : nil,
@@ -65,24 +69,34 @@ struct NormalTabsList: View {
                         onDuplicate: onDuplicate,
                         onMoveToContainer: onMoveToContainer,
                         onUnsplit: { tabManager.unsplitTab($0) },
+                        onUnsplitAll: { tabManager.unsplitAll(containing: splitTabs[0]) },
                         onSwap: { tabManager.swapSplitPanes(containing: $0) },
                         onToggleAxis: { tabManager.toggleSplitAxis(containing: $0) },
+                        onApplyPreset: { tabManager.applySplitPreset($0, containing: splitTabs[0]) },
                         availableContainers: containers
                     )
-                    .onDrop(
-                        of: [.text],
-                        delegate: TabDropDelegate(
-                            item: splitTabs[0],
-                            draggedItem: $draggedItem,
-                            targetSection: .normal,
-                            dragCoordinator: dragCoordinator,
-                            modelContext: tabManager.modelContext
-                        )
-                    )
+                    .equatable()
+                    .overlay {
+                        if isDragActive {
+                            Color.clear
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: TabDropDelegate(
+                                        item: splitTabs[0],
+                                        draggedItem: $draggedItem,
+                                        targetSection: .normal,
+                                        dragCoordinator: dragCoordinator,
+                                        modelContext: tabManager.modelContext
+                                    )
+                                )
+                        }
+                    }
                 case let .single(tab):
+                    let activeSplitCount = tabManager.activeSplitGroup?.paneCount ?? 1
                     let canSplit = activeTab != nil
                         && activeTab?.id != tab.id
                         && activeTab?.container.id == tab.container.id
+                        && activeSplitCount < SplitViewGroup.maxPanes
                     TabItem(
                         tab: tab,
                         isSelected: activeTabID == tab.id,
@@ -112,33 +126,48 @@ struct NormalTabsList: View {
                         },
                         onStartNewSplit: { axis in
                             windowServices?.appState.presentSplitLauncher(anchorTabID: tab.id, axis: axis)
-                        }
+                        },
+                        isMultiSelected: selectedTabIDs.contains(tab.id),
+                        multiSelectedCount: selectedTabIDs.count,
+                        onTileSelected: onTileSelected,
+                        onClearMultiSelection: onClearSelection
                     )
                     .equatable()
                     .onDrag { onDrag(tab.id) }
-                    .onDrop(
-                        of: [.text],
-                        delegate: TabDropDelegate(
-                            item: tab,
-                            draggedItem: $draggedItem,
-                            targetSection: .normal,
-                            dragCoordinator: dragCoordinator,
-                            modelContext: tabManager.modelContext
-                        )
-                    )
+                    .overlay {
+                        if isDragActive {
+                            Color.clear
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: TabDropDelegate(
+                                        item: tab,
+                                        draggedItem: $draggedItem,
+                                        targetSection: .normal,
+                                        dragCoordinator: dragCoordinator,
+                                        modelContext: tabManager.modelContext
+                                    )
+                                )
+                        }
+                    }
                 }
             }
         }
-        .onDrop(
-            of: [.text],
-            delegate: SectionDropDelegate(
-                items: tabs,
-                draggedItem: $draggedItem,
-                targetSection: .normal,
-                tabManager: tabManager,
-                dragCoordinator: dragCoordinator
-            )
-        )
+        .overlay {
+            if isDragActive {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onDrop(
+                        of: [.text],
+                        delegate: SectionDropDelegate(
+                            items: tabs,
+                            draggedItem: $draggedItem,
+                            targetSection: .normal,
+                            tabManager: tabManager,
+                            dragCoordinator: dragCoordinator
+                        )
+                    )
+            }
+        }
         .onAppear {
             activeAgentTabIDs = AgentActivityTracker.shared.activeTabIDs
             agentInterfaceEnabled = SettingsStore.shared.agentInterfaceEnabled

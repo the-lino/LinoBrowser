@@ -36,18 +36,504 @@ enum SplitDropZone: Equatable, Sendable {
     }
 }
 
+enum SplitLayoutPreset: String, Codable, Equatable, Sendable {
+    case horizontal
+    case vertical
+    case grid
+}
+
+enum SplitDropTarget: Equatable, Sendable {
+    case paneEdge(tabID: UUID, zone: SplitDropZone)
+    case paneCenter(tabID: UUID)
+    case rootEdge(zone: SplitDropZone)
+}
+
+/// Recursive binary split tree supporting 2–4 panes with arbitrary nested splits
+/// (e.g., 1+2 mixed layouts, 2×2 grids, 3–4 columns/rows) and independent branch ratios.
+indirect enum SplitNode: Codable, Equatable, Sendable {
+    case leaf(tabID: UUID)
+    case branch(id: UUID, axis: SplitViewAxis, ratio: CGFloat, first: SplitNode, second: SplitNode)
+
+    static let minBranchRatio: CGFloat = 0.15
+    static let maxBranchRatio: CGFloat = 0.85
+
+    static func clampRatio(_ raw: CGFloat, isTwoLeafBranch: Bool) -> CGFloat {
+        let lower = isTwoLeafBranch ? SplitViewGroup.minPrimaryRatio : minBranchRatio
+        let upper = isTwoLeafBranch ? SplitViewGroup.maxPrimaryRatio : maxBranchRatio
+        let safe = raw.isFinite ? raw : 0.5
+        return min(max(safe, lower), upper)
+    }
+
+    var paneCount: Int {
+        switch self {
+        case .leaf:
+            return 1
+        case let .branch(_, _, _, first, second):
+            return first.paneCount + second.paneCount
+        }
+    }
+
+    var leafTabIDs: [UUID] {
+        switch self {
+        case let .leaf(tabID):
+            return [tabID]
+        case let .branch(_, _, _, first, second):
+            return first.leafTabIDs + second.leafTabIDs
+        }
+    }
+
+    var firstLeafID: UUID {
+        switch self {
+        case let .leaf(tabID):
+            return tabID
+        case let .branch(_, _, _, first, _):
+            return first.firstLeafID
+        }
+    }
+
+    var lastLeafID: UUID {
+        switch self {
+        case let .leaf(tabID):
+            return tabID
+        case let .branch(_, _, _, _, second):
+            return second.lastLeafID
+        }
+    }
+
+    var rootAxis: SplitViewAxis {
+        switch self {
+        case .leaf:
+            return .horizontal
+        case let .branch(_, axis, _, _, _):
+            return axis
+        }
+    }
+
+    var rootRatio: CGFloat {
+        switch self {
+        case .leaf:
+            return 1.0
+        case let .branch(_, _, ratio, _, _):
+            return ratio
+        }
+    }
+
+    var detectedPreset: SplitLayoutPreset {
+        let axes = allBranchAxes
+        if axes.count == 1, let only = axes.first {
+            return only == .horizontal ? .horizontal : .vertical
+        }
+        return .grid
+    }
+
+    private var allBranchAxes: Set<SplitViewAxis> {
+        switch self {
+        case .leaf:
+            return []
+        case let .branch(_, axis, _, first, second):
+            return Set([axis]).union(first.allBranchAxes).union(second.allBranchAxes)
+        }
+    }
+
+    func contains(_ tabID: UUID) -> Bool {
+        switch self {
+        case let .leaf(id):
+            return id == tabID
+        case let .branch(_, _, _, first, second):
+            return first.contains(tabID) || second.contains(tabID)
+        }
+    }
+
+    func containsBranch(_ branchID: UUID) -> Bool {
+        switch self {
+        case .leaf:
+            return false
+        case let .branch(id, _, _, first, second):
+            return id == branchID || first.containsBranch(branchID) || second.containsBranch(branchID)
+        }
+    }
+
+    func branchRatio(for branchID: UUID) -> CGFloat? {
+        switch self {
+        case .leaf:
+            return nil
+        case let .branch(id, _, ratio, first, second):
+            if id == branchID { return ratio }
+            return first.branchRatio(for: branchID) ?? second.branchRatio(for: branchID)
+        }
+    }
+
+    /// Counts maximum consecutive panes along `axis` inside this subtree (used for adaptive min-size clamping).
+    func maxSpanCount(along axis: SplitViewAxis) -> Int {
+        switch self {
+        case .leaf:
+            return 1
+        case let .branch(_, branchAxis, _, first, second):
+            if branchAxis == axis {
+                return first.maxSpanCount(along: axis) + second.maxSpanCount(along: axis)
+            }
+            return max(first.maxSpanCount(along: axis), second.maxSpanCount(along: axis))
+        }
+    }
+
+    static func buildPreset(_ preset: SplitLayoutPreset, tabIDs: [UUID]) -> SplitNode? {
+        guard !tabIDs.isEmpty else { return nil }
+        let leaves = tabIDs.map { SplitNode.leaf(tabID: $0) }
+        if leaves.count == 1 { return leaves[0] }
+
+        switch preset {
+        case .horizontal:
+            return buildBalancedChain(axis: .horizontal, nodes: leaves)
+        case .vertical:
+            return buildBalancedChain(axis: .vertical, nodes: leaves)
+        case .grid:
+            switch leaves.count {
+            case 2:
+                return .branch(id: UUID(), axis: .horizontal, ratio: 0.5, first: leaves[0], second: leaves[1])
+            case 3:
+                // 1 primary on left + 2 stacked on right (reading order: 0, 1, 2)
+                let rightStack = SplitNode.branch(
+                    id: UUID(),
+                    axis: .vertical,
+                    ratio: 0.5,
+                    first: leaves[1],
+                    second: leaves[2]
+                )
+                return .branch(id: UUID(), axis: .horizontal, ratio: 0.5, first: leaves[0], second: rightStack)
+            default:
+                // 2x2 grid: Top row [0 | 1], Bottom row [2 | 3] (reading order: TL, TR, BL, BR)
+                let topRow = SplitNode.branch(
+                    id: UUID(),
+                    axis: .horizontal,
+                    ratio: 0.5,
+                    first: leaves[0],
+                    second: leaves[1]
+                )
+                let bottomRow = SplitNode.branch(
+                    id: UUID(),
+                    axis: .horizontal,
+                    ratio: 0.5,
+                    first: leaves[2],
+                    second: leaves[3]
+                )
+                return .branch(id: UUID(), axis: .vertical, ratio: 0.5, first: topRow, second: bottomRow)
+            }
+        }
+    }
+
+    static func buildBalancedChain(
+        axis: SplitViewAxis,
+        nodes: [SplitNode],
+        reusingBranchIDs branchIDs: [UUID] = []
+    ) -> SplitNode {
+        precondition(!nodes.isEmpty)
+        if nodes.count == 1 { return nodes[0] }
+        let ratio = 1.0 / CGFloat(nodes.count)
+        let id = branchIDs.first ?? UUID()
+        let restIDs = branchIDs.isEmpty ? [] : Array(branchIDs.dropFirst())
+        let second = buildBalancedChain(axis: axis, nodes: Array(nodes.dropFirst()), reusingBranchIDs: restIDs)
+        return .branch(id: id, axis: axis, ratio: ratio, first: nodes[0], second: second)
+    }
+
+    private func collectSameAxisChain(axis targetAxis: SplitViewAxis) -> (nodes: [SplitNode], branchIDs: [UUID]) {
+        switch self {
+        case .leaf:
+            return ([self], [])
+        case let .branch(id, axis, _, first, second):
+            guard axis == targetAxis else { return ([self], []) }
+            let left = first.collectSameAxisChain(axis: targetAxis)
+            let right = second.collectSameAxisChain(axis: targetAxis)
+            return (left.nodes + right.nodes, [id] + left.branchIDs + right.branchIDs)
+        }
+    }
+
+    /// Splits the leaf `targetTabID` along `zone` with `newTabID`.
+    /// When the new split extends an immediate same-axis linear chain (e.g., adding a 3rd column),
+    /// rebalances that chain to equal shares so panes stay evenly proportioned.
+    func splitting(targetTabID: UUID, with newTabID: UUID, zone: SplitDropZone) -> SplitNode? {
+        guard contains(targetTabID) else { return nil }
+        let raw = splittingLeafRaw(targetTabID: targetTabID, with: newTabID, zone: zone)
+        return raw.equalizingSameAxisChainContaining(leafID: newTabID, axis: zone.axis)
+    }
+
+    private func splittingLeafRaw(targetTabID: UUID, with newTabID: UUID, zone: SplitDropZone) -> SplitNode {
+        switch self {
+        case let .leaf(id):
+            guard id == targetTabID else { return self }
+            let existingLeaf = SplitNode.leaf(tabID: id)
+            let newLeaf = SplitNode.leaf(tabID: newTabID)
+            let first = zone.insertFirst ? newLeaf : existingLeaf
+            let second = zone.insertFirst ? existingLeaf : newLeaf
+            return .branch(id: UUID(), axis: zone.axis, ratio: 0.5, first: first, second: second)
+        case let .branch(id, axis, ratio, first, second):
+            if first.contains(targetTabID) {
+                return .branch(
+                    id: id,
+                    axis: axis,
+                    ratio: ratio,
+                    first: first.splittingLeafRaw(targetTabID: targetTabID, with: newTabID, zone: zone),
+                    second: second
+                )
+            }
+            if second.contains(targetTabID) {
+                return .branch(
+                    id: id,
+                    axis: axis,
+                    ratio: ratio,
+                    first: first,
+                    second: second.splittingLeafRaw(targetTabID: targetTabID, with: newTabID, zone: zone)
+                )
+            }
+            return self
+        }
+    }
+
+    private func equalizingSameAxisChainContaining(leafID: UUID, axis targetAxis: SplitViewAxis) -> SplitNode {
+        switch self {
+        case .leaf:
+            return self
+        case let .branch(id, axis, ratio, first, second):
+            guard contains(leafID) else { return self }
+            if axis == targetAxis {
+                let chain = collectSameAxisChain(axis: targetAxis)
+                if chain.nodes.count >= 3 {
+                    return Self.buildBalancedChain(axis: targetAxis, nodes: chain.nodes, reusingBranchIDs: chain.branchIDs)
+                }
+                return self
+            }
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: ratio,
+                first: first.equalizingSameAxisChainContaining(leafID: leafID, axis: targetAxis),
+                second: second.equalizingSameAxisChainContaining(leafID: leafID, axis: targetAxis)
+            )
+        }
+    }
+
+    /// Wraps the root tree along an outer edge (`zone`). If the root is already a same-axis
+    /// linear chain, rebalances the chain evenly; otherwise gives the new strip a clean 50% share.
+    func splittingRoot(with newTabID: UUID, zone: SplitDropZone) -> SplitNode {
+        let newLeaf = SplitNode.leaf(tabID: newTabID)
+        let first = zone.insertFirst ? newLeaf : self
+        let second = zone.insertFirst ? self : newLeaf
+        let wrapped = SplitNode.branch(id: UUID(), axis: zone.axis, ratio: 0.5, first: first, second: second)
+        let chain = wrapped.collectSameAxisChain(axis: zone.axis)
+        if chain.nodes.count >= 3 {
+            return Self.buildBalancedChain(axis: zone.axis, nodes: chain.nodes, reusingBranchIDs: chain.branchIDs)
+        }
+        return wrapped
+    }
+
+    func replacing(targetTabID: UUID, with newTabID: UUID) -> SplitNode? {
+        guard contains(targetTabID) else { return nil }
+        switch self {
+        case let .leaf(id):
+            return id == targetTabID ? .leaf(tabID: newTabID) : self
+        case let .branch(id, axis, ratio, first, second):
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: ratio,
+                first: first.replacing(targetTabID: targetTabID, with: newTabID) ?? first,
+                second: second.replacing(targetTabID: targetTabID, with: newTabID) ?? second
+            )
+        }
+    }
+
+    func swapping(_ tabA: UUID, _ tabB: UUID) -> SplitNode? {
+        guard tabA != tabB, contains(tabA), contains(tabB) else { return nil }
+        return swappingUnchecked(tabA, tabB)
+    }
+
+    private func swappingUnchecked(_ tabA: UUID, _ tabB: UUID) -> SplitNode {
+        switch self {
+        case let .leaf(id):
+            if id == tabA { return .leaf(tabID: tabB) }
+            if id == tabB { return .leaf(tabID: tabA) }
+            return self
+        case let .branch(id, axis, ratio, first, second):
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: ratio,
+                first: first.swappingUnchecked(tabA, tabB),
+                second: second.swappingUnchecked(tabA, tabB)
+            )
+        }
+    }
+
+    func removing(_ tabID: UUID) -> SplitNode? {
+        switch self {
+        case let .leaf(id):
+            return id == tabID ? nil : self
+        case let .branch(id, axis, ratio, first, second):
+            let nextFirst = first.contains(tabID) ? first.removing(tabID) : first
+            let nextSecond = second.contains(tabID) ? second.removing(tabID) : second
+            switch (nextFirst, nextSecond) {
+            case (nil, nil):
+                return nil
+            case let (surviving?, nil):
+                return surviving
+            case let (nil, surviving?):
+                return surviving
+            case let (f?, s?):
+                return .branch(id: id, axis: axis, ratio: ratio, first: f, second: s)
+            }
+        }
+    }
+
+    /// Finds the closest surviving leaf inside the sibling subtree of `tabID`.
+    func nearestSibling(of tabID: UUID) -> UUID? {
+        switch self {
+        case .leaf:
+            return nil
+        case let .branch(_, _, _, first, second):
+            if first.contains(tabID) {
+                if let inner = first.nearestSibling(of: tabID) {
+                    return inner
+                }
+                return second.firstLeafID
+            }
+            if second.contains(tabID) {
+                if let inner = second.nearestSibling(of: tabID) {
+                    return inner
+                }
+                return first.lastLeafID
+            }
+            return nil
+        }
+    }
+
+    func updatingRatio(_ ratio: CGFloat, forBranchID targetBranchID: UUID) -> SplitNode {
+        switch self {
+        case .leaf:
+            return self
+        case let .branch(id, axis, currentRatio, first, second):
+            if id == targetBranchID {
+                let isTwoLeaf = (first.paneCount == 1 && second.paneCount == 1)
+                return .branch(
+                    id: id,
+                    axis: axis,
+                    ratio: Self.clampRatio(ratio, isTwoLeafBranch: isTwoLeaf),
+                    first: first,
+                    second: second
+                )
+            }
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: currentRatio,
+                first: first.updatingRatio(ratio, forBranchID: targetBranchID),
+                second: second.updatingRatio(ratio, forBranchID: targetBranchID)
+            )
+        }
+    }
+
+    /// Equalizes the branch `targetBranchID`. If it belongs to a contiguous same-axis chain
+    /// (e.g., 3 or 4 columns), equalizes the entire chain to 1/N shares; otherwise resets to 0.5.
+    func equalizingBranch(_ targetBranchID: UUID) -> SplitNode {
+        switch self {
+        case .leaf:
+            return self
+        case let .branch(id, axis, ratio, first, second):
+            guard containsBranch(targetBranchID) else { return self }
+            let chain = collectSameAxisChain(axis: axis)
+            if chain.branchIDs.contains(targetBranchID) {
+                return Self.buildBalancedChain(axis: axis, nodes: chain.nodes, reusingBranchIDs: chain.branchIDs)
+            }
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: ratio,
+                first: first.equalizingBranch(targetBranchID),
+                second: second.equalizingBranch(targetBranchID)
+            )
+        }
+    }
+
+    func equalizingAllBranches() -> SplitNode {
+        switch self {
+        case .leaf:
+            return self
+        case let .branch(_, axis, _, _, _):
+            let chain = collectSameAxisChain(axis: axis)
+            let equalizedChildren = chain.nodes.map { $0.equalizingAllBranches() }
+            return Self.buildBalancedChain(axis: axis, nodes: equalizedChildren, reusingBranchIDs: chain.branchIDs)
+        }
+    }
+
+    /// For 2 panes: reverses order AND ratio (`1 - ratio`).
+    /// For 3–4 panes: rotates leaves cyclically by 1 slot while preserving tree geometry & ratios.
+    func swappingOrRotatingPanes() -> SplitNode {
+        let ids = leafTabIDs
+        guard ids.count >= 2 else { return self }
+        if ids.count == 2, case let .branch(id, axis, ratio, first, second) = self {
+            return .branch(
+                id: id,
+                axis: axis,
+                ratio: Self.clampRatio(1.0 - ratio, isTwoLeafBranch: true),
+                first: second,
+                second: first
+            )
+        }
+        var rotated = ids
+        let last = rotated.removeLast()
+        rotated.insert(last, at: 0)
+        var cursor = 0
+        return replacingLeavesInOrder(with: rotated, cursor: &cursor)
+    }
+
+    private func replacingLeavesInOrder(with ids: [UUID], cursor: inout Int) -> SplitNode {
+        switch self {
+        case .leaf:
+            let replacement = cursor < ids.count ? ids[cursor] : firstLeafID
+            cursor += 1
+            return .leaf(tabID: replacement)
+        case let .branch(id, axis, ratio, first, second):
+            let nextFirst = first.replacingLeavesInOrder(with: ids, cursor: &cursor)
+            let nextSecond = second.replacingLeavesInOrder(with: ids, cursor: &cursor)
+            return .branch(id: id, axis: axis, ratio: ratio, first: nextFirst, second: nextSecond)
+        }
+    }
+}
+
 struct SplitViewGroup: Codable, Identifiable, Equatable, Sendable {
-    static let maxPanes = 2
+    static let maxPanes = 4
     static let minPrimaryRatio: CGFloat = 0.2
     static let maxPrimaryRatio: CGFloat = 0.8
 
     let id: UUID
     let spaceID: UUID
-    var tabIDs: [UUID]
-    var axis: SplitViewAxis
-    var ratios: [CGFloat]
+    var root: SplitNode
     var createdAt: Date
     var lastFocusedTabID: UUID?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case spaceID
+        case root
+        case createdAt
+        case lastFocusedTabID
+        // Legacy v1 keys for seamless migration
+        case tabIDs
+        case axis
+        case ratios
+    }
+
+    init(
+        id: UUID = UUID(),
+        spaceID: UUID,
+        root: SplitNode,
+        createdAt: Date = Date(),
+        lastFocusedTabID: UUID? = nil
+    ) {
+        self.id = id
+        self.spaceID = spaceID
+        self.root = root
+        self.createdAt = createdAt
+        self.lastFocusedTabID = lastFocusedTabID
+    }
 
     init(
         id: UUID = UUID(),
@@ -58,22 +544,99 @@ struct SplitViewGroup: Codable, Identifiable, Equatable, Sendable {
         createdAt: Date = Date(),
         lastFocusedTabID: UUID? = nil
     ) {
+        let clampedIDs = Array(tabIDs.prefix(Self.maxPanes))
+        let builtRoot: SplitNode
+        if clampedIDs.count == 2 {
+            let normalized = Self.normalizeRatios(ratios, paneCount: 2)
+            builtRoot = .branch(
+                id: UUID(),
+                axis: axis,
+                ratio: normalized.first ?? 0.5,
+                first: .leaf(tabID: clampedIDs[0]),
+                second: .leaf(tabID: clampedIDs[1])
+            )
+        } else if let presetNode = SplitNode.buildPreset(axis == .horizontal ? .horizontal : .vertical, tabIDs: clampedIDs) {
+            builtRoot = presetNode
+        } else {
+            builtRoot = .leaf(tabID: clampedIDs.first ?? UUID())
+        }
+
         self.id = id
         self.spaceID = spaceID
-        self.tabIDs = tabIDs
-        self.axis = axis
-        self.ratios = Self.normalizeRatios(ratios, paneCount: tabIDs.count)
+        self.root = builtRoot
         self.createdAt = createdAt
         self.lastFocusedTabID = lastFocusedTabID
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        spaceID = try container.decode(UUID.self, forKey: .spaceID)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        lastFocusedTabID = try container.decodeIfPresent(UUID.self, forKey: .lastFocusedTabID)
+
+        if let decodedRoot = try container.decodeIfPresent(SplitNode.self, forKey: .root) {
+            root = decodedRoot
+        } else {
+            let legacyTabIDs = try container.decode([UUID].self, forKey: .tabIDs)
+            let legacyAxis = try container.decodeIfPresent(SplitViewAxis.self, forKey: .axis) ?? .horizontal
+            let legacyRatios = try container.decodeIfPresent([CGFloat].self, forKey: .ratios)
+            let clampedIDs = Array(legacyTabIDs.prefix(Self.maxPanes))
+            if clampedIDs.count == 2 {
+                let normalized = Self.normalizeRatios(legacyRatios, paneCount: 2)
+                root = .branch(
+                    id: UUID(),
+                    axis: legacyAxis,
+                    ratio: normalized.first ?? 0.5,
+                    first: .leaf(tabID: clampedIDs[0]),
+                    second: .leaf(tabID: clampedIDs[1])
+                )
+            } else if let built = SplitNode.buildPreset(legacyAxis == .horizontal ? .horizontal : .vertical, tabIDs: clampedIDs) {
+                root = built
+            } else {
+                root = .leaf(tabID: clampedIDs.first ?? UUID())
+            }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(spaceID, forKey: .spaceID)
+        try container.encode(root, forKey: .root)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(lastFocusedTabID, forKey: .lastFocusedTabID)
+    }
+
+    var tabIDs: [UUID] {
+        root.leafTabIDs
+    }
+
+    var paneCount: Int {
+        root.paneCount
+    }
+
+    var axis: SplitViewAxis {
+        root.rootAxis
+    }
+
+    var detectedPreset: SplitLayoutPreset {
+        root.detectedPreset
+    }
+
     var primaryRatio: CGFloat {
-        let normalized = Self.normalizeRatios(ratios, paneCount: tabIDs.count)
-        return normalized.first ?? 0.5
+        root.rootRatio
+    }
+
+    var ratios: [CGFloat] {
+        if paneCount == 2 {
+            return [primaryRatio, 1.0 - primaryRatio]
+        }
+        return Self.normalizeRatios(nil, paneCount: paneCount)
     }
 
     func contains(_ tabID: UUID) -> Bool {
-        tabIDs.contains(tabID)
+        root.contains(tabID)
     }
 
     func index(of tabID: UUID) -> Int? {
@@ -81,12 +644,13 @@ struct SplitViewGroup: Codable, Identifiable, Equatable, Sendable {
     }
 
     func otherTabID(from tabID: UUID) -> UUID? {
-        tabIDs.first { $0 != tabID }
+        root.nearestSibling(of: tabID) ?? tabIDs.first { $0 != tabID }
     }
 
     func adjacentTabID(from tabID: UUID) -> UUID? {
-        guard let idx = tabIDs.firstIndex(of: tabID), tabIDs.count > 1 else { return nil }
-        return tabIDs[(idx + 1) % tabIDs.count]
+        let ids = tabIDs
+        guard let idx = ids.firstIndex(of: tabID), ids.count > 1 else { return nil }
+        return ids[(idx + 1) % ids.count]
     }
 
     static func normalizeRatios(_ raw: [CGFloat]?, paneCount: Int) -> [CGFloat] {
@@ -105,7 +669,6 @@ struct SplitViewGroup: Codable, Identifiable, Equatable, Sendable {
             return [clamped, 1.0 - clamped]
         }
 
-        // Extensible fallback for future 3-4 pane layouts
         if let raw, raw.count == paneCount {
             let positive = raw.map { max(0.1, $0.isFinite ? $0 : (1.0 / CGFloat(paneCount))) }
             let sum = positive.reduce(0, +)

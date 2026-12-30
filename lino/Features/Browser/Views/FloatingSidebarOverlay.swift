@@ -4,6 +4,7 @@ import SwiftUI
 struct FloatingSidebarOverlay: View {
     @EnvironmentObject private var sidebarManager: SidebarManager
 
+    let containerWidth: CGFloat
     @Binding var showFloatingSidebar: Bool
     @Binding var isMouseOverSidebar: Bool
     var isResizing: Binding<Bool> = .constant(false)
@@ -11,56 +12,59 @@ struct FloatingSidebarOverlay: View {
     @State private var dragWidth: CGFloat?
 
     var body: some View {
-        GeometryReader { geo in
-            let totalWidth = geo.size.width
-            let maxWidth = max(SidebarManager.minSidebarWidth, min(SidebarManager.maxSidebarWidth, totalWidth * 0.35))
-            let baseWidth = sidebarManager.clampedSidebarWidth(for: totalWidth)
-            let floatingWidth = min(max(SidebarManager.minSidebarWidth, dragWidth ?? baseWidth), maxWidth)
+        let totalWidth = max(containerWidth, SidebarManager.minSidebarWidth)
+        let maxWidth = max(SidebarManager.minSidebarWidth, min(SidebarManager.maxSidebarWidth, totalWidth * 0.35))
+        let baseWidth = sidebarManager.clampedSidebarWidth(for: totalWidth)
+        let floatingWidth = min(max(SidebarManager.minSidebarWidth, dragWidth ?? baseWidth), maxWidth)
 
-            let isPrimary = sidebarManager.sidebarPosition == .primary
+        let isPrimary = sidebarManager.sidebarPosition == .primary
 
-            ZStack(alignment: isPrimary ? .leading : .trailing) {
-                // Hover arming strip first (non-hit-testable). Sidebar chrome must
-                // stay above it so settings / Space switcher remain clickable.
-                HStack(spacing: 0) {
-                    if isPrimary {
-                        hoverStrip(width: showFloatingSidebar ? floatingWidth : 10)
-                        Spacer().allowsHitTesting(false)
-                    } else {
-                        Spacer().allowsHitTesting(false)
-                        hoverStrip(width: showFloatingSidebar ? floatingWidth : 10)
-                    }
-                }
-                .zIndex(0)
-
-                if showFloatingSidebar || dragWidth != nil {
-                    FloatingSidebar()
-                        .frame(width: floatingWidth)
-                        .overlay(alignment: isPrimary ? .trailing : .leading) {
-                            ResizeHandle(
-                                dragWidth: $dragWidth,
-                                sidebarManager: sidebarManager,
-                                minWidth: SidebarManager.minSidebarWidth,
-                                maxWidth: maxWidth
-                            )
-                        }
-                        .transition(.move(edge: isPrimary ? .leading : .trailing).combined(with: .opacity))
-                        .zIndex(2)
+        ZStack(alignment: isPrimary ? .leading : .trailing) {
+            // Hover arming strip first (non-hit-testable). Sidebar chrome must
+            // stay above it so settings / Space switcher remain clickable.
+            // Disable animation on the tracking strip so AppKit NSTrackingArea isn't
+            // torn down and rebuilt 60 times during the floating sidebar slide transition.
+            HStack(spacing: 0) {
+                if isPrimary {
+                    hoverStrip(width: showFloatingSidebar ? floatingWidth : 10)
+                    Spacer().allowsHitTesting(false)
+                } else {
+                    Spacer().allowsHitTesting(false)
+                    hoverStrip(width: showFloatingSidebar ? floatingWidth : 10)
                 }
             }
-            .animation(
-                dragWidth == nil ? .spring(response: 0.24, dampingFraction: 0.88) : nil,
-                value: showFloatingSidebar
-            )
-            .onChange(of: dragWidth != nil) { _, resizing in
-                if isResizing.wrappedValue != resizing {
-                    isResizing.wrappedValue = resizing
+            .transaction { $0.animation = nil }
+            .zIndex(0)
+
+            let isVisible = showFloatingSidebar || dragWidth != nil
+            FloatingSidebar()
+                .frame(width: floatingWidth)
+                .overlay(alignment: isPrimary ? .trailing : .leading) {
+                    ResizeHandle(
+                        dragWidth: $dragWidth,
+                        sidebarManager: sidebarManager,
+                        minWidth: SidebarManager.minSidebarWidth,
+                        maxWidth: maxWidth
+                    )
                 }
+                .offset(x: isVisible ? 0 : (isPrimary ? -(floatingWidth + 16) : (floatingWidth + 16)))
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
+                .zIndex(2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(
+            dragWidth == nil ? .spring(response: 0.24, dampingFraction: 0.88) : nil,
+            value: showFloatingSidebar
+        )
+        .onChange(of: dragWidth != nil) { _, resizing in
+            if isResizing.wrappedValue != resizing {
+                isResizing.wrappedValue = resizing
             }
-            .onDisappear {
-                if isResizing.wrappedValue {
-                    isResizing.wrappedValue = false
-                }
+        }
+        .onDisappear {
+            if isResizing.wrappedValue {
+                isResizing.wrappedValue = false
             }
         }
     }

@@ -5,15 +5,15 @@
 //  Created by keni on 7/28/25.
 //
 
+import AppKit
 import SwiftUI
 
 struct FindView: View {
     @State private var searchText = ""
     @State private var matchCount = 0
     @State private var currentMatch = 0
-    @FocusState private var isTextFieldFocused: Bool
+    @State private var isTextFieldFocused = true
     @EnvironmentObject private var appState: AppState
-    @EnvironmentObject var toolbarManager: ToolbarManager
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) var colorScheme
     private let controller: FindController
@@ -62,49 +62,46 @@ struct FindView: View {
     }
 
     private var searchTextField: some View {
-        TextField("Find in page", text: $searchText)
-            .textFieldStyle(.plain)
-            .font(.system(size: 14, weight: .medium))
-            .frame(width: 200)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(textFieldBackground)
-            .foregroundColor(theme.foreground)
-            .cornerRadius(8)
-            .overlay(textFieldBorder)
-            .focused($isTextFieldFocused)
-            .onChange(of: searchText) { _, newValue in
-                Task { @MainActor in
-                    handleSearchTextChange(newValue)
+        LauncherTextField(
+            text: $searchText,
+            font: NSFont.systemFont(ofSize: 14, weight: .medium),
+            onTab: {},
+            onSubmit: {
+                handleSearchSubmit()
+            },
+            onDelete: { false },
+            onMoveUp: {
+                if !searchText.isEmpty, matchCount > 0 {
+                    controller.previousMatch()
                 }
-            }
-            .onSubmit {
-                Task { @MainActor in
-                    handleSearchSubmit()
+            },
+            onMoveDown: {
+                if !searchText.isEmpty, matchCount > 0 {
+                    controller.nextMatch()
                 }
-            }
-            .onKeyPress(.escape) {
-                Task { @MainActor in
-                    handleEscapeKey()
+            },
+            cursorColor: theme.foreground,
+            textColor: theme.foreground,
+            placeholder: L10n.string("Find in page"),
+            shouldFocus: isTextFieldFocused,
+            onFocusChange: { focused in
+                if isTextFieldFocused != focused {
+                    isTextFieldFocused = focused
                 }
-                return .handled
+            },
+            onCancel: {
+                handleEscapeKey()
             }
-            .onKeyPress(.upArrow) {
-                Task { @MainActor in
-                    if !searchText.isEmpty, matchCount > 0 {
-                        controller.previousMatch()
-                    }
-                }
-                return .handled
-            }
-            .onKeyPress(.downArrow) {
-                Task { @MainActor in
-                    if !searchText.isEmpty, matchCount > 0 {
-                        controller.nextMatch()
-                    }
-                }
-                return .handled
-            }
+        )
+        .frame(width: 200, height: 22)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(textFieldBackground)
+        .cornerRadius(8)
+        .overlay(textFieldBorder)
+        .onChange(of: searchText) { _, newValue in
+            handleSearchTextChange(newValue)
+        }
     }
 
     private var textFieldBackground: some View {
@@ -159,27 +156,17 @@ struct FindView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(
-            BlurEffectView(
-                material: .popover,
-                blendingMode: .withinWindow
-            )
-        )
+        .background(theme.mutedBackground)
         .cornerRadius(6)
     }
 
     private var noMatchesBadge: some View {
-        Text("No matches")
+        Text(verbatim: L10n.string("No matches"))
             .font(.system(size: 11, weight: .medium))
             .foregroundColor(theme.foreground)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(
-                BlurEffectView(
-                    material: .popover,
-                    blendingMode: .withinWindow
-                )
-            )
+            .background(theme.mutedBackground)
             .cornerRadius(6)
     }
 

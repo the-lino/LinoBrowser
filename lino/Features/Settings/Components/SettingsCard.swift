@@ -13,12 +13,12 @@ struct SettingsCard<Content: View>: View {
             if header != nil || description != nil {
                 VStack(alignment: .leading, spacing: 3) {
                     if let header {
-                        Text(LocalizedStringKey(header))
+                        Text(verbatim: L10n.string(header))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.foreground)
                     }
                     if let description {
-                        Text(LocalizedStringKey(description))
+                        Text(verbatim: L10n.string(description))
                             .font(.system(size: 12))
                             .foregroundStyle(theme.mutedForeground)
                     }
@@ -51,28 +51,15 @@ struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                if isLocalized {
-                    Text(LocalizedStringKey(title))
-                        .font(.system(size: 13))
-                        .foregroundStyle(theme.foreground)
-                } else {
-                    Text(title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(theme.foreground)
-                }
+                Text(verbatim: isLocalized ? L10n.string(title) : title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.foreground)
 
                 if let subtitle {
-                    if isLocalized {
-                        Text(LocalizedStringKey(subtitle))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(theme.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(subtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(theme.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(verbatim: isLocalized ? L10n.string(subtitle) : subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -132,7 +119,7 @@ struct SettingsInlineIconButton: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .help(LocalizedStringKey(helpText))
+        .help(L10n.string(helpText))
         .onHover { isHovered = $0 }
         .animation(.easeInOut(duration: 0.12), value: isHovered)
     }

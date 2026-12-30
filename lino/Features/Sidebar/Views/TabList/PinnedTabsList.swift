@@ -9,8 +9,11 @@ struct PinnedTabsList: View {
     @Binding var draggedItem: UUID?
     var scrollGate: SidebarScrollGate?
     var dragCoordinator: TabDragCoordinator?
+    var selectedTabIDs: Set<UUID> = []
     let onDrag: (UUID) -> NSItemProvider
     let onSelect: (Tab) -> Void
+    var onTileSelected: ((SplitLayoutPreset) -> Void)? = nil
+    var onClearSelection: (() -> Void)? = nil
     let onPinToggle: (Tab) -> Void
     let onFavoriteToggle: (Tab) -> Void
     let onClose: (Tab) -> Void
@@ -28,9 +31,6 @@ struct PinnedTabsList: View {
     @State private var splitRevision: UInt64 = 0
 
     @State private var hoveredFolderDropID: UUID?
-    @State private var isHeaderHovered = false
-    @State private var isHeaderActionHovered = false
-    @State private var isHeaderMenuPresented = false
 
     private var activeSpaceID: UUID? {
         containerID
@@ -64,97 +64,38 @@ struct PinnedTabsList: View {
             section: .pinned
         )
         let _ = splitRevision
+        let isDragActive = draggedItem != nil
 
         LazyVStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Pinned")
-                    .font(.callout)
-                    .foregroundStyle(theme.mutedForeground)
-
-                Spacer()
-
-                if !privacyMode.isPrivate {
-                    Button {
-                        isHeaderMenuPresented.toggle()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(
-                                isHeaderActionHovered || isHeaderMenuPresented
-                                    ? theme.foreground
-                                    : theme.mutedForeground
-                            )
-                            .frame(width: 22, height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        theme.invertedSolidWindowBackgroundColor.opacity(
-                                            isHeaderActionHovered || isHeaderMenuPresented ? 0.09 : 0
-                                        )
-                                    )
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(isHeaderHovered || isHeaderMenuPresented ? 1 : 0)
-                    .allowsHitTesting(isHeaderHovered || isHeaderMenuPresented)
-                    .onHover { isHeaderActionHovered = $0 }
-                    .animation(.easeOut(duration: 0.14), value: isHeaderHovered)
-                    .animation(.easeOut(duration: 0.12), value: isHeaderActionHovered)
-                    .help("New Folder or Import Bookmarks HTML")
-                    .popover(isPresented: $isHeaderMenuPresented, arrowEdge: .bottom) {
-                        PinnedHeaderActionsPopover(
-                            onNewFolder: {
-                                isHeaderMenuPresented = false
-                                presentCreateFolderDialog(initialTabID: nil)
-                            },
-                            onImportFromBrowser: {
-                                isHeaderMenuPresented = false
-                                openBrowserDataImporter(preferredContainerID: activeSpaceID)
-                            },
-                            onImportHTML: {
-                                isHeaderMenuPresented = false
-                                importBookmarksHTML()
-                            }
-                        )
-                    }
+            PinnedSectionHeaderView(
+                isPrivate: privacyMode.isPrivate,
+                onNewFolder: {
+                    presentCreateFolderDialog(initialTabID: nil)
+                },
+                onImportFromBrowser: {
+                    openBrowserDataImporter(preferredContainerID: activeSpaceID)
+                },
+                onImportHTML: {
+                    importBookmarksHTML()
                 }
-            }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onHover { isHeaderHovered = $0 }
-            .contextMenu {
-                if !privacyMode.isPrivate {
-                    Button {
-                        presentCreateFolderDialog(initialTabID: nil)
-                    } label: {
-                        Label("New Bookmark Folder", systemImage: "folder.badge.plus")
-                    }
-                    Button {
-                        openBrowserDataImporter(preferredContainerID: activeSpaceID)
-                    } label: {
-                        Label("Import from Browser...", systemImage: "square.and.arrow.down.on.square")
-                    }
-                    Button {
-                        importBookmarksHTML()
-                    } label: {
-                        Label("Import Bookmarks HTML...", systemImage: "square.and.arrow.down")
-                    }
-                }
-            }
-            .onDrop(
-                of: [.text],
-                delegate: PinnedFolderDropDelegate(
-                    targetFolderID: nil,
-                    draggedItem: $draggedItem,
-                    hoveredFolderDropID: $hoveredFolderDropID,
-                    tabManager: tabManager,
-                    folderStore: folderStore,
-                    isPrivate: privacyMode.isPrivate,
-                    dragCoordinator: dragCoordinator
-                )
             )
+            .overlay {
+                if isDragActive {
+                    Color.clear
+                        .onDrop(
+                            of: [.text],
+                            delegate: PinnedFolderDropDelegate(
+                                targetFolderID: nil,
+                                draggedItem: $draggedItem,
+                                hoveredFolderDropID: $hoveredFolderDropID,
+                                tabManager: tabManager,
+                                folderStore: folderStore,
+                                isPrivate: privacyMode.isPrivate,
+                                dragCoordinator: dragCoordinator
+                            )
+                        )
+                }
+            }
 
             if tabs.isEmpty && folders.isEmpty {
                 EmptyPinnedTabs()
@@ -184,18 +125,23 @@ struct PinnedTabsList: View {
                                     }
                                 }
                             )
-                            .onDrop(
-                                of: [.text],
-                                delegate: PinnedFolderDropDelegate(
-                                    targetFolderID: folder.id,
-                                    draggedItem: $draggedItem,
-                                    hoveredFolderDropID: $hoveredFolderDropID,
-                                    tabManager: tabManager,
-                                    folderStore: folderStore,
-                                    isPrivate: privacyMode.isPrivate,
-                                    dragCoordinator: dragCoordinator
-                                )
-                            )
+                            .overlay {
+                                if isDragActive {
+                                    Color.clear
+                                        .onDrop(
+                                            of: [.text],
+                                            delegate: PinnedFolderDropDelegate(
+                                                targetFolderID: folder.id,
+                                                draggedItem: $draggedItem,
+                                                hoveredFolderDropID: $hoveredFolderDropID,
+                                                tabManager: tabManager,
+                                                folderStore: folderStore,
+                                                isPrivate: privacyMode.isPrivate,
+                                                dragCoordinator: dragCoordinator
+                                            )
+                                        )
+                                }
+                            }
 
                             if folder.isExpanded {
                                 Group {
@@ -223,18 +169,23 @@ struct PinnedTabsList: View {
                                                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                                                     )
                                             )
-                                            .onDrop(
-                                                of: [.text],
-                                                delegate: PinnedFolderDropDelegate(
-                                                    targetFolderID: folder.id,
-                                                    draggedItem: $draggedItem,
-                                                    hoveredFolderDropID: $hoveredFolderDropID,
-                                                    tabManager: tabManager,
-                                                    folderStore: folderStore,
-                                                    isPrivate: privacyMode.isPrivate,
-                                                    dragCoordinator: dragCoordinator
-                                                )
-                                            )
+                                            .overlay {
+                                                if isDragActive {
+                                                    Color.clear
+                                                        .onDrop(
+                                                            of: [.text],
+                                                            delegate: PinnedFolderDropDelegate(
+                                                                targetFolderID: folder.id,
+                                                                draggedItem: $draggedItem,
+                                                                hoveredFolderDropID: $hoveredFolderDropID,
+                                                                tabManager: tabManager,
+                                                                folderStore: folderStore,
+                                                                isPrivate: privacyMode.isPrivate,
+                                                                dragCoordinator: dragCoordinator
+                                                            )
+                                                        )
+                                                }
+                                            }
                                     } else {
                                         let folderRows = SidebarSplitRowBuilder.buildRows(
                                             sectionTabs: folderTabs,
@@ -278,16 +229,22 @@ struct PinnedTabsList: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onDrop(
-            of: [.text],
-            delegate: SectionDropDelegate(
-                items: tabs,
-                draggedItem: $draggedItem,
-                targetSection: .pinned,
-                tabManager: tabManager,
-                dragCoordinator: dragCoordinator
-            )
-        )
+        .overlay {
+            if isDragActive {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onDrop(
+                        of: [.text],
+                        delegate: SectionDropDelegate(
+                            items: tabs,
+                            draggedItem: $draggedItem,
+                            targetSection: .pinned,
+                            tabManager: tabManager,
+                            dragCoordinator: dragCoordinator
+                        )
+                    )
+            }
+        }
         .onAppear {
             activeAgentTabIDs = AgentActivityTracker.shared.activeTabIDs
             agentInterfaceEnabled = SettingsStore.shared.agentInterfaceEnabled
@@ -404,22 +361,30 @@ struct PinnedTabsList: View {
                 onDuplicate: onDuplicate,
                 onMoveToContainer: onMoveToContainer,
                 onUnsplit: { tabManager.unsplitTab($0) },
+                onUnsplitAll: { tabManager.unsplitAll(containing: splitTabs[0]) },
                 onSwap: { tabManager.swapSplitPanes(containing: $0) },
                 onToggleAxis: { tabManager.toggleSplitAxis(containing: $0) },
+                onApplyPreset: { tabManager.applySplitPreset($0, containing: splitTabs[0]) },
                 availableContainers: containers
             )
-            .onDrop(
-                of: [.text],
-                delegate: PinnedTabWithFolderDropDelegate(
-                    item: splitTabs[0],
-                    targetFolderID: currentFolderID,
-                    draggedItem: $draggedItem,
-                    dragCoordinator: dragCoordinator,
-                    modelContext: tabManager.modelContext,
-                    folderStore: folderStore,
-                    isPrivate: privacyMode.isPrivate
-                )
-            )
+            .equatable()
+            .overlay {
+                if draggedItem != nil {
+                    Color.clear
+                        .onDrop(
+                            of: [.text],
+                            delegate: PinnedTabWithFolderDropDelegate(
+                                item: splitTabs[0],
+                                targetFolderID: currentFolderID,
+                                draggedItem: $draggedItem,
+                                dragCoordinator: dragCoordinator,
+                                modelContext: tabManager.modelContext,
+                                folderStore: folderStore,
+                                isPrivate: privacyMode.isPrivate
+                            )
+                        )
+                }
+            }
         case let .single(tab):
             pinnedTabRow(tab: tab, activeTabID: activeTabID, folders: folders, currentFolderID: currentFolderID)
         }
@@ -432,9 +397,11 @@ struct PinnedTabsList: View {
         folders: [PinnedFolder],
         currentFolderID: UUID?
     ) -> some View {
+        let activeSplitCount = tabManager.activeSplitGroup?.paneCount ?? 1
         let canSplit = tabManager.activeTab != nil
             && tabManager.activeTab?.id != tab.id
             && tabManager.activeTab?.container.id == tab.container.id
+            && activeSplitCount < SplitViewGroup.maxPanes
         TabItem(
             tab: tab,
             isSelected: activeTabID == tab.id,
@@ -488,22 +455,119 @@ struct PinnedTabsList: View {
             },
             onStartNewSplit: { axis in
                 windowServices?.appState.presentSplitLauncher(anchorTabID: tab.id, axis: axis)
-            }
+            },
+            isMultiSelected: selectedTabIDs.contains(tab.id),
+            multiSelectedCount: selectedTabIDs.count,
+            onTileSelected: onTileSelected,
+            onClearMultiSelection: onClearSelection
         )
         .equatable()
         .onDrag { onDrag(tab.id) }
-        .onDrop(
-            of: [.text],
-            delegate: PinnedTabWithFolderDropDelegate(
-                item: tab,
-                targetFolderID: currentFolderID,
-                draggedItem: $draggedItem,
-                dragCoordinator: dragCoordinator,
-                modelContext: tabManager.modelContext,
-                folderStore: folderStore,
-                isPrivate: privacyMode.isPrivate
-            )
-        )
+        .overlay {
+            if draggedItem != nil {
+                Color.clear
+                    .onDrop(
+                        of: [.text],
+                        delegate: PinnedTabWithFolderDropDelegate(
+                            item: tab,
+                            targetFolderID: currentFolderID,
+                            draggedItem: $draggedItem,
+                            dragCoordinator: dragCoordinator,
+                            modelContext: tabManager.modelContext,
+                            folderStore: folderStore,
+                            isPrivate: privacyMode.isPrivate
+                        )
+                    )
+            }
+        }
+    }
+}
+
+/// Isolates hover/popover state of the "Pinned" section header so hovering the header
+/// never invalidates `PinnedTabsList` or its rows/folders.
+private struct PinnedSectionHeaderView: View {
+    let isPrivate: Bool
+    let onNewFolder: () -> Void
+    let onImportFromBrowser: () -> Void
+    let onImportHTML: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHeaderHovered = false
+    @State private var isHeaderActionHovered = false
+    @State private var isHeaderMenuPresented = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: L10n.string("Pinned"))
+                .font(.callout)
+                .foregroundStyle(theme.mutedForeground)
+
+            Spacer()
+
+            if !isPrivate {
+                Button {
+                    isHeaderMenuPresented.toggle()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(
+                            isHeaderActionHovered || isHeaderMenuPresented
+                                ? theme.foreground
+                                : theme.mutedForeground
+                        )
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    theme.invertedSolidWindowBackgroundColor.opacity(
+                                        isHeaderActionHovered || isHeaderMenuPresented ? 0.09 : 0
+                                    )
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .opacity(isHeaderHovered || isHeaderMenuPresented ? 1 : 0)
+                .allowsHitTesting(isHeaderHovered || isHeaderMenuPresented)
+                .onHover { isHeaderActionHovered = $0 }
+                .animation(.easeOut(duration: 0.14), value: isHeaderHovered)
+                .animation(.easeOut(duration: 0.12), value: isHeaderActionHovered)
+                .help(L10n.string("New Folder or Import Bookmarks HTML"))
+                .popover(isPresented: $isHeaderMenuPresented, arrowEdge: .bottom) {
+                    PinnedHeaderActionsPopover(
+                        onNewFolder: {
+                            isHeaderMenuPresented = false
+                            onNewFolder()
+                        },
+                        onImportFromBrowser: {
+                            isHeaderMenuPresented = false
+                            onImportFromBrowser()
+                        },
+                        onImportHTML: {
+                            isHeaderMenuPresented = false
+                            onImportHTML()
+                        }
+                    )
+                }
+            }
+        }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { isHeaderHovered = $0 }
+        .contextMenu {
+            if !isPrivate {
+                Button(action: onNewFolder) {
+                    Label("New Bookmark Folder", systemImage: "folder.badge.plus")
+                }
+                Button(action: onImportFromBrowser) {
+                    Label("Import from Browser...", systemImage: "square.and.arrow.down.on.square")
+                }
+                Button(action: onImportHTML) {
+                    Label("Import Bookmarks HTML...", systemImage: "square.and.arrow.down")
+                }
+            }
+        }
     }
 }
 

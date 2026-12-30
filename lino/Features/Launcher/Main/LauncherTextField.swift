@@ -16,6 +16,7 @@ struct LauncherTextField: NSViewRepresentable {
     var inlineCompletion: InlineCompletion? = nil
     var onDeletingChange: ((Bool) -> Void)? = nil
     var onClearInlineCompletion: (() -> Void)? = nil
+    var onCancel: (() -> Void)? = nil
 
     class CustomTextField: NSTextField {
         var cursorColor: NSColor?
@@ -35,6 +36,17 @@ struct LauncherTextField: NSViewRepresentable {
             )
             textView.textContainer?.lineBreakMode = .byClipping
             textView.textContainer?.maximumNumberOfLines = 1
+            // URL, Launcher, and Find fields are technical/search inputs; disabling text-checking
+            // avoids NSSpellChecker/liblangid main-thread work and smart-quote/dash mangling.
+            textView.isContinuousSpellCheckingEnabled = false
+            textView.isGrammarCheckingEnabled = false
+            textView.isAutomaticSpellingCorrectionEnabled = false
+            textView.isAutomaticQuoteSubstitutionEnabled = false
+            textView.isAutomaticDashSubstitutionEnabled = false
+            textView.isAutomaticTextReplacementEnabled = false
+            textView.isAutomaticLinkDetectionEnabled = false
+            textView.isAutomaticDataDetectionEnabled = false
+            textView.smartInsertDeleteEnabled = false
         }
 
         override func becomeFirstResponder() -> Bool {
@@ -150,6 +162,12 @@ struct LauncherTextField: NSViewRepresentable {
             context.coordinator.pendingFocus = true
         } else if !shouldFocus {
             context.coordinator.pendingFocus = false
+            if context.coordinator.lastShouldFocus,
+               let window = nsView.window,
+               window.firstResponder === nsView || window.firstResponder === nsView.currentEditor()
+            {
+                window.makeFirstResponder(nil)
+            }
         }
         context.coordinator.lastShouldFocus = shouldFocus
         if context.coordinator.pendingFocus {
@@ -198,6 +216,10 @@ struct LauncherTextField: NSViewRepresentable {
 
         func controlTextDidBeginEditing(_ obj: Notification) {
             parent.onFocusChange?(true)
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            parent.onFocusChange?(false)
         }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -294,6 +316,9 @@ struct LauncherTextField: NSViewRepresentable {
                 #selector(NSResponder.moveToEndOfParagraph(_:))
             {
                 parent.onMoveDown()
+                return true
+            } else if selector == #selector(NSResponder.cancelOperation(_:)), let onCancel = parent.onCancel {
+                onCancel()
                 return true
             }
 

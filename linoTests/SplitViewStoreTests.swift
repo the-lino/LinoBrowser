@@ -96,8 +96,10 @@ struct SplitViewStoreTests {
         #expect(loadedGroup.axis == .vertical)
         #expect(abs(loadedGroup.primaryRatio - 0.35) < 0.0001)
 
-        // Adding a 3rd tab displaces the companion non-destructively
-        let replaced = try #require(
+        // Adding a 3rd and 4th tab expands the split tree without displacing existing panes
+        let tab4 = UUID()
+        let tab5 = UUID()
+        let expanded3 = try #require(
             reloaded.createOrUpdateSplit(
                 anchorTabID: tab1,
                 newTabID: tab3,
@@ -106,13 +108,196 @@ struct SplitViewStoreTests {
                 insertFirst: true
             )
         )
-        #expect(replaced.group.tabIDs == [tab3, tab1])
-        #expect(replaced.displacedTabIDs == [tab2])
-        #expect(reloaded.group(containing: tab2, in: spaceA) == nil)
+        #expect(expanded3.group.paneCount == 3)
+        #expect(expanded3.displacedTabIDs.isEmpty)
+        #expect(Set(expanded3.group.tabIDs) == Set([tab1, tab2, tab3]))
 
-        // Pruning drops groups whose members no longer exist
+        let expanded4 = try #require(
+            reloaded.createOrUpdateSplit(
+                anchorTabID: tab2,
+                newTabID: tab4,
+                in: spaceA,
+                axis: .horizontal,
+                insertFirst: false
+            )
+        )
+        #expect(expanded4.group.paneCount == 4)
+        #expect(expanded4.displacedTabIDs.isEmpty)
+
+        // Adding a 5th tab at maxPanes (4) non-destructively displaces a companion
+        let replaced = try #require(
+            reloaded.createOrUpdateSplit(
+                anchorTabID: tab1,
+                newTabID: tab5,
+                in: spaceA,
+                axis: .horizontal,
+                insertFirst: true
+            )
+        )
+        #expect(replaced.group.paneCount == 4)
+        #expect(replaced.displacedTabIDs.count == 1)
+        #expect(replaced.group.contains(tab5))
+        #expect(reloaded.group(containing: replaced.displacedTabIDs[0], in: spaceA) == nil)
+
+        // Pruning drops groups whose surviving members fall below 2
         reloaded.pruneMissingTabs(validTabIDs: [tab1], in: spaceA)
         #expect(reloaded.groups(for: spaceA).isEmpty)
+    }
+
+    @Test @MainActor func migratesLegacyV1PayloadAndSupportsMultiPaneTreeOperations() throws {
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-split-v1-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        let spaceID = UUID()
+        let groupID = UUID()
+        let tabA = UUID()
+        let tabB = UUID()
+        let tabC = UUID()
+        let tabD = UUID()
+
+        // Write legacy v1 JSON directly (tabIDs + axis + ratios, no `root` key)
+        let v1JSON = """
+        {
+          "version": 1,
+          "groupsBySpace": {
+            "\(spaceID.uuidString)": [
+              {
+                "id": "\(groupID.uuidString)",
+                "spaceID": "\(spaceID.uuidString)",
+                "tabIDs": ["\(tabA.uuidString)", "\(tabB.uuidString)"],
+                "axis": "horizontal",
+                "ratios": [0.6, 0.4],
+                "createdAt": 0,
+                "lastFocusedTabID": "\(tabB.uuidString)"
+              }
+            ]
+          }
+        }
+        """
+        try Data(v1JSON.utf8).write(to: tempFile)
+
+        let store = SplitViewStore(fileURL: tempFile, persistsToDisk: true)
+        let migrated = try #require(store.group(id: groupID, in: spaceID))
+        #expect(migrated.tabIDs == [tabA, tabB])
+        #expect(migrated.axis == .horizontal)
+        #expect(abs(migrated.primaryRatio - 0.6) < 0.0001)
+
+        // Drop tabC onto tabB's bottom edge -> 1+2 mixed layout (A | (B / C))
+        let drop3 = try #require(
+            store.applyDrop(
+                draggedTabID: tabC,
+                target: .paneEdge(tabID: tabB, zone: .bottom),
+                activeGroupID: groupID,
+                activeTabID: tabA,
+                in: spaceID
+            )
+        )
+        #expect(drop3.group.tabIDs == [tabA, tabB, tabC])
+        #expect(drop3.group.detectedPreset == .grid)
+        #expect(abs(drop3.group.primaryRatio - 0.6) < 0.0001)
+
+        // Drop tabD onto outer bottom edge -> root becomes vertical split
+        let drop4 = try #require(
+            store.applyDrop(
+                draggedTabID: tabD,
+                target: .rootEdge(zone: .bottom),
+                activeGroupID: groupID,
+                activeTabID: tabC,
+                in: spaceID
+            )
+        )
+        #expect(drop4.group.paneCount == 4)
+        #expect(drop4.group.axis == .vertical)
+        #expect(drop4.group.tabIDs == [tabA, tabB, tabC, tabD])
+
+        // Swap two internal panes via center drop preserves tree structure
+        let swapped = try #require(
+            store.applyDrop(
+                draggedTabID: tabA,
+                target: .paneCenter(tabID: tabD),
+                activeGroupID: groupID,
+                activeTabID: tabA,
+                in: spaceID
+            )
+        )
+        #expect(swapped.group.tabIDs == [tabD, tabB, tabC, tabA])
+        #expect(swapped.displacedTabIDs.isEmpty)
+
+        // Apply 2x2 grid preset & verify reading order
+        let gridded = try #require(store.applyPreset(.grid, in: groupID, spaceID: spaceID))
+        #expect(gridded.tabIDs == [tabD, tabB, tabC, tabA])
+        #expect(gridded.detectedPreset == .grid)
+
+        // Apply 3-column layout after unsplitting 1 tab and verify chain equalization
+        let unsplitRes = try #require(store.unsplitDetailed(tabID: tabA, in: spaceID))
+        #expect(unsplitRes.remainingGroup?.paneCount == 3)
+        #expect(unsplitRes.nearestSiblingID == tabC)
+
+        let threeCols = try #require(store.applyPreset(.horizontal, in: groupID, spaceID: spaceID))
+        #expect(threeCols.detectedPreset == .horizontal)
+        if case let .branch(rootID, _, _, _, _) = threeCols.root {
+            store.updateBranchRatio(0.55, branchID: rootID, for: groupID, spaceID: spaceID, persist: true)
+            let equalized = try #require(store.equalizeBranch(rootID, in: groupID, spaceID: spaceID))
+            #expect(abs(equalized.primaryRatio - (1.0 / 3.0)) < 0.001)
+        } else {
+            Issue.record("Expected branch root for 3-column layout")
+        }
+
+        // Reload v2 JSON from disk
+        let reloaded = SplitViewStore(fileURL: tempFile, persistsToDisk: true)
+        let persisted = try #require(reloaded.group(id: groupID, in: spaceID))
+        #expect(persisted.paneCount == 3)
+        #expect(abs(persisted.primaryRatio - (1.0 / 3.0)) < 0.001)
+    }
+
+    @Test @MainActor func tileTabsAndMultiPaneUnsplitFocusAndFreezeProtection() throws {
+        let (manager, space, context) = try makeTabManager()
+        let otherSpace = manager.createContainer(name: "Other", emoji: "🌍")
+
+        let t1 = makeTab(title: "One", urlString: "https://one.example.com", container: space, order: 5, context: context, manager: manager)
+        let t2 = makeTab(title: "Two", urlString: "https://two.example.com", container: space, order: 4, context: context, manager: manager)
+        let t3 = makeTab(title: "Three", urlString: "https://three.example.com", container: space, order: 3, context: context, manager: manager)
+        let t4 = makeTab(title: "Four", urlString: "https://four.example.com", container: space, order: 2, context: context, manager: manager)
+        let bg = makeTab(title: "BG", urlString: "https://bg.example.com", container: space, order: 1, context: context, manager: manager)
+        let foreign = makeTab(title: "Foreign", urlString: "https://foreign.example.com", container: otherSpace, order: 1, context: context, manager: manager)
+
+        for tab in [t1, t2, t3, t4, bg] {
+            tab.isWebViewReady = true
+            tab.lastAccessedAt = Date().addingTimeInterval(-3600)
+        }
+
+        // Tile 4 tabs into 2x2 grid (ignoring cross-space tab)
+        let group = try #require(manager.tileTabs([t1, t2, t3, t4, foreign], preset: .grid))
+        #expect(group.paneCount == 4)
+        #expect(manager.visibleTabs.map(\.id) == [t1.id, t2.id, t3.id, t4.id])
+
+        // Freeze protection spares all 4 visible panes and only freezes `bg`
+        var frozenIDs: [UUID] = []
+        let frozenCount = manager.freezeIdleBackgroundTabs(
+            now: Date(),
+            normalMinIdleSeconds: 60,
+            containers: [space],
+            freezeAction: { tab in
+                frozenIDs.append(tab.id)
+                return true
+            }
+        )
+        #expect(frozenCount == 1)
+        #expect(frozenIDs == [bg.id])
+
+        // Unsplit focused tab (t4) from 4-pane split -> pops t4 out and keeps focus inside remaining 3-pane split (t3)
+        manager.activateTab(t4)
+        manager.unsplitActiveTab()
+        #expect(manager.activeSplitGroup?.paneCount == 3)
+        #expect(manager.activeTab?.id == t3.id)
+        #expect(manager.visibleTabs.map(\.id) == [t1.id, t2.id, t3.id])
+
+        // Unsplit All dissolves entire 3-pane group while keeping activeTab (t3) solo
+        manager.unsplitAllActive()
+        #expect(manager.activeSplitGroup == nil)
+        #expect(manager.activeTab?.id == t3.id)
+        #expect(manager.visibleTabs.map(\.id) == [t3.id])
     }
 
     // MARK: - TabManager Integration & Same-Space Guard
@@ -320,6 +505,105 @@ struct SplitViewStoreTests {
         #expect(SplitTabDropOverlayView.dropZone(for: NSPoint(x: 500, y: 515), in: bounds, previousZone: .top) == .top)
         // Outside bounds returns nil
         #expect(SplitTabDropOverlayView.dropZone(for: NSPoint(x: -10, y: 350), in: bounds) == nil)
+    }
+
+    @Test @MainActor func treeLayoutGeometryHandlesGridMixedAndNarrowWindowClamping() throws {
+        let container = CGRect(x: 6, y: 6, width: 1006, height: 706)
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let d = UUID()
+
+        // 2x2 Grid: Top row [a | b], Bottom row [c | d]
+        let gridRoot = try #require(SplitNode.buildPreset(.grid, tabIDs: [a, b, c, d]))
+        let grid = BrowserContentPaneViewController.computeTreeLayout(root: gridRoot, containerFrame: container, gap: 6)
+        #expect(grid.panes.count == 4)
+        #expect(grid.dividers.count == 3)
+
+        let byID = Dictionary(uniqueKeysWithValues: grid.panes.map { ($0.tabID, $0) })
+        let pa = try #require(byID[a])
+        let pb = try #require(byID[b])
+        let pc = try #require(byID[c])
+        let pd = try #require(byID[d])
+
+        // Top-leading and top-trailing corner flags for window chrome
+        #expect(pa.isTopLeadingCorner == true && pa.isTopTrailingCorner == false)
+        #expect(pb.isTopLeadingCorner == false && pb.isTopTrailingCorner == true)
+        #expect(pc.isTopLeadingCorner == false && pc.isTopTrailingCorner == false)
+        #expect(pd.isTopLeadingCorner == false && pd.isTopTrailingCorner == false)
+        #expect(pa.frame.width == 500 && pa.frame.height == 350)
+        #expect(pa.frame.minY > pc.frame.minY) // AppKit unflipped: top row has higher Y
+
+        // Narrow window (700px) with 4 columns must adaptively clamp with zero overflow or negative rects
+        let fourCols = try #require(SplitNode.buildPreset(.horizontal, tabIDs: [a, b, c, d]))
+        let narrow = CGRect(x: 0, y: 0, width: 700, height: 500)
+        let narrowLayout = BrowserContentPaneViewController.computeTreeLayout(root: fourCols, containerFrame: narrow, gap: 6)
+        #expect(narrowLayout.panes.count == 4)
+        for pane in narrowLayout.panes {
+            #expect(pane.frame.width > 100)
+            #expect(pane.frame.maxX <= narrow.maxX + 0.5)
+        }
+    }
+
+    @Test @MainActor func multiPaneDropOverlayResolvesRootEdgePaneEdgeCenterAndMax4Lock() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let leftID = UUID()
+        let rightID = UUID()
+        let externalID = UUID()
+        let panes: [(tabID: UUID, frame: CGRect)] = [
+            (leftID, CGRect(x: 6, y: 6, width: 491, height: 688)),
+            (rightID, CGRect(x: 503, y: 6, width: 491, height: 688)),
+        ]
+
+        // Outer bottom 22pt strip -> rootEdge(.bottom)
+        let rootBottom = SplitTabDropOverlayView.resolveDropTarget(
+            for: NSPoint(x: 500, y: 10),
+            in: bounds,
+            paneFrames: panes,
+            draggedTabID: externalID,
+            canAddPane: true
+        )
+        #expect(rootBottom == .rootEdge(zone: .bottom))
+
+        // Center of right pane -> paneCenter(rightID)
+        let rightCenter = SplitTabDropOverlayView.resolveDropTarget(
+            for: NSPoint(x: 750, y: 350),
+            in: bounds,
+            paneFrames: panes,
+            draggedTabID: externalID,
+            canAddPane: true
+        )
+        #expect(rightCenter == .paneCenter(tabID: rightID))
+
+        // Bottom edge inside right pane (above 22pt outer strip) -> paneEdge(rightID, .bottom)
+        let rightBottom = SplitTabDropOverlayView.resolveDropTarget(
+            for: NSPoint(x: 750, y: 60),
+            in: bounds,
+            paneFrames: panes,
+            draggedTabID: externalID,
+            canAddPane: true
+        )
+        #expect(rightBottom == .paneEdge(tabID: rightID, zone: .bottom))
+
+        // Dragging a pane onto itself returns nil
+        let selfDrop = SplitTabDropOverlayView.resolveDropTarget(
+            for: NSPoint(x: 250, y: 350),
+            in: bounds,
+            paneFrames: panes,
+            draggedTabID: leftID,
+            canAddPane: true
+        )
+        #expect(selfDrop == nil)
+
+        // When at 4 panes (`canAddPane == false`), external drag resolves anywhere on a pane to center replace
+        let lockedReplace = SplitTabDropOverlayView.resolveDropTarget(
+            for: NSPoint(x: 750, y: 60),
+            in: bounds,
+            paneFrames: panes,
+            draggedTabID: externalID,
+            canAddPane: false
+        )
+        #expect(lockedReplace == .paneCenter(tabID: rightID))
     }
 
     @Test @MainActor func splitTabDragSessionSynchronouslyNotifiesAndIgnoresStaleTokens() {

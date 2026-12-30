@@ -3,11 +3,12 @@ import SwiftUI
 struct LauncherMain: View {
     @Binding var text: String
     @Binding var match: LauncherMatch?
-    var isFocused: FocusState<Bool>.Binding
+    @Binding var isFocused: Bool
     var autoFocus: Bool = false
     var splitTargetAxis: SplitViewAxis? = nil
     let onTabPress: () -> Void
     let onSubmit: (String?) -> Void
+    var onCancel: (() -> Void)? = nil
     @ObservedObject var viewModel: LauncherViewModel
 
     @Environment(\.theme) private var theme
@@ -79,10 +80,10 @@ struct LauncherMain: View {
                     },
                     cursorColor: match?.color ?? theme.foreground,
                     placeholder: getPlaceholder(match: match),
-                    shouldFocus: autoFocus || isFocused.wrappedValue,
+                    shouldFocus: autoFocus || isFocused,
                     onFocusChange: { focused in
-                        if focused, !isFocused.wrappedValue {
-                            isFocused.wrappedValue = true
+                        if isFocused != focused {
+                            isFocused = focused
                         }
                     },
                     inlineCompletion: match == nil ? viewModel.inlineCompletion : nil,
@@ -91,24 +92,24 @@ struct LauncherMain: View {
                     },
                     onClearInlineCompletion: {
                         viewModel.clearInlineCompletion()
-                    }
+                    },
+                    onCancel: onCancel
                 )
                 .onChange(of: text) { _, newValue in
                     viewModel.currentText = newValue
                     // Avoid refill-on-clear while collapsing (unfocused).
-                    guard isFocused.wrappedValue else { return }
+                    guard isFocused else { return }
                     viewModel.searchHandler(newValue, isDeleting: isDeletingInput)
                     isDeletingInput = false
                 }
                 .textFieldStyle(PlainTextFieldStyle())
-                .focused(isFocused)
             }
             .animation(.easeOut(duration: 0.14), value: match?.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if match == nil, isFocused.wrappedValue, !viewModel.suggestions.isEmpty {
+            if match == nil, isFocused, !viewModel.suggestions.isEmpty {
                 LauncherSuggestionsView(
                     suggestions: viewModel.suggestions,
                     focusState: viewModel.focusState,

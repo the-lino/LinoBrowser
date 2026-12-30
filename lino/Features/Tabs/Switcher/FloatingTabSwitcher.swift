@@ -4,6 +4,30 @@ import SwiftUI
 struct TabSnapshot {
     let image: NSImage
     let url: String
+    let capturedAt: CFAbsoluteTime
+}
+
+private final class TabSwitcherSnapshotBox {
+    let snapshot: TabSnapshot
+    init(_ snapshot: TabSnapshot) { self.snapshot = snapshot }
+}
+
+private enum TabSwitcherSnapshotCache {
+    static let shared: NSCache<NSUUID, TabSwitcherSnapshotBox> = {
+        let cache = NSCache<NSUUID, TabSwitcherSnapshotBox>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    static let freshTTL: CFAbsoluteTime = 10.0
+
+    static func snapshot(for tabID: UUID) -> TabSnapshot? {
+        shared.object(forKey: tabID as NSUUID)?.snapshot
+    }
+
+    static func store(_ snapshot: TabSnapshot, for tabID: UUID) {
+        shared.setObject(TabSwitcherSnapshotBox(snapshot), forKey: tabID as NSUUID)
+    }
 }
 
 struct FloatingTabSwitcher: View {
@@ -12,7 +36,8 @@ struct FloatingTabSwitcher: View {
     @EnvironmentObject var keyModifierListener: KeyModifierListener
     @Environment(\.theme) var theme
 
-    @FocusState private var focusedTab: Tab.ID?
+    @State private var focusedTab: Tab.ID?
+    @State private var displayedTabs: [Tab] = []
     @State private var tabSnapshots: [Tab: TabSnapshot] = [:]
     @State private var isLoadingSnapshots = false
     @State private var mouseHasMoved = false
@@ -41,7 +66,8 @@ struct FloatingTabSwitcher: View {
         }
         .onAppear {
             keyModifierListener.beginMonitoringModifiers()
-            let tabs = recentTabs
+            let tabs = computeRecentTabs()
+            displayedTabs = tabs
             preloadSnapshots(for: tabs)
             if !tabs.isEmpty {
                 let to = tabs.count == 1 ? 0 : 1
@@ -58,7 +84,8 @@ struct FloatingTabSwitcher: View {
         }
         .onChange(of: appState.isFloatingTabSwitchVisible) { _, isVisible in
             if isVisible {
-                let tabs = recentTabs
+                let tabs = computeRecentTabs()
+                displayedTabs = tabs
                 preloadSnapshots(for: tabs)
                 if !tabs.isEmpty {
                     let to = tabs.count == 1 ? 0 : 1
@@ -88,7 +115,7 @@ struct FloatingTabSwitcher: View {
     }
 
     private var tabSwitcherContainer: some View {
-        let tabs = recentTabs
+        let tabs = displayedTabs
         return HStack(spacing: 12) {
             if tabManager.activeContainer != nil {
                 if tabs.isEmpty {
@@ -105,7 +132,6 @@ struct FloatingTabSwitcher: View {
                 } else {
                     ForEach(tabs, id: \.id) { tab in
                         tabPreviewItem(for: tab)
-                            .focusEffectDisabled()
                     }
                 }
             }
@@ -128,13 +154,7 @@ struct FloatingTabSwitcher: View {
                 loadingTabView
             }
         }
-        .shadow(
-            color: focusedTab == tab.id ? theme.primary.opacity(0.3) : .clear,
-            radius: 8, x: 0, y: 2
-        )
         .animation(.easeOut(duration: 0.14), value: focusedTab)
-        .focusable()
-        .focused($focusedTab, equals: tab.id)
     }
 
     private func readyTabView(for tab: Tab) -> some View {
@@ -165,7 +185,6 @@ struct FloatingTabSwitcher: View {
                 .frame(width: Constants.previewWidth, height: Constants.previewHeight)
                 .clipped()
                 .cornerRadius(Constants.cornerRadius)
-                .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 4)
                 .overlay(focusBorder(for: tab))
         } else {
             RoundedRectangle(cornerRadius: Constants.cornerRadius, style: .continuous)
@@ -231,7 +250,7 @@ struct FloatingTabSwitcher: View {
 
     // MARK: - Computed Properties
 
-    private var recentTabs: [Tab] {
+    private func computeRecentTabs() -> [Tab] {
         guard let activeContainer = tabManager.activeContainer else { return [] }
         return activeContainer.tabs
             .filter(\.isWebViewReady)
@@ -245,7 +264,8 @@ struct FloatingTabSwitcher: View {
     // MARK: - Methods
 
     private func focusNextTab() {
-        let tabs = recentTabs
+        let tabs = displayedTabs
+        guard !tabs.isEmpty else { return }
         guard let currentFocusedTab = focusedTab,
               let currentIndex = tabs.firstIndex(where: { $0.id == currentFocusedTab })
         else {
@@ -258,7 +278,8 @@ struct FloatingTabSwitcher: View {
     }
 
     private func focusPreviousTab() {
-        let tabs = recentTabs
+        let tabs = displayedTabs
+        guard !tabs.isEmpty else { return }
         guard let currentFocusedTab = focusedTab,
               let currentIndex = tabs.firstIndex(where: { $0.id == currentFocusedTab })
         else {
@@ -279,7 +300,7 @@ struct FloatingTabSwitcher: View {
         guard !newFlags.contains(.control) else { return }
 
         if let focusedTabId = focusedTab,
-           let tab = recentTabs.first(where: { $0.id == focusedTabId })
+           let tab = displayedTabs.first(where: { $0.id == focusedTabId })
         {
             tabManager.activateTab(tab)
         }
@@ -287,67 +308,67 @@ struct FloatingTabSwitcher: View {
     }
 
     private func preWarmSnapshotsIfNeeded() {
-        let tabs = recentTabs
+        let tabs = displayedTabs
         if !isLoadingSnapshots, tabSnapshots.count < tabs.count {
             preloadSnapshots(for: tabs)
         }
     }
 
     private func preloadSnapshots(for tabs: [Tab]? = nil) {
-        guard !isLoadingSnapshots else { return }
+        let targetTabs = tabs ?? displayedTabs
+        let now = CFAbsoluteTimeGetCurrent()
+        var seeded: [Tab: TabSnapshot] = [:]
+        var staleTabs: [(Tab, String)] = []
+
+        for tab in targetTabs where tab.isWebViewReady {
+            let currentURL = tab.currentPageURL?.absoluteString ?? ""
+            if let existing = tabSnapshots[tab] ?? TabSwitcherSnapshotCache.snapshot(for: tab.id) {
+                seeded[tab] = existing
+                if existing.url != currentURL || (now - existing.capturedAt) > TabSwitcherSnapshotCache.freshTTL {
+                    staleTabs.append((tab, currentURL))
+                }
+            } else {
+                staleTabs.append((tab, currentURL))
+            }
+        }
+        tabSnapshots = seeded
+
+        guard !staleTabs.isEmpty, !isLoadingSnapshots else { return }
         isLoadingSnapshots = true
 
-        let targetTabs = tabs ?? recentTabs
-        let currentTabs = Set(targetTabs)
-        tabSnapshots = tabSnapshots.filter { currentTabs.contains($0.key) }
-
-        let snapshotGroup = DispatchGroup()
-
-        for tab in targetTabs {
-            guard tab.isWebViewReady else { continue }
-
-            let currentURL = tab.currentPageURL?.absoluteString ?? ""
-
-            if let existingSnapshot = tabSnapshots[tab],
-               existingSnapshot.url == currentURL
-            {
-                continue
+        // Defer live WebKit snapshot IPC past the initial reveal spring so opening Ctrl+Tab never hitches.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard appState.isFloatingTabSwitchVisible else {
+                self.isLoadingSnapshots = false
+                return
             }
-
-            snapshotGroup.enter()
-            takeSnapshot(for: tab, url: currentURL, group: snapshotGroup)
-        }
-
-        snapshotGroup.notify(queue: .main) {
-            self.isLoadingSnapshots = false
+            let snapshotGroup = DispatchGroup()
+            for (tab, currentURL) in staleTabs {
+                snapshotGroup.enter()
+                self.takeSnapshot(for: tab, url: currentURL, group: snapshotGroup)
+            }
+            snapshotGroup.notify(queue: .main) {
+                self.isLoadingSnapshots = false
+            }
         }
     }
 
     private func takeSnapshot(for tab: Tab, url: String, group: DispatchGroup) {
-        DispatchQueue.global(qos: .userInteractive).async {
-            let config = self.createSnapshotConfiguration(for: tab)
-
+        guard tab.browserPage != nil else {
+            group.leave()
+            return
+        }
+        let config = createSnapshotConfiguration(for: tab)
+        tab.takeSnapshot(configuration: config) { image, _ in
+            guard let image else {
+                group.leave()
+                return
+            }
+            let snap = TabSnapshot(image: image, url: url, capturedAt: CFAbsoluteTimeGetCurrent())
+            TabSwitcherSnapshotCache.store(snap, for: tab.id)
             DispatchQueue.main.async {
-                guard tab.browserPage != nil else {
-                    group.leave()
-                    return
-                }
-                tab.takeSnapshot(configuration: config) { image, _ in
-                    guard let image else {
-                        group.leave()
-                        return
-                    }
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                        DispatchQueue.main.async {
-                            defer { group.leave() }
-                            guard let cgImage else { return }
-                            let originalSize = CGSize(width: cgImage.width, height: cgImage.height)
-                            let nsImage = NSImage(cgImage: cgImage, size: originalSize)
-                            self.tabSnapshots[tab] = TabSnapshot(image: nsImage, url: url)
-                        }
-                    }
-                }
+                self.tabSnapshots[tab] = snap
+                group.leave()
             }
         }
     }

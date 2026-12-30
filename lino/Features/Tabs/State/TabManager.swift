@@ -160,6 +160,11 @@ class TabManager: ObservableObject {
     }
     @Published private(set) var popupTabChangeVersion: UInt64 = 0
     @Published private(set) var splitLayoutVersion: UInt64 = 0
+    /// Containers ordered by `createdAt` ascending. Updated strictly on container CRUD/rename/sync
+    /// so `SidebarView` and `ContainerSwitcher` avoid SwiftData `@Query` invalidations on every
+    /// `Tab.lastAccessedAt` mutation or deferred `modelContext.save()`.
+    @Published private(set) var orderedContainers: [TabContainer] = []
+    private var containersChangedObserver: NSObjectProtocol?
     let splitViewStore: SplitViewStore
     let modelContainer: ModelContainer
     let modelContext: ModelContext
@@ -261,6 +266,20 @@ class TabManager: ObservableObject {
 
         initializeActiveContainerAndTab()
 
+        if !isPrivateWindow {
+            containersChangedObserver = NotificationCenter.default.addObserver(
+                forName: .tabContainersDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self, note.object as AnyObject? !== self else { return }
+                MainActor.assumeIsolated {
+                    self.cachedContainers = nil
+                    self.refreshOrderedContainers(broadcast: false)
+                }
+            }
+        }
+
         if startBackgroundMaintenance {
             // Start automatic cleanup timer (every minute) and memory pressure monitor
             startCleanupTimer()
@@ -312,7 +331,7 @@ class TabManager: ObservableObject {
         return resolvedSplitGroup(containing: activeTab)?.group
     }
 
-    /// All currently visible tabs in pane order (1 tab normally, 2 tabs when in Split View).
+    /// All currently visible tabs in pane reading order (1 tab normally, 2–4 tabs when in Split View).
     var visibleTabs: [Tab] {
         guard let activeTab else { return [] }
         if let resolved = resolvedSplitGroup(containing: activeTab) {
@@ -335,11 +354,17 @@ class TabManager: ObservableObject {
 
     private func resolvedSplitGroup(containing tab: Tab) -> (group: SplitViewGroup, tabs: [Tab])? {
         let spaceID = tab.container.id
-        guard let group = splitViewStore.group(containing: tab.id, in: spaceID) else {
+        guard var group = splitViewStore.group(containing: tab.id, in: spaceID) else {
             return nil
         }
         let tabsByID = Dictionary(uniqueKeysWithValues: tab.container.tabs.map { ($0.id, $0) })
-        let resolved = group.tabIDs.compactMap { tabsByID[$0] }
+        var cleanedRoot: SplitNode? = group.root
+        for leafID in group.tabIDs where tabsByID[leafID] == nil {
+            cleanedRoot = cleanedRoot?.removing(leafID)
+        }
+        guard let validRoot = cleanedRoot, validRoot.paneCount >= 2 else { return nil }
+        group.root = validRoot
+        let resolved = validRoot.leafTabIDs.compactMap { tabsByID[$0] }
         guard resolved.count >= 2 else { return nil }
         return (group, resolved)
     }
@@ -414,7 +439,8 @@ class TabManager: ObservableObject {
         }
 
         let now = Date()
-        let nextVisible = [primaryTab, secondaryTab]
+        let tabsByID = Dictionary(uniqueKeysWithValues: primaryTab.container.tabs.map { ($0.id, $0) })
+        let nextVisible = result.group.tabIDs.compactMap { tabsByID[$0] }
         let nextVisibleIDs = Set(nextVisible.map(\.id))
 
         for prev in previousVisible where !nextVisibleIDs.contains(prev.id) {
@@ -440,6 +466,125 @@ class TabManager: ObservableObject {
         ensureVisibleSplitPanesReady(for: nextVisible, now: now)
         splitLayoutVersion &+= 1
         scheduleDeferredSave()
+        return result.group
+    }
+
+    /// Tiles 2–4 tabs in the exact same Space using `preset` (used by sidebar multi-select tiling).
+    @discardableResult
+    func tileTabs(
+        _ tabs: [Tab],
+        preset: SplitLayoutPreset = .horizontal
+    ) -> SplitViewGroup? {
+        guard let first = tabs.first else { return nil }
+        let container = first.container
+        var uniqueTabs: [Tab] = []
+        var seen = Set<UUID>()
+        for tab in tabs where tab.container.id == container.id && seen.insert(tab.id).inserted {
+            uniqueTabs.append(tab)
+            if uniqueTabs.count == SplitViewGroup.maxPanes { break }
+        }
+        guard uniqueTabs.count >= 2 else { return nil }
+
+        let previousVisible = visibleTabs
+        let targetFocusTab = activeTab.flatMap { current in
+            uniqueTabs.first(where: { $0.id == current.id })
+        } ?? uniqueTabs[0]
+
+        guard let group = splitViewStore.createSplit(
+            tabIDs: uniqueTabs.map(\.id),
+            in: container.id,
+            preset: preset,
+            focusedTabID: targetFocusTab.id
+        ) else {
+            return nil
+        }
+
+        let now = Date()
+        let nextVisibleIDs = Set(uniqueTabs.map(\.id))
+        for prev in previousVisible where !nextVisibleIDs.contains(prev.id) {
+            if !prev.isPlayingMedia, !hasActivePopupTab(for: prev.id) {
+                prev.browserPage?.setHidden(true)
+            }
+            prev.lastAccessedAt = now
+        }
+
+        if activeContainer?.id != container.id {
+            activeContainer = container
+            container.lastAccessedAt = now
+        }
+
+        if activeTab?.id != targetFocusTab.id {
+            activeTab?.maybeIsActive = false
+            activeTab = targetFocusTab
+            activeTab?.maybeIsActive = true
+        } else {
+            activeTab?.maybeIsActive = true
+        }
+
+        ensureVisibleSplitPanesReady(for: uniqueTabs, now: now)
+        splitLayoutVersion &+= 1
+        scheduleDeferredSave()
+        if !suppressesWebViewCreation {
+            enforceLiveWebViewBudget()
+        }
+        return group
+    }
+
+    /// Applies a precision drag-and-drop target (pane edge split, pane center swap/replace, or outer root edge).
+    @discardableResult
+    func applySplitDrop(
+        draggedTab: Tab,
+        target: SplitDropTarget
+    ) -> SplitViewGroup? {
+        guard let activeTab,
+              draggedTab.container.id == activeTab.container.id
+        else { return nil }
+
+        let container = activeTab.container
+        let previousVisible = visibleTabs
+        let activeGroupID = activeSplitGroup?.id
+
+        guard let result = splitViewStore.applyDrop(
+            draggedTabID: draggedTab.id,
+            target: target,
+            activeGroupID: activeGroupID,
+            activeTabID: activeTab.id,
+            in: container.id
+        ) else {
+            return nil
+        }
+
+        let now = Date()
+        let tabsByID = Dictionary(uniqueKeysWithValues: container.tabs.map { ($0.id, $0) })
+        let nextVisible = result.group.tabIDs.compactMap { tabsByID[$0] }
+        let nextVisibleIDs = Set(nextVisible.map(\.id))
+
+        for prev in previousVisible where !nextVisibleIDs.contains(prev.id) {
+            if !prev.isPlayingMedia, !hasActivePopupTab(for: prev.id) {
+                prev.browserPage?.setHidden(true)
+            }
+            prev.lastAccessedAt = now
+        }
+
+        if activeContainer?.id != container.id {
+            activeContainer = container
+            container.lastAccessedAt = now
+        }
+
+        if self.activeTab?.id != draggedTab.id {
+            self.activeTab?.maybeIsActive = false
+            self.activeTab = draggedTab
+            self.activeTab?.maybeIsActive = true
+        } else {
+            self.activeTab?.maybeIsActive = true
+        }
+
+        ensureVisibleSplitPanesReady(for: nextVisible, now: now)
+        splitLayoutVersion &+= 1
+        scheduleDeferredSave()
+        if !suppressesWebViewCreation {
+            enforceLiveWebViewBudget()
+        }
         return result.group
     }
 
@@ -529,14 +674,26 @@ class TabManager: ObservableObject {
     }
 
     func toggleActiveSplitAxis() {
+        cycleActiveSplitLayout()
+    }
+
+    func cycleActiveSplitLayout() {
         guard let activeTab, let group = activeSplitGroup else { return }
-        guard splitViewStore.toggleAxis(in: group.id, spaceID: activeTab.container.id) != nil else { return }
+        guard splitViewStore.cycleLayoutPreset(in: group.id, spaceID: activeTab.container.id) != nil else { return }
         splitLayoutVersion &+= 1
     }
 
     func toggleSplitAxis(containing tab: Tab) {
         guard let group = splitGroup(containing: tab) else { return }
-        guard splitViewStore.toggleAxis(in: group.id, spaceID: tab.container.id) != nil else { return }
+        guard splitViewStore.cycleLayoutPreset(in: group.id, spaceID: tab.container.id) != nil else { return }
+        if activeTab.map({ group.contains($0.id) }) == true {
+            splitLayoutVersion &+= 1
+        }
+    }
+
+    func applySplitPreset(_ preset: SplitLayoutPreset, containing tab: Tab) {
+        guard let group = splitGroup(containing: tab) else { return }
+        guard splitViewStore.applyPreset(preset, in: group.id, spaceID: tab.container.id) != nil else { return }
         if activeTab.map({ group.contains($0.id) }) == true {
             splitLayoutVersion &+= 1
         }
@@ -552,6 +709,31 @@ class TabManager: ObservableObject {
         )
     }
 
+    func updateActiveSplitBranchRatio(_ ratio: CGFloat, branchID: UUID, persist: Bool) {
+        guard let activeTab, let group = activeSplitGroup else { return }
+        splitViewStore.updateBranchRatio(
+            ratio,
+            branchID: branchID,
+            for: group.id,
+            spaceID: activeTab.container.id,
+            persist: persist
+        )
+    }
+
+    func equalizeActiveSplitBranch(_ branchID: UUID) {
+        guard let activeTab, let group = activeSplitGroup else { return }
+        guard splitViewStore.equalizeBranch(branchID, in: group.id, spaceID: activeTab.container.id) != nil else { return }
+        splitLayoutVersion &+= 1
+    }
+
+    func equalizeSplitGroup(containing tab: Tab) {
+        guard let group = splitGroup(containing: tab) else { return }
+        guard splitViewStore.equalizeAllBranches(in: group.id, spaceID: tab.container.id) != nil else { return }
+        if activeTab.map({ group.contains($0.id) }) == true {
+            splitLayoutVersion &+= 1
+        }
+    }
+
     func unsplitActiveTab() {
         guard let activeTab else { return }
         unsplitTab(activeTab)
@@ -560,9 +742,51 @@ class TabManager: ObservableObject {
     func unsplitTab(_ tab: Tab) {
         let spaceID = tab.container.id
         let previousVisible = visibleTabs
-        guard let removedGroup = splitViewStore.unsplit(tabID: tab.id, in: spaceID) else { return }
+        guard let result = splitViewStore.unsplitDetailed(tabID: tab.id, in: spaceID) else { return }
 
-        let wasAffectingActive = activeTab.map { removedGroup.contains($0.id) } ?? false
+        let wasAffectingActive = activeTab.map { result.previousGroup.contains($0.id) } ?? false
+        guard wasAffectingActive else { return }
+
+        if let remainingGroup = result.remainingGroup {
+            // 3–4 pane split: pop `tab` out and keep focus inside the surviving 2–3 pane split.
+            if !tab.isPlayingMedia, !hasActivePopupTab(for: tab.id) {
+                tab.browserPage?.setHidden(true)
+            }
+            if activeTab?.id == tab.id {
+                let targetID = result.nearestSiblingID ?? remainingGroup.root.firstLeafID
+                if let sibling = tab.container.tabs.first(where: { $0.id == targetID }) {
+                    activeTab?.maybeIsActive = false
+                    activeTab = sibling
+                    activeTab?.maybeIsActive = true
+                    splitViewStore.setLastFocusedTab(sibling.id, in: remainingGroup.id, spaceID: spaceID)
+                }
+            }
+            splitLayoutVersion &+= 1
+        } else {
+            // 2-pane split dissolved: keep the active tab solo and hide the other pane.
+            let activeID = activeTab?.id
+            for prev in previousVisible where prev.id != activeID {
+                if !prev.isPlayingMedia, !hasActivePopupTab(for: prev.id) {
+                    prev.browserPage?.setHidden(true)
+                }
+            }
+            splitLayoutVersion &+= 1
+        }
+    }
+
+    func unsplitAllActive() {
+        guard let activeTab else { return }
+        unsplitAll(containing: activeTab)
+    }
+
+    func unsplitAll(containing tab: Tab) {
+        let spaceID = tab.container.id
+        let previousVisible = visibleTabs
+        guard let group = splitViewStore.group(containing: tab.id, in: spaceID),
+              splitViewStore.unsplitGroup(group.id, in: spaceID) != nil
+        else { return }
+
+        let wasAffectingActive = activeTab.map { group.contains($0.id) } ?? false
         if wasAffectingActive {
             let activeID = activeTab?.id
             for prev in previousVisible where prev.id != activeID {
@@ -650,6 +874,7 @@ class TabManager: ObservableObject {
             let newContainer = createContainer()
             activeContainer = newContainer
         }
+        refreshOrderedContainers(broadcast: false)
     }
 
     /// Mirrors persistent Spaces that have `showInPrivateMode` enabled into this Private window's
@@ -747,6 +972,7 @@ class TabManager: ObservableObject {
         cachedContainers = nil
 
         let updated = fetchContainers()
+        refreshOrderedContainers(broadcast: false)
         if updated.isEmpty {
             let fallback = createContainer()
             activeContainer = fallback
@@ -772,6 +998,7 @@ class TabManager: ObservableObject {
         self.activeTab = nil
         cachedContainers = nil
         try? modelContext.save()
+        refreshOrderedContainers(broadcast: !isPrivateWindow)
         return newContainer
     }
 
@@ -794,6 +1021,7 @@ class TabManager: ObservableObject {
         self.activeTab = nil
         cachedContainers = nil
         try? modelContext.save()
+        refreshOrderedContainers(broadcast: !isPrivateWindow)
         return copy
     }
 
@@ -821,6 +1049,7 @@ class TabManager: ObservableObject {
         container.name = name
         container.emoji = emoji
         try? modelContext.save()
+        refreshOrderedContainers(broadcast: !isPrivateWindow, forcePublish: true)
     }
 
     func deleteContainer(_ container: TabContainer) {
@@ -837,6 +1066,7 @@ class TabManager: ObservableObject {
         } else {
             cachedContainers = nil
         }
+        orderedContainers.removeAll { $0.id == containerId }
         objectWillChange.send()
         activateFallbackContainerIfNeeded(afterDeletingActiveContainer: wasActiveContainer)
 
@@ -888,6 +1118,7 @@ class TabManager: ObservableObject {
             if #available(macOS 15.4, *) {
                 WebExtensionManager.shared.purgeSpace(containerId)
             }
+            self.refreshOrderedContainers(broadcast: !self.isPrivateWindow)
             objectWillChange.send()
 
             // Website-data wipe can be slow; keep it after the Space is gone from UI/DB.
@@ -937,10 +1168,20 @@ class TabManager: ObservableObject {
     private func scheduleDeferredSave() {
         deferredSaveWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
-            try? self?.modelContext.save()
+            guard let self else { return }
+            self.deferredSaveWorkItem = nil
+            try? self.modelContext.save()
         }
         deferredSaveWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: workItem)
+        // Coalesce routine tab mutations past active UI bursts; resign-active and termination flush immediately.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: workItem)
+    }
+
+    func flushDeferredSaveIfNeeded() {
+        guard let workItem = deferredSaveWorkItem else { return }
+        workItem.cancel()
+        deferredSaveWorkItem = nil
+        try? modelContext.save()
     }
 
     private func scheduleOrphanedSettingsPruneIfNeeded() {
@@ -2298,6 +2539,9 @@ class TabManager: ObservableObject {
         cleanupTimer?.invalidate()
         postSwitchMaintenanceWorkItem?.cancel()
         memoryPressureSource?.cancel()
+        if let containersChangedObserver {
+            NotificationCenter.default.removeObserver(containersChangedObserver)
+        }
     }
 
     /// Activate a tab by its persistent id. If the tab is in a
@@ -2343,6 +2587,20 @@ class TabManager: ObservableObject {
         activateTab(targetTab)
     }
 
+    func refreshOrderedContainers(broadcast: Bool = false, forcePublish: Bool = false) {
+        let source = cachedContainers ?? fetchContainers()
+        let sorted = source.sorted { $0.createdAt < $1.createdAt }
+        let changed = forcePublish
+            || sorted.count != orderedContainers.count
+            || zip(sorted, orderedContainers).contains { $0.id != $1.id || $0.name != $1.name || $0.emoji != $1.emoji }
+        if changed {
+            orderedContainers = sorted
+        }
+        if broadcast {
+            NotificationCenter.default.post(name: .tabContainersDidChange, object: self)
+        }
+    }
+
     func fetchContainers() -> [TabContainer] {
         do {
             let descriptor = FetchDescriptor<TabContainer>(sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)])
@@ -2358,6 +2616,7 @@ class TabManager: ObservableObject {
     func reloadImportedContainers(selecting preferredContainerId: UUID? = nil) {
         cachedContainers = nil
         let containers = fetchContainers()
+        refreshOrderedContainers(broadcast: !isPrivateWindow)
         if let preferredContainerId,
            let target = containers.first(where: { $0.id == preferredContainerId })
         {

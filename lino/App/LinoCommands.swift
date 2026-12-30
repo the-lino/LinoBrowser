@@ -1,11 +1,62 @@
 import SwiftUI
 
-struct LinoCommands: Commands {
+struct LinoSidebarCommands: Commands {
     @AppStorage("AppAppearance") private var appearanceRaw: String = AppAppearance.system.rawValue
     @AppStorage("ui.sidebar.hidden") private var isSidebarHidden: Bool = false
     @AppStorage("ui.sidebar.position") private var sidebarPosition: SidebarPosition = .primary
     @AppStorage("ui.toolbar.hidden") private var isToolbarHidden: Bool = false
     @AppStorage("ui.toolbar.showfullurl") private var showFullURL: Bool = false
+    @ObservedObject private var localizationManager = LocalizationManager.shared
+    @ObservedObject private var shortcutManager = CustomKeyboardShortcutManager.shared
+
+    var body: some Commands {
+        CommandGroup(replacing: .sidebar) {
+            // APPEARANCE
+            Picker("Appearance", selection: Binding(
+                get: { AppAppearance(rawValue: appearanceRaw) ?? .system },
+                set: { newValue in
+                    appearanceRaw = newValue.rawValue
+                    NotificationCenter.default.post(
+                        name: .setAppearance,
+                        object: NSApp.keyWindow,
+                        userInfo: ["appearance": newValue.rawValue]
+                    )
+                }
+            )) {
+                ForEach(AppAppearance.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
+            Divider()
+
+            // VISIBILITY
+            Button(isSidebarHidden ? L10n.string("Show Sidebar") : L10n.string("Hide Sidebar")) {
+                NotificationCenter.default.post(name: .toggleSidebar, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.App.toggleSidebar.keyboardShortcut)
+
+            Button(isToolbarHidden ? L10n.string("Show Toolbar") : L10n.string("Hide Toolbar")) {
+                NotificationCenter.default.post(name: .toggleToolbar, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.App.toggleToolbar.keyboardShortcut)
+
+            Divider()
+
+            // LAYOUT
+            Button(sidebarPosition == .primary ? L10n.string("Right Side Tabs") : L10n.string("Left Side Tabs")) {
+                NotificationCenter.default.post(name: .toggleSidebarPosition, object: NSApp.keyWindow)
+            }
+
+            Button(showFullURL ? L10n.string("Hide Full URL") : L10n.string("Show Full URL")) {
+                NotificationCenter.default.post(name: .toggleFullURL, object: NSApp.keyWindow)
+            }
+            Divider()
+        }
+    }
+}
+
+struct LinoCommands: Commands {
     @ObservedObject private var localizationManager = LocalizationManager.shared
     @ObservedObject private var shortcutManager = CustomKeyboardShortcutManager.shared
     @ObservedObject private var onboardingController = OnboardingWindowController.shared
@@ -96,50 +147,6 @@ struct LinoCommands: Commands {
                 NotificationCenter.default.post(name: .copyAddressURL, object: NSApp.keyWindow)
             }
             .keyboardShortcut(KeyboardShortcuts.Address.copyURL.keyboardShortcut)
-        }
-
-        CommandGroup(replacing: .sidebar) {
-            // APPEARANCE
-            Picker("Appearance", selection: Binding(
-                get: { AppAppearance(rawValue: appearanceRaw) ?? .system },
-                set: { newValue in
-                    appearanceRaw = newValue.rawValue
-                    NotificationCenter.default.post(
-                        name: .setAppearance,
-                        object: NSApp.keyWindow,
-                        userInfo: ["appearance": newValue.rawValue]
-                    )
-                }
-            )) {
-                ForEach(AppAppearance.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-
-            Divider()
-
-            // VISIBILITY
-            Button(isSidebarHidden ? L10n.string("Show Sidebar") : L10n.string("Hide Sidebar")) {
-                NotificationCenter.default.post(name: .toggleSidebar, object: NSApp.keyWindow)
-            }
-            .keyboardShortcut(KeyboardShortcuts.App.toggleSidebar.keyboardShortcut)
-
-            Button(isToolbarHidden ? L10n.string("Show Toolbar") : L10n.string("Hide Toolbar")) {
-                NotificationCenter.default.post(name: .toggleToolbar, object: NSApp.keyWindow)
-            }
-            .keyboardShortcut(KeyboardShortcuts.App.toggleToolbar.keyboardShortcut)
-
-            Divider()
-
-            // LAYOUT
-            Button(sidebarPosition == .primary ? L10n.string("Right Side Tabs") : L10n.string("Left Side Tabs")) {
-                NotificationCenter.default.post(name: .toggleSidebarPosition, object: NSApp.keyWindow)
-            }
-
-            Button(showFullURL ? L10n.string("Hide Full URL") : L10n.string("Show Full URL")) {
-                NotificationCenter.default.post(name: .toggleFullURL, object: NSApp.keyWindow)
-            }
-            Divider()
         }
 
         CommandMenu("Navigation") {
@@ -252,6 +259,10 @@ struct LinoCommands: Commands {
                 NotificationCenter.default.post(name: .unsplitActiveTab, object: NSApp.keyWindow)
             }
             .keyboardShortcut(KeyboardShortcuts.Tabs.unsplit.keyboardShortcut)
+
+            Button("Unsplit All") {
+                NotificationCenter.default.post(name: .unsplitAllSplitPanes, object: NSApp.keyWindow)
+            }
 
             Divider()
 

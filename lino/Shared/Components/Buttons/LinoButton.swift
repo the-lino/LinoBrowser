@@ -125,7 +125,7 @@ struct LinoButton: View {
                         .foregroundColor(labelColor)
                 }
 
-                Text(LocalizedStringKey(label))
+                Text(verbatim: L10n.string(label))
                     .font(.system(size: fontSize, weight: .medium))
                     .foregroundColor(labelColor)
                     .lineLimit(1)

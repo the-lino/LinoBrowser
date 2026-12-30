@@ -150,6 +150,7 @@ private struct IsolatedContainerSwitcherWrapper: View {
     let onContainerSelected: (TabContainer) -> Void
 
     @State private var activeContainerID: UUID?
+    @State private var rawContainers: [TabContainer]
 
     init(
         allowsReordering: Bool,
@@ -160,6 +161,7 @@ private struct IsolatedContainerSwitcherWrapper: View {
         self.services = services
         self.onContainerSelected = onContainerSelected
         _activeContainerID = State(initialValue: services.tabManager.activeContainer?.id)
+        _rawContainers = State(initialValue: services.tabManager.orderedContainers)
     }
 
     var body: some View {
@@ -168,12 +170,16 @@ private struct IsolatedContainerSwitcherWrapper: View {
             tabManager: services.tabManager,
             resolveDialogManager: { services.dialogManager },
             activeContainerID: activeContainerID,
+            rawContainers: rawContainers,
             onContainerSelected: onContainerSelected
         )
         .onReceive(services.tabManager.$activeContainer.map(\.?.id).removeDuplicates()) { nextID in
             if activeContainerID != nextID {
                 activeContainerID = nextID
             }
+        }
+        .onReceive(services.tabManager.$orderedContainers) { nextContainers in
+            rawContainers = nextContainers
         }
     }
 }
@@ -191,6 +197,7 @@ private struct StandaloneContainerSwitcherWrapper: View {
             tabManager: tabManager,
             resolveDialogManager: { self.dialogManager },
             activeContainerID: tabManager.activeContainer?.id,
+            rawContainers: tabManager.orderedContainers,
             onContainerSelected: onContainerSelected
         )
     }
@@ -216,13 +223,13 @@ private struct ContainerSwitcherBody: View {
     let tabManager: TabManager
     let resolveDialogManager: () -> DialogManager
     let activeContainerID: UUID?
+    let rawContainers: [TabContainer]
     let onContainerSelected: (TabContainer) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.window) private var window: NSWindow?
     @Environment(\.windowServices) private var windowServices
     @EnvironmentObject var privacyMode: PrivacyMode
-    @Query(sort: \TabContainer.createdAt, order: .forward) var rawContainers: [TabContainer]
 
     @State private var spaceOrder: [UUID] = SettingsStore.shared.spaceOrder
     @State private var draftSpaceOrder: [UUID]?

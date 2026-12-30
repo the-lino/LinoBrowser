@@ -71,6 +71,10 @@ final class BrowserShellViewController: NSViewController {
     private var contentItem: NSSplitViewItem!
 
     private var windowOverlayHostingView: PassThroughHostingView<AnyView>!
+    /// Dedicated host for `FloatingSidebarOverlay` so collapsing the sidebar caches its
+    /// `SidebarView` / `NSPageView` across edge-hover peeks (hidden when closed, destroyed when
+    /// the permanent sidebar expands) instead of rebuilding the entire sidebar tree on every peek.
+    private var floatingSidebarHostingView: PassThroughHostingView<AnyView>?
     /// Toasts live in their own pass-through host so a download toast never blocks
     /// sidebar / content clicks the way the modal overlay layer would.
     private var toastOverlayHostingView: PassThroughHostingView<AnyView>!
@@ -84,6 +88,7 @@ final class BrowserShellViewController: NSViewController {
     private let sidebarEdgeTriggerView = EdgeHoverTriggerNSView()
     private let urlBarEdgeTriggerView = EdgeHoverTriggerNSView()
     private var overlayHideWorkItem: DispatchWorkItem?
+    private var floatingSidebarHideWorkItem: DispatchWorkItem?
     private var splitDragSessionObserverID: UUID?
 
     private weak var observedWindow: NSWindow?
@@ -239,13 +244,19 @@ final class BrowserShellViewController: NSViewController {
         sidebarEdgeTriggerView.onHoverEntered = { [weak self] in
             guard let self, self.services.sidebarManager.isSidebarHidden else { return }
             self.overlayState.isMouseOverSidebar = true
-            if !self.overlayState.isOverlayMounted {
-                // Mount host one tick before flipping `showFloatingSidebar` so SwiftUI runs its slide-in transition.
-                self.overlayState.isOverlayMounted = true
-                if self.windowOverlayHostingView.frame != self.view.bounds {
-                    self.windowOverlayHostingView.frame = self.view.bounds
-                }
-                self.windowOverlayHostingView.isHidden = false
+            let wasCreatedNow = (self.floatingSidebarHostingView == nil)
+            let host = self.ensureFloatingSidebarHostingView()
+            if host.frame != self.view.bounds {
+                host.frame = self.view.bounds
+            }
+            if self.overlayState.overlaySize != self.view.bounds.size {
+                self.overlayState.overlaySize = self.view.bounds.size
+            }
+            self.floatingSidebarHideWorkItem?.cancel()
+            self.floatingSidebarHideWorkItem = nil
+            host.isHidden = false
+            if wasCreatedNow {
+                // Mount host one tick before flipping `showFloatingSidebar` so the first peek runs its slide-in smoothly.
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     guard self.services.sidebarManager.isSidebarHidden, self.overlayState.isMouseOverSidebar else {
@@ -322,32 +333,30 @@ final class BrowserShellViewController: NSViewController {
                 self.layoutSplitTabDropOverlay()
             }
         }
-        splitTabDropOverlayView.onDropTabInZone = { [weak self] draggedTabID, zone in
+        splitTabDropOverlayView.paneFramesProvider = { [weak self] in
+            guard let self else { return [] }
+            return self.contentPaneVC.visiblePaneFramesInSelf().map { entry in
+                let converted = self.splitTabDropOverlayView.convert(entry.frame, from: self.contentPaneVC.view)
+                return (tabID: entry.tabID, frame: converted)
+            }
+        }
+        splitTabDropOverlayView.isDraggedTabInActiveGroup = { [weak self] draggedTabID in
+            self?.services.tabManager.activeSplitGroup?.contains(draggedTabID) ?? false
+        }
+        splitTabDropOverlayView.activePaneCountProvider = { [weak self] in
+            self?.services.tabManager.visibleTabs.count ?? 1
+        }
+        splitTabDropOverlayView.onDropTabTarget = { [weak self] draggedTabID, target in
             guard let self,
                   let activeTab = self.services.tabManager.activeTab,
                   let draggedTab = activeTab.container.tabs.first(where: { $0.id == draggedTabID })
             else {
                 return false
             }
-            let anchorTab: Tab
-            if draggedTab.id == activeTab.id {
-                guard let siblingID = self.services.tabManager.activeSplitGroup?.otherTabID(from: draggedTab.id),
-                      let siblingTab = activeTab.container.tabs.first(where: { $0.id == siblingID })
-                else {
-                    return false
-                }
-                anchorTab = siblingTab
-            } else {
-                anchorTab = activeTab
-            }
-            self.services.tabManager.splitTab(
-                anchorTab,
-                with: draggedTab,
-                axis: zone.axis,
-                insertFirst: zone.insertFirst,
-                focusSecondary: true
-            )
-            return true
+            return self.services.tabManager.applySplitDrop(
+                draggedTab: draggedTab,
+                target: target
+            ) != nil
         }
         view.addSubview(splitTabDropOverlayView)
 
@@ -389,6 +398,34 @@ final class BrowserShellViewController: NSViewController {
             ),
             window: observedWindow
         )
+    }
+
+    private func ensureFloatingSidebarHostingView() -> PassThroughHostingView<AnyView> {
+        if let existing = floatingSidebarHostingView {
+            return existing
+        }
+        let host = PassThroughHostingView(
+            rootView: services.wrapWithEnvironment(
+                FloatingSidebarHostView(overlayState: overlayState),
+                window: observedWindow
+            )
+        )
+        host.safeAreaRegions = []
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        host.isHidden = true
+        host.frame = view.bounds
+        view.addSubview(host, positioned: .below, relativeTo: windowOverlayHostingView)
+        floatingSidebarHostingView = host
+        return host
+    }
+
+    private func teardownFloatingSidebarHostingView() {
+        floatingSidebarHideWorkItem?.cancel()
+        floatingSidebarHideWorkItem = nil
+        guard let host = floatingSidebarHostingView else { return }
+        host.removeFromSuperview()
+        floatingSidebarHostingView = nil
     }
 
     private func buildToastOverlayRoot() -> AnyView {
@@ -784,10 +821,13 @@ final class BrowserShellViewController: NSViewController {
         let manager = services.sidebarManager
         configureSplitOrder(for: manager.sidebarPosition)
 
-        if !manager.isSidebarHidden, overlayState.showFloatingSidebar {
-            overlayState.showFloatingSidebar = false
-            overlayState.isMouseOverSidebar = false
-            injectSidebarMouseShield(visible: false)
+        if !manager.isSidebarHidden {
+            if overlayState.showFloatingSidebar || overlayState.isMouseOverSidebar {
+                overlayState.showFloatingSidebar = false
+                overlayState.isMouseOverSidebar = false
+                injectSidebarMouseShield(visible: false)
+            }
+            teardownFloatingSidebarHostingView()
         }
 
         if sidebarItem.isCollapsed != manager.isSidebarHidden {
@@ -939,20 +979,14 @@ final class BrowserShellViewController: NSViewController {
         }
         let hasMediaOverlay = services.mediaController.isVisible && hasOtherMedia
 
-        // Toasts intentionally excluded — they use `toastOverlayHostingView` so they
-        // never keep this modal layer up over the sidebar.
-        // While a FloatingSidebar tab drag is active, keep `windowOverlayHostingView` mounted
-        // so AppKit's drag source view isn't hidden mid-drag.
-        let keepOverlayForActiveTabDrag = sidebarCollapsed && SplitTabDragSession.shared.isActive
+        let keepFloatingSidebarVisible = sidebarCollapsed && (hasFloatingSidebarOpen || SplitTabDragSession.shared.isActive)
         let needsOverlay = hasActiveModal
             || hasTabSwitcher
             || hasDialogs
-            || hasFloatingSidebarOpen
             || hasFloatingURLBarOpen
             || hasMediaOverlay
-            || keepOverlayForActiveTabDrag
 
-        // Keep tiny native edge triggers active when collapsed so the full-window SwiftUI overlay stays hidden over WKWebView.
+        // Keep tiny native edge triggers active when collapsed so full-window SwiftUI overlays stay hidden over WKWebView.
         let hideSidebarTrigger = !sidebarCollapsed || hasFloatingSidebarOpen
         if sidebarEdgeTriggerView.isHidden != hideSidebarTrigger {
             sidebarEdgeTriggerView.isHidden = hideSidebarTrigger
@@ -965,9 +999,43 @@ final class BrowserShellViewController: NSViewController {
             layoutEdgeTriggers()
         }
 
+        // Dedicated floating sidebar host: stay mounted while collapsed (hidden when closed) so
+        // repeated edge peeks animate instantaneously without rebuilding NSPageView + ContainerView.
+        floatingSidebarHideWorkItem?.cancel()
+        floatingSidebarHideWorkItem = nil
+        if keepFloatingSidebarVisible {
+            let host = ensureFloatingSidebarHostingView()
+            if host.frame != view.bounds {
+                host.frame = view.bounds
+            }
+            if overlayState.overlaySize != view.bounds.size {
+                overlayState.overlaySize = view.bounds.size
+            }
+            if host.isHidden {
+                host.isHidden = false
+            }
+        } else if !sidebarCollapsed {
+            teardownFloatingSidebarHostingView()
+        } else if let host = floatingSidebarHostingView, !host.isHidden {
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                let stillClosed = !self.overlayState.showFloatingSidebar
+                    && !self.overlayState.isResizingFloatingSidebar
+                    && !SplitTabDragSession.shared.isActive
+                if stillClosed {
+                    self.floatingSidebarHostingView?.isHidden = true
+                }
+            }
+            floatingSidebarHideWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: workItem)
+        }
+
         overlayHideWorkItem?.cancel()
         overlayHideWorkItem = nil
         if needsOverlay {
+            if overlayState.overlaySize != view.bounds.size {
+                overlayState.overlaySize = view.bounds.size
+            }
             if !overlayState.isOverlayMounted {
                 overlayState.isOverlayMounted = true
             }
@@ -1070,11 +1138,19 @@ final class BrowserShellViewController: NSViewController {
         overlayHideWorkItem?.cancel()
         overlayHideWorkItem = nil
         let sidebarCollapsed = services.sidebarManager.isSidebarHidden
+        let keepFloatingSidebar = sidebarCollapsed && (
+            overlayState.showFloatingSidebar
+                || overlayState.isResizingFloatingSidebar
+                || SplitTabDragSession.shared.isActive
+        )
+        if !keepFloatingSidebar {
+            floatingSidebarHideWorkItem?.cancel()
+            floatingSidebarHideWorkItem = nil
+            floatingSidebarHostingView?.isHidden = true
+        }
         let needsOverlay = (services.appState.showLauncher && services.tabManager.activeTab != nil)
             || services.appState.isFloatingTabSwitchVisible
             || !services.dialogManager.dialogs.isEmpty
-            || (sidebarCollapsed && (overlayState.showFloatingSidebar || overlayState.isResizingFloatingSidebar))
-            || (sidebarCollapsed && SplitTabDragSession.shared.isActive)
             || (services.toolbarManager.isToolbarHidden
                 && services.sidebarManager.sidebarPosition != .primary
                 && overlayState.showFloatingURLBar)
@@ -1115,8 +1191,21 @@ final class BrowserShellViewController: NSViewController {
         if splitViewController.view.frame != bounds {
             splitViewController.view.frame = bounds
         }
-        if !windowOverlayHostingView.isHidden, windowOverlayHostingView.frame != bounds {
-            windowOverlayHostingView.frame = bounds
+        if !windowOverlayHostingView.isHidden {
+            if windowOverlayHostingView.frame != bounds {
+                windowOverlayHostingView.frame = bounds
+            }
+            if overlayState.overlaySize != bounds.size {
+                overlayState.overlaySize = bounds.size
+            }
+        }
+        if let floatingHost = floatingSidebarHostingView, !floatingHost.isHidden {
+            if floatingHost.frame != bounds {
+                floatingHost.frame = bounds
+            }
+            if overlayState.overlaySize != bounds.size {
+                overlayState.overlaySize = bounds.size
+            }
         }
         if !toastOverlayHostingView.isHidden, toastOverlayHostingView.frame != bounds {
             toastOverlayHostingView.frame = bounds
@@ -1249,6 +1338,24 @@ private final class WindowOverlayUIState: ObservableObject {
     @Published var isResizingFloatingSidebar = false
     @Published var showFloatingURLBar = false
     @Published var isMouseOverURLBar = false
+    @Published var overlaySize: CGSize = .zero
+}
+
+/// Hosts `FloatingSidebarOverlay` inside its own `PassThroughHostingView` so peeking at a
+/// collapsed sidebar reuses its mounted `SidebarView` / `NSPageView` without rebuilding on every hover.
+private struct FloatingSidebarHostView: View {
+    @ObservedObject var overlayState: WindowOverlayUIState
+
+    var body: some View {
+        FloatingSidebarOverlay(
+            containerWidth: overlayState.overlaySize.width,
+            showFloatingSidebar: $overlayState.showFloatingSidebar,
+            isMouseOverSidebar: $overlayState.isMouseOverSidebar,
+            isResizing: $overlayState.isResizingFloatingSidebar
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.all)
+    }
 }
 
 /// Toast-only overlay. Kept separate from modal chrome so download / status toasts
@@ -1292,44 +1399,35 @@ private struct WindowOverlaysMountedContentView: View {
     @EnvironmentObject private var dialogManager: DialogManager
 
     var body: some View {
-        GeometryReader { rootGeo in
-            ZStack(alignment: .top) {
-                // Explicit non-hit-testable base so empty overlay regions fall through.
-                Color.clear
-                    .frame(width: rootGeo.size.width, height: rootGeo.size.height)
-                    .allowsHitTesting(false)
+        let rootSize = overlayState.overlaySize
+        ZStack(alignment: .top) {
+            // Explicit non-hit-testable base so empty overlay regions fall through.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
 
-                if appState.showLauncher, tabManager.activeTab != nil {
-                    LauncherView()
-                }
-                if appState.isFloatingTabSwitchVisible {
-                    FloatingTabSwitcher()
-                }
+            if appState.showLauncher, tabManager.activeTab != nil {
+                LauncherView()
+            }
+            if appState.isFloatingTabSwitchVisible {
+                FloatingTabSwitcher()
+            }
 
-                if sidebarManager.isSidebarHidden {
-                    FloatingSidebarOverlay(
-                        showFloatingSidebar: $overlayState.showFloatingSidebar,
-                        isMouseOverSidebar: $overlayState.isMouseOverSidebar,
-                        isResizing: $overlayState.isResizingFloatingSidebar
-                    )
-                }
-
-                if toolbarManager.isToolbarHidden, sidebarManager.sidebarPosition != .primary {
-                    FloatingURLBar(
-                        showFloatingURLBar: $overlayState.showFloatingURLBar,
-                        isMouseOverURLBar: $overlayState.isMouseOverURLBar
-                    )
-                }
-
-                ShellMediaOverlayContainer(
-                    layoutState: mediaLayoutState,
-                    rootSize: rootGeo.size,
-                    showFloatingSidebar: overlayState.showFloatingSidebar
+            if toolbarManager.isToolbarHidden, sidebarManager.sidebarPosition != .primary {
+                FloatingURLBar(
+                    showFloatingURLBar: $overlayState.showFloatingURLBar,
+                    isMouseOverURLBar: $overlayState.isMouseOverURLBar
                 )
             }
-            .frame(width: rootGeo.size.width, height: rootGeo.size.height)
-            .dialogs(manager: dialogManager)
+
+            ShellMediaOverlayContainer(
+                layoutState: mediaLayoutState,
+                rootSize: rootSize,
+                showFloatingSidebar: overlayState.showFloatingSidebar
+            )
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dialogs(manager: dialogManager)
         .ignoresSafeArea(.all)
         .coordinateSpace(name: "linoBrowserRoot")
     }

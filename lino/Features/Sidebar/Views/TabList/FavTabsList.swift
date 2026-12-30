@@ -31,6 +31,7 @@ struct FavTabsGrid: View {
 
     var body: some View {
         let activeTabID = tabManager.activeTab?.id
+        let isDragActive = draggedItem != nil
         LazyVGrid(columns: adaptiveColumns, spacing: 10) {
             if tabs.isEmpty {
                 EmptyFavTabItem()
@@ -58,30 +59,41 @@ struct FavTabsGrid: View {
                     )
                     .equatable()
                     .onDrag { onDrag(tab.id) }
-                    .onDrop(
-                        of: [.text],
-                        delegate: TabDropDelegate(
-                            item: tab,
-                            draggedItem: $draggedItem,
-                            targetSection: .fav,
-                            dragCoordinator: dragCoordinator,
-                            modelContext: tabManager.modelContext
-                        )
-                    )
+                    .overlay {
+                        if isDragActive {
+                            Color.clear
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: TabDropDelegate(
+                                        item: tab,
+                                        draggedItem: $draggedItem,
+                                        targetSection: .fav,
+                                        dragCoordinator: dragCoordinator,
+                                        modelContext: tabManager.modelContext
+                                    )
+                                )
+                        }
+                    }
                 }
             }
         }
         .animation(TabDragCoordinator.reorderAnimation, value: adaptiveColumns.count)
-        .onDrop(
-            of: [.text],
-            delegate: SectionDropDelegate(
-                items: tabs,
-                draggedItem: $draggedItem,
-                targetSection: .fav,
-                tabManager: tabManager,
-                dragCoordinator: dragCoordinator
-            )
-        )
+        .overlay {
+            if isDragActive {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onDrop(
+                        of: [.text],
+                        delegate: SectionDropDelegate(
+                            items: tabs,
+                            draggedItem: $draggedItem,
+                            targetSection: .fav,
+                            tabManager: tabManager,
+                            dragCoordinator: dragCoordinator
+                        )
+                    )
+            }
+        }
         .onAppear {
             activeAgentTabIDs = AgentActivityTracker.shared.activeTabIDs
             agentInterfaceEnabled = SettingsStore.shared.agentInterfaceEnabled

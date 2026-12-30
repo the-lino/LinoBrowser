@@ -5,7 +5,7 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 content()
             }
             .padding(.horizontal, 28)

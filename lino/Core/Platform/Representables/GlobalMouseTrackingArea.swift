@@ -37,13 +37,13 @@ struct GlobalMouseTrackingArea: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         if let strip = nsView as? GlobalTrackingStrip {
-            strip.edge = edge
-            strip.padding = padding
-            strip.slack = slack
+            if strip.edge != edge { strip.edge = edge }
+            if strip.padding != padding { strip.padding = padding }
+            if strip.slack != slack { strip.slack = slack }
             strip.onHoverChange = { hovering in
                 self.mouseEntered = hovering
             }
-            if mouseEntered {
+            if mouseEntered, !strip.isMonitoringArmed {
                 strip.armMonitoringIfActive()
             }
         }
@@ -147,6 +147,10 @@ private final class GlobalTrackingStrip: NSView {
         guard inside != isInside else { return }
         isInside = inside
         onHoverChange?(inside)
+    }
+
+    var isMonitoringArmed: Bool {
+        armedMonitor != nil
     }
 
     func armMonitoringIfActive() {

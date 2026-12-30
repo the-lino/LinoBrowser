@@ -28,7 +28,11 @@ final class BrowserPaneSlotState: ObservableObject {
     @Published var splitAxis: SplitViewAxis = .horizontal
     @Published var isLeadingEdgePane: Bool = true
     @Published var isTrailingEdgePane: Bool = true
+    @Published var isTopLeadingCornerPane: Bool = true
+    @Published var isTopTrailingCornerPane: Bool = true
     @Published var toolbarDensity: PaneToolbarDensity = .regular
+    @Published var isURLBarEditing: Bool = false
+    @Published var isFullscreen: Bool = false
 }
 
 @MainActor
@@ -161,8 +165,12 @@ final class BrowserPaneSlot {
         splitAxis: SplitViewAxis,
         isLeadingEdgePane: Bool,
         isTrailingEdgePane: Bool,
+        isTopLeadingCornerPane: Bool? = nil,
+        isTopTrailingCornerPane: Bool? = nil,
         hostWindow: NSWindow?
     ) {
+        let resolvedTopLeading = isTopLeadingCornerPane ?? (splitAxis == .vertical ? paneIndex == 0 : isLeadingEdgePane)
+        let resolvedTopTrailing = isTopTrailingCornerPane ?? (splitAxis == .vertical ? paneIndex == 0 : isTrailingEdgePane)
         if slotState.tab !== tab { slotState.tab = tab }
         if slotState.isFocusedPane != isFocusedPane { slotState.isFocusedPane = isFocusedPane }
         if slotState.isInSplitView != isInSplitView { slotState.isInSplitView = isInSplitView }
@@ -170,6 +178,8 @@ final class BrowserPaneSlot {
         if slotState.splitAxis != splitAxis { slotState.splitAxis = splitAxis }
         if slotState.isLeadingEdgePane != isLeadingEdgePane { slotState.isLeadingEdgePane = isLeadingEdgePane }
         if slotState.isTrailingEdgePane != isTrailingEdgePane { slotState.isTrailingEdgePane = isTrailingEdgePane }
+        if slotState.isTopLeadingCornerPane != resolvedTopLeading { slotState.isTopLeadingCornerPane = resolvedTopLeading }
+        if slotState.isTopTrailingCornerPane != resolvedTopTrailing { slotState.isTopTrailingCornerPane = resolvedTopTrailing }
 
         if observedTab !== tab {
             observedTab = tab
@@ -486,20 +496,12 @@ private struct PaneURLBarContainerView: View {
     }
 }
 
-/// Observes `tab` strictly inside this pane's isolated URLBar `NSHostingView` so website
-/// theme-color updates (`backgroundColor` / `colorUpdated`) tint only this pane's URLBar.
+/// Observes `tab` and `slotState` strictly inside this pane's isolated URLBar `NSHostingView` so
+/// unrelated `AppState` toggles (Launcher, Find, TabSwitcher) never invalidate `URLBar`.
 private struct ActivePaneURLBarContainer: View {
-    @EnvironmentObject private var appState: AppState
+    @Environment(\.windowServices) private var windowServices
     @ObservedObject var tab: Tab
     @ObservedObject var slotState: BrowserPaneSlotState
-
-    private var isEditingThisPane: Bool {
-        guard appState.isURLBarEditing else { return false }
-        if let editingID = appState.editingURLBarTabID {
-            return editingID == tab.id
-        }
-        return slotState.isFocusedPane
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -514,21 +516,21 @@ private struct ActivePaneURLBarContainer: View {
             )
             .zIndex(1)
 
-            if isEditingThisPane {
+            if slotState.isURLBarEditing {
                 Color.black.opacity(0.15)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         DispatchQueue.main.async {
-                            appState.editingURLBarTabID = nil
-                            appState.isURLBarEditing = false
+                            windowServices?.appState.editingURLBarTabID = nil
+                            windowServices?.appState.isURLBarEditing = false
                         }
                     }
                     .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.18), value: isEditingThisPane)
+        .animation(.easeOut(duration: 0.18), value: slotState.isURLBarEditing)
     }
 }
 

@@ -63,12 +63,12 @@ struct GeneralSettingsView: View {
                     isLocalized: false
                 ) {
                     Picker("", selection: $settings.tabAliveTimeout) {
-                        Text("1 hour").tag(TimeInterval(60 * 60))
-                        Text("6 hours").tag(TimeInterval(6 * 60 * 60))
-                        Text("12 hours").tag(TimeInterval(12 * 60 * 60))
-                        Text("1 day").tag(TimeInterval(24 * 60 * 60))
-                        Text("2 days").tag(TimeInterval(2 * 24 * 60 * 60))
-                        Text("Never").tag(TimeInterval(365 * 24 * 60 * 60))
+                        Text(verbatim: L10n.string("1 hour")).tag(TimeInterval(60 * 60))
+                        Text(verbatim: L10n.string("6 hours")).tag(TimeInterval(6 * 60 * 60))
+                        Text(verbatim: L10n.string("12 hours")).tag(TimeInterval(12 * 60 * 60))
+                        Text(verbatim: L10n.string("1 day")).tag(TimeInterval(24 * 60 * 60))
+                        Text(verbatim: L10n.string("2 days")).tag(TimeInterval(2 * 24 * 60 * 60))
+                        Text(verbatim: L10n.string("Never")).tag(TimeInterval(365 * 24 * 60 * 60))
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
@@ -80,12 +80,12 @@ struct GeneralSettingsView: View {
                     isLocalized: false
                 ) {
                     Picker("", selection: $settings.tabRemovalTimeout) {
-                        Text("1 hour").tag(TimeInterval(60 * 60))
-                        Text("6 hours").tag(TimeInterval(6 * 60 * 60))
-                        Text("12 hours").tag(TimeInterval(12 * 60 * 60))
-                        Text("1 day").tag(TimeInterval(24 * 60 * 60))
-                        Text("2 days").tag(TimeInterval(2 * 24 * 60 * 60))
-                        Text("Never").tag(TimeInterval(365 * 24 * 60 * 60))
+                        Text(verbatim: L10n.string("1 hour")).tag(TimeInterval(60 * 60))
+                        Text(verbatim: L10n.string("6 hours")).tag(TimeInterval(6 * 60 * 60))
+                        Text(verbatim: L10n.string("12 hours")).tag(TimeInterval(12 * 60 * 60))
+                        Text(verbatim: L10n.string("1 day")).tag(TimeInterval(24 * 60 * 60))
+                        Text(verbatim: L10n.string("2 days")).tag(TimeInterval(2 * 24 * 60 * 60))
+                        Text(verbatim: L10n.string("Never")).tag(TimeInterval(365 * 24 * 60 * 60))
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()

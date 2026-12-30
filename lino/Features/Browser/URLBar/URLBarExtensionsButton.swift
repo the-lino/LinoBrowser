@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+private final class ExtensionAnchorBox {
+    weak var view: NSView?
+}
+
 struct URLBarExtensionsButton: View {
     @ObservedObject var tab: Tab
     let foregroundColor: Color
@@ -9,7 +13,7 @@ struct URLBarExtensionsButton: View {
     @ObservedObject private var userscriptStore = UserscriptStore.shared
     @State private var isHovering = false
     @State private var isPopoverPresented = false
-    @State private var anchorView: NSView?
+    @State private var anchorBox = ExtensionAnchorBox()
 
     private var enabledExtensions: [WebExtensionRecord] {
         guard #available(macOS 15.4, *) else { return [] }
@@ -63,7 +67,7 @@ struct URLBarExtensionsButton: View {
                     spaceID: tab.container.id,
                     isPrivate: tab.isPrivate
                 ) { view in
-                    anchorView = view
+                    anchorBox.view = view
                     if #available(macOS 15.4, *) {
                         WebExtensionManager.shared.registerToolbarAnchorView(
                             view,
@@ -77,7 +81,7 @@ struct URLBarExtensionsButton: View {
                 URLBarExtensionsPopover(
                     tab: tab,
                     extensions: enabledExtensions,
-                    anchorView: anchorView,
+                    anchorView: anchorBox.view,
                     onClose: { isPopoverPresented = false }
                 )
                 .environment(\.locale, LocalizationManager.shared.locale)

@@ -115,6 +115,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    func applicationWillResignActive(_ notification: Notification) {
+        WindowServicesHost.flushAllPendingSaves()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         AgentBridgeServer.shared.stop()
         // Release WKWebViews before process exit so com.apple.WebKit.* helpers
@@ -456,6 +460,9 @@ struct LinoApp: App {
         .defaultSize(width: 980, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .handlesExternalEvents(matching: [])
-        .commands { LinoCommands() }
+        .commands {
+            LinoCommands()
+            LinoSidebarCommands()
+        }
     }
 }

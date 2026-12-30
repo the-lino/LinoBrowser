@@ -8,6 +8,7 @@ import QuartzCore
 /// and double-clicking resets the split ratio back to 50/50.
 @MainActor
 final class SplitDividerNSView: NSView {
+    var branchID: UUID?
     var axis: SplitViewAxis = .horizontal {
         didSet {
             guard oldValue != axis else { return }
@@ -16,11 +17,16 @@ final class SplitDividerNSView: NSView {
         }
     }
 
-    /// Returns the total usable container rect (in superview coordinates) used to translate
+    var minFirstSpan: CGFloat = 260
+    var minSecondSpan: CGFloat = 260
+    var isTwoLeafBranch: Bool = true
+
+    /// Returns the subtree container rect (in superview coordinates) used to translate
     /// pointer positions into normalized split ratios.
     var containerFrameProvider: (() -> CGRect)?
     var currentRatioProvider: (() -> CGFloat)?
     var onRatioChange: ((_ ratio: CGFloat, _ isFinal: Bool) -> Void)?
+    var onDoubleClickReset: (() -> Void)?
 
     private let pillLayer = CALayer()
     private var trackingArea: NSTrackingArea?
@@ -29,9 +35,6 @@ final class SplitDividerNSView: NSView {
     private var didPushDragCursor = false
     private var dragContainerFrame: CGRect?
     private var latestDragRatio: CGFloat = 0.5
-
-    private let minHorizontalPaneWidth: CGFloat = 260
-    private let minVerticalPaneHeight: CGFloat = 200
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -108,7 +111,11 @@ final class SplitDividerNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
             performHapticFeedback(pattern: .alignment)
-            onRatioChange?(0.5, true)
+            if let onDoubleClickReset {
+                onDoubleClickReset()
+            } else {
+                onRatioChange?(0.5, true)
+            }
             return
         }
 
@@ -159,22 +166,41 @@ final class SplitDividerNSView: NSView {
     }
 
     func clampedRatio(for pointInSuperview: NSPoint, in containerFrame: CGRect) -> CGFloat {
+        let baseLower = isTwoLeafBranch ? SplitViewGroup.minPrimaryRatio : SplitNode.minBranchRatio
+        let baseUpper = isTwoLeafBranch ? SplitViewGroup.maxPrimaryRatio : SplitNode.maxBranchRatio
+
         switch axis {
         case .horizontal:
             let total = max(1, containerFrame.width)
             let raw = (pointInSuperview.x - containerFrame.minX) / total
-            let minByWidth = min(0.45, minHorizontalPaneWidth / total)
-            let lower = max(SplitViewGroup.minPrimaryRatio, minByWidth)
-            let upper = min(SplitViewGroup.maxPrimaryRatio, 1.0 - minByWidth)
+            let lowerByPx = minFirstSpan / total
+            let upperByPx = 1.0 - (minSecondSpan / total)
+            let lower: CGFloat
+            let upper: CGFloat
+            if lowerByPx <= upperByPx {
+                lower = max(baseLower, min(lowerByPx, upperByPx))
+                upper = min(baseUpper, max(upperByPx, lower))
+            } else {
+                lower = 0.5
+                upper = 0.5
+            }
             return min(max(raw, lower), upper)
         case .vertical:
-            // Unflipped AppKit coordinates: Pane 0 sits at the top (high Y), Pane 1 at the bottom (low Y).
+            // Unflipped AppKit coordinates: first subtree sits at top (high Y), second at bottom (low Y).
             let total = max(1, containerFrame.height)
             let distanceFromTop = containerFrame.maxY - pointInSuperview.y
             let raw = distanceFromTop / total
-            let minByHeight = min(0.45, minVerticalPaneHeight / total)
-            let lower = max(SplitViewGroup.minPrimaryRatio, minByHeight)
-            let upper = min(SplitViewGroup.maxPrimaryRatio, 1.0 - minByHeight)
+            let lowerByPx = minFirstSpan / total
+            let upperByPx = 1.0 - (minSecondSpan / total)
+            let lower: CGFloat
+            let upper: CGFloat
+            if lowerByPx <= upperByPx {
+                lower = max(baseLower, min(lowerByPx, upperByPx))
+                upper = min(baseUpper, max(upperByPx, lower))
+            } else {
+                lower = 0.5
+                upper = 0.5
+            }
             return min(max(raw, lower), upper)
         }
     }

@@ -211,11 +211,7 @@ struct LocalFavIcon: View {
     }
 
     private var shouldRenderAsLightTemplate: Bool {
-        guard adaptDarkGlyphForDarkBackground else { return false }
-        if let localURL = faviconLocalFile, LocalFavIconCache.shared.object(forKey: localURL as NSURL) != nil {
-            return LocalFavIconCache.isDarkMonochrome(localURL)
-        }
-        return isDarkMonochrome
+        adaptDarkGlyphForDarkBackground && isDarkMonochrome
     }
 
     var body: some View {
@@ -242,9 +238,6 @@ struct LocalFavIcon: View {
                     .scaledToFit()
                     .frame(width: 16, height: 16)
                     .foregroundColor(textColor)
-                    .onAppear {
-                        loadFaviconIfNeeded(for: faviconLocalFile)
-                    }
             }
         }
         .onAppear {
@@ -388,6 +381,10 @@ struct TabItem: View, Equatable {
     var canSplitWithActive: Bool = false
     var onSplitWithActive: ((SplitViewAxis) -> Void)? = nil
     var onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
+    var isMultiSelected: Bool = false
+    var multiSelectedCount: Int = 0
+    var onTileSelected: ((SplitLayoutPreset) -> Void)? = nil
+    var onClearMultiSelection: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
@@ -423,7 +420,11 @@ struct TabItem: View, Equatable {
         onCreateFolderWithTab: (() -> Void)? = nil,
         canSplitWithActive: Bool = false,
         onSplitWithActive: ((SplitViewAxis) -> Void)? = nil,
-        onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
+        onStartNewSplit: ((SplitViewAxis) -> Void)? = nil,
+        isMultiSelected: Bool = false,
+        multiSelectedCount: Int = 0,
+        onTileSelected: ((SplitLayoutPreset) -> Void)? = nil,
+        onClearMultiSelection: (() -> Void)? = nil
     ) {
         self.tab = tab
         self.isSelected = isSelected
@@ -445,6 +446,10 @@ struct TabItem: View, Equatable {
         self.canSplitWithActive = canSplitWithActive
         self.onSplitWithActive = onSplitWithActive
         self.onStartNewSplit = onStartNewSplit
+        self.isMultiSelected = isMultiSelected
+        self.multiSelectedCount = multiSelectedCount
+        self.onTileSelected = onTileSelected
+        self.onClearMultiSelection = onClearMultiSelection
         self.tabID = tab.id
         self.tabTitleText = tab.title
         self.tabFavicon = tab.favicon
@@ -471,6 +476,8 @@ struct TabItem: View, Equatable {
             && lhs.pinnedFolders == rhs.pinnedFolders
             && lhs.currentFolderID == rhs.currentFolderID
             && lhs.canSplitWithActive == rhs.canSplitWithActive
+            && lhs.isMultiSelected == rhs.isMultiSelected
+            && lhs.multiSelectedCount == rhs.multiSelectedCount
     }
 
     var body: some View {
@@ -515,6 +522,15 @@ struct TabItem: View, Equatable {
                         theme.invertedSolidWindowBackgroundColor.opacity(0.22),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
+            } else if isMultiSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        isSelected
+                            ? Color.white.opacity(colorScheme == .dark ? 0.55 : 0.72)
+                            : theme.activeTabBackground.opacity(colorScheme == .dark ? 0.72 : 0.55),
+                        lineWidth: 1.25
+                    )
+                    .allowsHitTesting(false)
             } else if isAgentActive {
                 TabAgentRainbowShimmer(tabID: tab.id, isSelected: isSelected, cornerRadius: 10)
             }
@@ -549,6 +565,8 @@ struct TabItem: View, Equatable {
             return theme.activeTabBackground.opacity(0.1)
         } else if isSelected {
             return theme.activeTabBackground
+        } else if isMultiSelected {
+            return theme.activeTabBackground.opacity(colorScheme == .dark ? 0.28 : 0.16)
         } else if isHovering {
             if colorScheme == .dark {
                 return theme.activeTabBackground.opacity(0.3)
@@ -576,7 +594,53 @@ struct TabItem: View, Equatable {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        if canSplitWithActive, let onSplitWithActive {
+        if isMultiSelected, multiSelectedCount >= 2 {
+            if multiSelectedCount <= SplitViewGroup.maxPanes, let onTileSelected {
+                Button {
+                    onTileSelected(.horizontal)
+                } label: {
+                    Label(
+                        L10n.format("Tile %lld Tabs Horizontally", multiSelectedCount),
+                        systemImage: multiSelectedCount >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1"
+                    )
+                }
+
+                Button {
+                    onTileSelected(.vertical)
+                } label: {
+                    Label(
+                        L10n.format("Tile %lld Tabs Vertically", multiSelectedCount),
+                        systemImage: "rectangle.split.1x2"
+                    )
+                }
+
+                if multiSelectedCount >= 3 {
+                    Button {
+                        onTileSelected(.grid)
+                    } label: {
+                        Label(
+                            L10n.format("Tile %lld Tabs in Grid", multiSelectedCount),
+                            systemImage: "rectangle.split.2x2"
+                        )
+                    }
+                }
+            } else {
+                Button {} label: {
+                    Label(L10n.string("Select up to 4 tabs to tile"), systemImage: "rectangle.split.2x2")
+                }
+                .disabled(true)
+            }
+
+            if let onClearMultiSelection {
+                Button {
+                    onClearMultiSelection()
+                } label: {
+                    Label(L10n.string("Clear Selection"), systemImage: "xmark.circle")
+                }
+            }
+
+            Divider()
+        } else if canSplitWithActive, let onSplitWithActive {
             Button {
                 onSplitWithActive(.horizontal)
             } label: {

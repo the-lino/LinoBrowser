@@ -4,19 +4,54 @@ import SwiftUI
 // MARK: - URLBar
 
 struct URLBar: View {
-    @EnvironmentObject var tabManager: TabManager
-    @EnvironmentObject var appState: AppState
-    @EnvironmentObject var sidebarManager: SidebarManager
-    @EnvironmentObject var toolbarManager: ToolbarManager
-
-    @Environment(\.theme) private var theme
-    @Environment(\.window) private var window
     @Environment(\.windowServices) private var windowServices
 
-    // Display mode state
-    @State private var showCopiedAnimation = false
-    @State private var startWheelAnimation = false
+    var paneState: BrowserPaneSlotState?
+    let onSidebarToggle: () -> Void
 
+    var body: some View {
+        if let paneState, let services = windowServices {
+            IsolatedURLBarView(
+                paneState: paneState,
+                services: services,
+                onSidebarToggle: onSidebarToggle
+            )
+        } else {
+            StandaloneURLBarView(
+                paneState: paneState,
+                onSidebarToggle: onSidebarToggle
+            )
+        }
+    }
+}
+
+/// Production pane URLBar: reads `paneState` and `services` without observing `TabManager` or
+/// `AppState` directly so Launcher, Find, TabSwitcher, and background tab changes fire 0 URLBar evals.
+private struct IsolatedURLBarView: View {
+    @ObservedObject var paneState: BrowserPaneSlotState
+    let services: WindowServicesHost
+    let onSidebarToggle: () -> Void
+
+    var body: some View {
+        URLBarBodyView(
+            targetTab: paneState.tab,
+            isInSplitView: paneState.isInSplitView,
+            isFocusedPane: paneState.isFocusedPane,
+            density: paneState.toolbarDensity,
+            showsLeadingWindowChrome: !paneState.isInSplitView || paneState.isTopLeadingCornerPane,
+            showsTrailingWindowChrome: !paneState.isInSplitView || paneState.isTopTrailingCornerPane,
+            isEditing: paneState.isURLBarEditing,
+            isFullscreen: paneState.isFullscreen,
+            tabManager: services.tabManager,
+            appState: services.appState,
+            onSidebarToggle: onSidebarToggle
+        )
+    }
+}
+
+private struct StandaloneURLBarView: View {
+    @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var appState: AppState
     var paneState: BrowserPaneSlotState?
     let onSidebarToggle: () -> Void
 
@@ -32,26 +67,6 @@ struct URLBar: View {
         paneState?.isFocusedPane ?? true
     }
 
-    private var density: PaneToolbarDensity {
-        paneState?.toolbarDensity ?? .regular
-    }
-
-    private var showsLeadingWindowChrome: Bool {
-        guard let paneState, paneState.isInSplitView else { return true }
-        if paneState.splitAxis == .vertical {
-            return paneState.paneIndex == 0
-        }
-        return paneState.isLeadingEdgePane
-    }
-
-    private var showsTrailingWindowChrome: Bool {
-        guard let paneState, paneState.isInSplitView else { return true }
-        if paneState.splitAxis == .vertical {
-            return paneState.paneIndex == 0
-        }
-        return paneState.isTrailingEdgePane
-    }
-
     private var isEditing: Bool {
         guard appState.isURLBarEditing else { return false }
         if let editingID = appState.editingURLBarTabID {
@@ -59,6 +74,68 @@ struct URLBar: View {
         }
         return isFocusedPane
     }
+
+    var body: some View {
+        URLBarBodyView(
+            targetTab: targetTab,
+            isInSplitView: isInSplitView,
+            isFocusedPane: isFocusedPane,
+            density: paneState?.toolbarDensity ?? .regular,
+            showsLeadingWindowChrome: !(paneState?.isInSplitView ?? false) || (paneState?.isTopLeadingCornerPane ?? true),
+            showsTrailingWindowChrome: !(paneState?.isInSplitView ?? false) || (paneState?.isTopTrailingCornerPane ?? true),
+            isEditing: isEditing,
+            isFullscreen: appState.isFullscreen,
+            tabManager: tabManager,
+            appState: appState,
+            onSidebarToggle: onSidebarToggle
+        )
+        .onChange(of: tabManager.activeTab?.id) { _, _ in
+            if isEditing, appState.editingURLBarTabID != targetTab?.id {
+                DispatchQueue.main.async {
+                    guard appState.isURLBarEditing else { return }
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+                        appState.editingURLBarTabID = nil
+                        appState.isURLBarEditing = false
+                    }
+                }
+            }
+        }
+        .onChange(of: appState.showLauncher) { _, newValue in
+            if newValue, isEditing {
+                DispatchQueue.main.async {
+                    guard appState.isURLBarEditing else { return }
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+                        appState.editingURLBarTabID = nil
+                        appState.isURLBarEditing = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct URLBarBodyView: View {
+    let targetTab: Tab?
+    let isInSplitView: Bool
+    let isFocusedPane: Bool
+    let density: PaneToolbarDensity
+    let showsLeadingWindowChrome: Bool
+    let showsTrailingWindowChrome: Bool
+    let isEditing: Bool
+    let isFullscreen: Bool
+    let tabManager: TabManager
+    let appState: AppState
+    let onSidebarToggle: () -> Void
+
+    @EnvironmentObject var sidebarManager: SidebarManager
+    @EnvironmentObject var toolbarManager: ToolbarManager
+
+    @Environment(\.theme) private var theme
+    @Environment(\.window) private var window
+
+    // Display mode state
+    @State private var showCopiedAnimation = false
+    @State private var startWheelAnimation = false
 
     // MARK: - Helpers
 
@@ -135,7 +212,7 @@ struct URLBar: View {
                 if showsLeadingWindowChrome,
                    toolbarManager.isToolbarHidden || sidebarManager.sidebarPosition == .secondary
                 {
-                    WindowControls(isFullscreen: appState.isFullscreen)
+                    WindowControls(isFullscreen: isFullscreen)
                 }
 
                 if showsLeadingWindowChrome, sidebarManager.sidebarPosition == .primary {
@@ -234,7 +311,6 @@ struct URLBar: View {
                     .fill(effectiveBackgroundColor(for: tab))
                     .animation(.easeOut(duration: 0.2), value: tab.backgroundColorHex)
             )
-            .animation(.spring(response: 0.24, dampingFraction: 0.9), value: isEditing)
             // Hidden button for keyboard shortcut (focused pane only to avoid duplicate triggers in Split View)
             .overlay {
                 if isFocusedPane {
@@ -243,15 +319,6 @@ struct URLBar: View {
                         .opacity(0)
                         .allowsHitTesting(false)
                 }
-            }
-            .onChange(of: tabManager.activeTab?.id) { _, _ in
-                if isEditing, appState.editingURLBarTabID != tab.id {
-                    dismissEditing()
-                }
-            }
-            .onChange(of: appState.showLauncher) { _, newValue in
-                // Dismiss URL bar editing if the center launcher is opened
-                if newValue, isEditing { dismissEditing() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .copyAddressURL)) { note in
                 guard isFocusedPane else { return }
@@ -370,7 +437,7 @@ private struct URLBarInlineEditor: View {
 
     @StateObject private var launcherViewModel = LauncherViewModel()
     @State private var launcherInput: String
-    @FocusState private var isLauncherFocused: Bool
+    @State private var isLauncherFocused = true
     @State private var mouseHasMoved = false
     @State private var mouseMonitor: Any?
     @State private var isDeletingLauncherInput = false
@@ -425,18 +492,14 @@ private struct URLBarInlineEditor: View {
                 },
                 onClearInlineCompletion: {
                     launcherViewModel.clearInlineCompletion()
-                }
+                },
+                onCancel: onDismiss
             )
             .textFieldStyle(PlainTextFieldStyle())
-            .focused($isLauncherFocused)
             .onChange(of: launcherInput) { _, newValue in
                 launcherViewModel.currentText = newValue
                 launcherViewModel.searchHandler(newValue, isDeleting: isDeletingLauncherInput)
                 isDeletingLauncherInput = false
-            }
-            .onKeyPress(.escape) {
-                onDismiss()
-                return .handled
             }
         }
         .onAppear {
@@ -515,9 +578,7 @@ private struct URLBarInlineEditor: View {
             )
         }
 
-        DispatchQueue.main.async {
-            isLauncherFocused = true
-        }
+        isLauncherFocused = true
 
         mouseHasMoved = false
         if mouseMonitor == nil {

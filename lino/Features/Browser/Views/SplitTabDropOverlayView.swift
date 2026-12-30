@@ -9,8 +9,11 @@ import QuartzCore
 /// centered directional icon + caption with zero double-boxing or loud accent colors.
 @MainActor
 final class SplitTabDropOverlayView: NSView {
-    var onDropTabInZone: ((_ tabID: UUID, _ zone: SplitDropZone) -> Bool)?
+    var onDropTabTarget: ((_ tabID: UUID, _ target: SplitDropTarget) -> Bool)?
     var canAcceptDraggedTab: ((_ tabID: UUID, _ spaceID: UUID) -> Bool)?
+    var paneFramesProvider: (() -> [(tabID: UUID, frame: CGRect)])?
+    var isDraggedTabInActiveGroup: ((_ tabID: UUID) -> Bool)?
+    var activePaneCountProvider: (() -> Int)?
     var onDragEnteredContentArea: (() -> Void)?
 
     private let previewContainer = NSView()
@@ -20,7 +23,8 @@ final class SplitTabDropOverlayView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
 
-    private var currentZone: SplitDropZone?
+    private var currentTarget: SplitDropTarget?
+    private var currentDragIsInternal: Bool = false
     private var cornerRadius: CGFloat = 13
 
     private static let splitGap: CGFloat = 6
@@ -114,8 +118,9 @@ final class SplitTabDropOverlayView: NSView {
 
     override func layout() {
         super.layout()
-        if let zone = currentZone, !previewContainer.isHidden {
-            layoutPreviewContents(in: previewFrame(for: zone))
+        if let target = currentTarget, !previewContainer.isHidden {
+            let frames = paneFramesProvider?() ?? []
+            layoutPreviewContents(in: previewFrame(for: target, paneFrames: frames))
         }
     }
 
@@ -182,8 +187,173 @@ final class SplitTabDropOverlayView: NSView {
         }
     }
 
-    /// Aligns the landing preview to the exact 50/50 split card rect (6pt center gap + 8pt visual inset).
-    private func previewFrame(for zone: SplitDropZone) -> CGRect {
+    /// Multi-pane precision drop-target resolver:
+    /// - Single pane: preserves the exact 4-zone normalized-diagonal trapezoid behavior.
+    /// - Multi-pane (2–4 panes):
+    ///   - 22pt outer perimeter strip (when `canAddPane`) -> `.rootEdge(zone)` for full-span rows/columns.
+    ///   - Per-pane center box (36%×36%, or entire pane when `!canAddPane`) -> `.paneCenter(tabID)` (swap/replace).
+    ///   - Per-pane 4 edges -> `.paneEdge(tabID, zone)` to split that specific pane.
+    static func resolveDropTarget(
+        for localPoint: NSPoint,
+        in bounds: CGRect,
+        paneFrames: [(tabID: UUID, frame: CGRect)],
+        draggedTabID: UUID?,
+        canAddPane: Bool,
+        previousTarget: SplitDropTarget? = nil
+    ) -> SplitDropTarget? {
+        guard bounds.contains(localPoint), bounds.width > 120, bounds.height > 120 else {
+            return nil
+        }
+
+        // Single-pane mode keeps the exact full-canvas 4-zone trapezoid feel.
+        if paneFrames.count <= 1 {
+            let prevZone: SplitDropZone?
+            switch previousTarget {
+            case let .paneEdge(_, z), let .rootEdge(z):
+                prevZone = z
+            default:
+                prevZone = nil
+            }
+            guard let zone = dropZone(for: localPoint, in: bounds, previousZone: prevZone) else {
+                return nil
+            }
+            if let onlyTabID = paneFrames.first?.tabID {
+                if onlyTabID == draggedTabID { return nil }
+                return .paneEdge(tabID: onlyTabID, zone: zone)
+            }
+            return .rootEdge(zone: zone)
+        }
+
+        // Multi-pane mode: check outer root perimeter strip first when adding/moving is allowed.
+        if canAddPane {
+            let baseStrip: CGFloat = 22
+            let stickyBonus: CGFloat = 6
+            let pxLeft = localPoint.x - bounds.minX
+            let pxRight = bounds.maxX - localPoint.x
+            let pxTop = bounds.maxY - localPoint.y
+            let pxBottom = localPoint.y - bounds.minY
+
+            let candidates: [(SplitDropZone, CGFloat)] = [
+                (.leading, pxLeft),
+                (.trailing, pxRight),
+                (.top, pxTop),
+                (.bottom, pxBottom),
+            ]
+            if let closest = candidates.min(by: { $0.1 < $1.1 }) {
+                let threshold = (previousTarget == .rootEdge(zone: closest.0)) ? (baseStrip + stickyBonus) : baseStrip
+                if closest.1 <= threshold {
+                    return .rootEdge(zone: closest.0)
+                }
+            }
+        }
+
+        // Locate hovered pane (with 8pt gap tolerance so moving across 6pt dividers never flickers nil).
+        let hoveredPane: (tabID: UUID, frame: CGRect)? = paneFrames.first { $0.frame.contains(localPoint) }
+            ?? paneFrames.first { $0.frame.insetBy(dx: -8, dy: -8).contains(localPoint) }
+
+        guard let pane = hoveredPane else { return nil }
+        if pane.tabID == draggedTabID {
+            return nil
+        }
+
+        let rect = pane.frame
+        guard rect.width > 1, rect.height > 1 else { return nil }
+
+        // At max panes (4) for an external tab, only center replacement is available.
+        if !canAddPane {
+            return .paneCenter(tabID: pane.tabID)
+        }
+
+        let normX = min(max((localPoint.x - rect.minX) / rect.width, 0), 1)
+        let normY = min(max((localPoint.y - rect.minY) / rect.height, 0), 1)
+
+        let centerMargin: CGFloat = (previousTarget == .paneCenter(tabID: pane.tabID)) ? 0.28 : 0.32
+        if normX >= centerMargin, normX <= (1.0 - centerMargin),
+           normY >= centerMargin, normY <= (1.0 - centerMargin)
+        {
+            return .paneCenter(tabID: pane.tabID)
+        }
+
+        // Per-pane 4 edges using normalized corner diagonals (AppKit unflipped Y: 1 is top, 0 is bottom).
+        let distLeft = normX
+        let distRight = 1.0 - normX
+        let distTop = 1.0 - normY
+        let distBottom = normY
+
+        let stickyReduction: CGFloat = 0.03
+        let prevEdgeZone: SplitDropZone? = {
+            if case let .paneEdge(prevID, z) = previousTarget, prevID == pane.tabID {
+                return z
+            }
+            return nil
+        }()
+
+        let edgeScores: [(SplitDropZone, CGFloat)] = [
+            (.leading, distLeft - (prevEdgeZone == .leading ? stickyReduction : 0)),
+            (.trailing, distRight - (prevEdgeZone == .trailing ? stickyReduction : 0)),
+            (.top, distTop - (prevEdgeZone == .top ? stickyReduction : 0)),
+            (.bottom, distBottom - (prevEdgeZone == .bottom ? stickyReduction : 0)),
+        ]
+        let chosenZone = edgeScores.min(by: { $0.1 < $1.1 })?.0 ?? .trailing
+        return .paneEdge(tabID: pane.tabID, zone: chosenZone)
+    }
+
+    /// Aligns the landing preview to the exact target geometry.
+    private func previewFrame(for target: SplitDropTarget, paneFrames: [(tabID: UUID, frame: CGRect)]) -> CGRect {
+        if paneFrames.count <= 1 {
+            switch target {
+            case let .paneEdge(_, zone), let .rootEdge(zone):
+                return singlePanePreviewFrame(for: zone)
+            case .paneCenter:
+                return bounds.insetBy(dx: 6, dy: 8)
+            }
+        }
+
+        switch target {
+        case let .paneEdge(tabID, zone):
+            guard let paneRect = paneFrames.first(where: { $0.tabID == tabID })?.frame else {
+                return singlePanePreviewFrame(for: zone)
+            }
+            let halfW = max(0, (paneRect.width - Self.splitGap) * 0.5)
+            let halfH = max(0, (paneRect.height - Self.splitGap) * 0.5)
+            switch zone {
+            case .leading:
+                return CGRect(x: paneRect.minX, y: paneRect.minY, width: halfW, height: paneRect.height)
+            case .trailing:
+                return CGRect(x: paneRect.maxX - halfW, y: paneRect.minY, width: halfW, height: paneRect.height)
+            case .top:
+                return CGRect(x: paneRect.minX, y: paneRect.maxY - halfH, width: paneRect.width, height: halfH)
+            case .bottom:
+                return CGRect(x: paneRect.minX, y: paneRect.minY, width: paneRect.width, height: halfH)
+            }
+
+        case let .paneCenter(tabID):
+            guard let paneRect = paneFrames.first(where: { $0.tabID == tabID })?.frame else {
+                return bounds.insetBy(dx: 6, dy: 8)
+            }
+            return paneRect.insetBy(dx: 4, dy: 4)
+
+        case let .rootEdge(zone):
+            let horizontalInset: CGFloat = 6
+            let verticalInset: CGFloat = 8
+            let usableW = max(0, bounds.width - horizontalInset * 2)
+            let usableH = max(0, bounds.height - verticalInset * 2)
+            let stripW = max(120, usableW * 0.32)
+            let stripH = max(100, usableH * 0.32)
+            switch zone {
+            case .leading:
+                return CGRect(x: horizontalInset, y: verticalInset, width: stripW, height: usableH)
+            case .trailing:
+                return CGRect(x: bounds.width - horizontalInset - stripW, y: verticalInset, width: stripW, height: usableH)
+            case .top:
+                return CGRect(x: horizontalInset, y: bounds.height - verticalInset - stripH, width: usableW, height: stripH)
+            case .bottom:
+                return CGRect(x: horizontalInset, y: verticalInset, width: usableW, height: stripH)
+            }
+        }
+    }
+
+    private func singlePanePreviewFrame(for zone: SplitDropZone) -> CGRect {
         let horizontalInset: CGFloat = 6
         let verticalInset: CGFloat = 8
         let usableW = max(0, bounds.width - horizontalInset * 2)
@@ -193,49 +363,30 @@ final class SplitTabDropOverlayView: NSView {
 
         switch zone {
         case .leading:
-            return CGRect(
-                x: horizontalInset,
-                y: verticalInset,
-                width: halfW,
-                height: usableH
-            )
+            return CGRect(x: horizontalInset, y: verticalInset, width: halfW, height: usableH)
         case .trailing:
-            return CGRect(
-                x: bounds.width - horizontalInset - halfW,
-                y: verticalInset,
-                width: halfW,
-                height: usableH
-            )
+            return CGRect(x: bounds.width - horizontalInset - halfW, y: verticalInset, width: halfW, height: usableH)
         case .top:
-            return CGRect(
-                x: horizontalInset,
-                y: bounds.height - verticalInset - halfH,
-                width: usableW,
-                height: halfH
-            )
+            return CGRect(x: horizontalInset, y: bounds.height - verticalInset - halfH, width: usableW, height: halfH)
         case .bottom:
-            return CGRect(
-                x: horizontalInset,
-                y: verticalInset,
-                width: usableW,
-                height: halfH
-            )
+            return CGRect(x: horizontalInset, y: verticalInset, width: usableW, height: halfH)
         }
     }
 
-    private func setPreviewZone(_ zone: SplitDropZone?) {
-        guard currentZone != zone else { return }
-        let wasHidden = (currentZone == nil)
-        currentZone = zone
+    private func setPreviewTarget(_ target: SplitDropTarget?, isInternalDrag: Bool, paneFrames: [(tabID: UUID, frame: CGRect)]) {
+        guard currentTarget != target || currentDragIsInternal != isInternalDrag else { return }
+        let wasHidden = (currentTarget == nil)
+        currentTarget = target
+        currentDragIsInternal = isInternalDrag
 
-        guard let zone else {
+        guard let target else {
             clearPreview(animated: true)
             return
         }
 
         performHapticFeedback(pattern: .alignment)
-        updateLabelContent(for: zone)
-        let targetFrame = previewFrame(for: zone)
+        updateLabelContent(for: target, isInternalDrag: isInternalDrag)
+        let targetFrame = previewFrame(for: target, paneFrames: paneFrames)
 
         if wasHidden {
             let initialFrame = targetFrame.insetBy(dx: 8, dy: 8)
@@ -259,6 +410,7 @@ final class SplitTabDropOverlayView: NSView {
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 ctx.allowsImplicitAnimation = true
                 previewContainer.animator().frame = targetFrame
+                previewContainer.animator().alphaValue = 1
                 previewGlassView.animator().frame = CGRect(origin: .zero, size: targetFrame.size)
                 layoutCenteredCaption(in: targetFrame.size, animated: true)
             }
@@ -300,22 +452,48 @@ final class SplitTabDropOverlayView: NSView {
         )
     }
 
-    private func updateLabelContent(for zone: SplitDropZone) {
+    private func updateLabelContent(for target: SplitDropTarget, isInternalDrag: Bool) {
         let symbolName: String
         let title: String
-        switch zone {
-        case .leading:
-            symbolName = "rectangle.lefthalf.filled"
-            title = L10n.string("Split Left")
-        case .trailing:
-            symbolName = "rectangle.righthalf.filled"
-            title = L10n.string("Split Right")
-        case .top:
-            symbolName = "rectangle.tophalf.filled"
-            title = L10n.string("Split Top")
-        case .bottom:
-            symbolName = "rectangle.bottomhalf.filled"
-            title = L10n.string("Split Bottom")
+        switch target {
+        case let .paneEdge(_, zone):
+            switch zone {
+            case .leading:
+                symbolName = "rectangle.lefthalf.filled"
+                title = L10n.string("Split Left")
+            case .trailing:
+                symbolName = "rectangle.righthalf.filled"
+                title = L10n.string("Split Right")
+            case .top:
+                symbolName = "rectangle.tophalf.filled"
+                title = L10n.string("Split Top")
+            case .bottom:
+                symbolName = "rectangle.bottomhalf.filled"
+                title = L10n.string("Split Bottom")
+            }
+        case .paneCenter:
+            if isInternalDrag {
+                symbolName = "arrow.left.arrow.right"
+                title = L10n.string("Swap Pane")
+            } else {
+                symbolName = "arrow.triangle.2.circlepath"
+                title = L10n.string("Replace Pane")
+            }
+        case let .rootEdge(zone):
+            switch zone {
+            case .leading:
+                symbolName = "rectangle.lefthalf.filled"
+                title = L10n.string("Add Left")
+            case .trailing:
+                symbolName = "rectangle.righthalf.filled"
+                title = L10n.string("Add Right")
+            case .top:
+                symbolName = "rectangle.tophalf.filled"
+                title = L10n.string("Add Top")
+            case .bottom:
+                symbolName = "rectangle.bottomhalf.filled"
+                title = L10n.string("Add Bottom")
+            }
         }
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
         titleLabel.stringValue = title
@@ -354,14 +532,14 @@ final class SplitTabDropOverlayView: NSView {
     }
 
     private func clearPreview(animated: Bool) {
-        currentZone = nil
+        currentTarget = nil
         guard !previewContainer.isHidden else { return }
         if animated {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.12
                 previewContainer.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
-                guard let self, self.currentZone == nil else { return }
+                guard let self, self.currentTarget == nil else { return }
                 self.previewContainer.isHidden = true
             })
         } else {
@@ -439,9 +617,21 @@ final class SplitTabDropOverlayView: NSView {
         }
 
         let localPoint = convert(sender.draggingLocation, from: nil)
-        let zone = Self.dropZone(for: localPoint, in: bounds, previousZone: currentZone)
-        setPreviewZone(zone)
-        return zone != nil ? .move : []
+        let paneFrames = paneFramesProvider?() ?? []
+        let isInternal = isDraggedTabInActiveGroup?(tabID) ?? false
+        let activeCount = activePaneCountProvider?() ?? max(1, paneFrames.count)
+        let canAddPane = isInternal || activeCount < SplitViewGroup.maxPanes
+
+        let target = Self.resolveDropTarget(
+            for: localPoint,
+            in: bounds,
+            paneFrames: paneFrames,
+            draggedTabID: tabID,
+            canAddPane: canAddPane,
+            previousTarget: currentTarget
+        )
+        setPreviewTarget(target, isInternalDrag: isInternal, paneFrames: paneFrames)
+        return target != nil ? .move : []
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
@@ -449,7 +639,7 @@ final class SplitTabDropOverlayView: NSView {
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        currentZone != nil && resolveDraggedTabID(from: sender) != nil
+        currentTarget != nil && resolveDraggedTabID(from: sender) != nil
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -458,12 +648,12 @@ final class SplitTabDropOverlayView: NSView {
             SplitTabDragSession.shared.end()
             isHidden = true
         }
-        guard let zone = currentZone,
+        guard let target = currentTarget,
               let tabID = resolveDraggedTabID(from: sender)
         else {
             return false
         }
-        return onDropTabInZone?(tabID, zone) ?? false
+        return onDropTabTarget?(tabID, target) ?? false
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {

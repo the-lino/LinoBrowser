@@ -21,6 +21,7 @@ extension Notification.Name {
     static let swapSplitPanes = Notification.Name("SwapSplitPanes")
     static let toggleSplitAxis = Notification.Name("ToggleSplitAxis")
     static let unsplitActiveTab = Notification.Name("UnsplitActiveTab")
+    static let unsplitAllSplitPanes = Notification.Name("UnsplitAllSplitPanes")
     static let nextTab = Notification.Name("NextTab")
     static let previousTab = Notification.Name("PreviousTab")
     static let toggleToolbar = Notification.Name("ToggleToolbar")
@@ -42,6 +43,7 @@ extension Notification.Name {
     static let spacePrivacySettingsChanged = Notification.Name("SpacePrivacySettingsChanged")
     static let adBlockRulesDidUpdate = Notification.Name("AdBlockRulesDidUpdate")
     static let spaceEnvironmentSettingsChanged = Notification.Name("SpaceEnvironmentSettingsChanged")
+    static let tabContainersDidChange = Notification.Name("TabContainersDidChange")
     static let singBoxDidRestart = Notification.Name("SingBoxDidRestart")
 
     /// Developer tools & zoom

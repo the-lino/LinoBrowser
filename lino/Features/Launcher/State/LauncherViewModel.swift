@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 class LauncherViewModel: ObservableObject {
-    let searchEngineService = SearchEngineService()
+    let searchEngineService = SearchEngineService.shared
 
     @Published var suggestions: [LauncherSuggestion] = []
     @Published var inlineCompletion: InlineCompletion?

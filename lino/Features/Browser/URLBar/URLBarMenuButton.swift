@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+private final class MenuSourceAnchorBox {
+    weak var view: NSView?
+}
+
 struct URLBarMenuButton: View {
     let tab: Tab
     let foregroundColor: Color
@@ -10,7 +14,7 @@ struct URLBarMenuButton: View {
     @State private var isMenuHovering = false
     @State private var isZoomHovering = false
     @State private var isPopoverPresented = false
-    @State private var menuSourceView: NSView?
+    @State private var menuSourceBox = MenuSourceAnchorBox()
 
     private var zoomPercent: Int {
         Int((pageZoom * 100.0).rounded())
@@ -67,7 +71,7 @@ struct URLBarMenuButton: View {
             .onHover { isMenuHovering = $0 }
             .background(
                 MenuSourceView { nsView in
-                    menuSourceView = nsView
+                    menuSourceBox.view = nsView
                 }
             )
             .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
@@ -75,7 +79,7 @@ struct URLBarMenuButton: View {
                     tab: tab,
                     onShare: {
                         isPopoverPresented = false
-                        guard let sourceView = menuSourceView else { return }
+                        guard let sourceView = menuSourceBox.view else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                             onShare(sourceView, sourceView.bounds)
                         }
@@ -304,19 +308,69 @@ private struct URLBarPageMenuPopover: View {
     @ViewBuilder
     private var splitViewMenuRows: some View {
         if let splitGroup = tabManager.splitGroup(containing: tab) {
-            PopoverMenuRow(
-                icon: splitGroup.axis == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1",
-                title: splitGroup.axis == .horizontal
-                    ? L10n.string("Switch to Vertical Split")
-                    : L10n.string("Switch to Horizontal Split")
-            ) {
-                onClose()
-                tabManager.toggleSplitAxis(containing: tab)
+            if splitGroup.paneCount < SplitViewGroup.maxPanes {
+                PopoverMenuRow(
+                    icon: "rectangle.split.2x1",
+                    title: L10n.string("Add Split View")
+                ) {
+                    onClose()
+                    appState.presentSplitLauncher(anchorTabID: tab.id, axis: .horizontal)
+                }
+            }
+
+            if splitGroup.paneCount >= 3 {
+                let preset = splitGroup.detectedPreset
+                PopoverMenuRow(
+                    icon: "rectangle.split.3x1",
+                    title: L10n.string("Columns Layout"),
+                    isChecked: preset == .horizontal
+                ) {
+                    onClose()
+                    tabManager.applySplitPreset(.horizontal, containing: tab)
+                }
+
+                PopoverMenuRow(
+                    icon: "rectangle.split.1x2",
+                    title: L10n.string("Rows Layout"),
+                    isChecked: preset == .vertical
+                ) {
+                    onClose()
+                    tabManager.applySplitPreset(.vertical, containing: tab)
+                }
+
+                PopoverMenuRow(
+                    icon: "rectangle.split.2x2",
+                    title: L10n.string("Grid Layout"),
+                    isChecked: preset == .grid
+                ) {
+                    onClose()
+                    tabManager.applySplitPreset(.grid, containing: tab)
+                }
+            } else {
+                PopoverMenuRow(
+                    icon: splitGroup.axis == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1",
+                    title: splitGroup.axis == .horizontal
+                        ? L10n.string("Switch to Vertical Split")
+                        : L10n.string("Switch to Horizontal Split")
+                ) {
+                    onClose()
+                    tabManager.toggleSplitAxis(containing: tab)
+                }
             }
 
             PopoverMenuRow(
-                icon: "arrow.left.arrow.right",
-                title: L10n.string("Swap Split Panes")
+                icon: "equal.square",
+                title: L10n.string("Equalize Pane Sizes")
+            ) {
+                onClose()
+                tabManager.equalizeSplitGroup(containing: tab)
+            }
+
+            PopoverMenuRow(
+                icon: splitGroup.paneCount >= 3 ? "arrow.triangle.2.circlepath" : "arrow.left.arrow.right",
+                title: splitGroup.paneCount >= 3
+                    ? L10n.string("Rotate Split Panes")
+                    : L10n.string("Swap Split Panes")
             ) {
                 onClose()
                 tabManager.swapSplitPanes(containing: tab)
@@ -328,6 +382,16 @@ private struct URLBarPageMenuPopover: View {
             ) {
                 onClose()
                 tabManager.unsplitTab(tab)
+            }
+
+            if splitGroup.paneCount >= 3 {
+                PopoverMenuRow(
+                    icon: "rectangle.on.rectangle.slash",
+                    title: L10n.string("Unsplit All")
+                ) {
+                    onClose()
+                    tabManager.unsplitAll(containing: tab)
+                }
             }
         } else {
             PopoverMenuRow(

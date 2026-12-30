@@ -2352,6 +2352,111 @@ struct BrowserPageHostViewTests {
         #expect(parsed["elemProtoClean"] as? Bool == true)
     }
 
+    @Test func orderedContainersPublisherIgnoresTabMutationsAndSaves() throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        let tabManager = TabManager(
+            modelContainer: container,
+            modelContext: context,
+            mediaController: MediaController(),
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        let space = try #require(tabManager.activeContainer)
+        var tabs: [Lino.Tab] = []
+        for i in 0..<6 {
+            let tab = Lino.Tab(
+                url: URL(string: "https://site\(i).example.com")!,
+                title: "Tab \(i)",
+                container: space,
+                type: .normal,
+                order: i + 1,
+                tabManager: tabManager,
+                isPrivate: false
+            )
+            context.insert(tab)
+            space.tabs.append(tab)
+            tabs.append(tab)
+        }
+        try context.save()
+
+        var publishCount = 0
+        let cancellable = tabManager.$orderedContainers.dropFirst().sink { _ in
+            publishCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        // Switching tabs, toggling pin, closing a tab, and saving must fire 0 orderedContainers publishes.
+        tabManager.activateTab(tabs[0])
+        tabManager.activateTab(tabs[1])
+        tabManager.activateTab(tabs[2])
+        tabManager.togglePinTab(tabs[3])
+        tabManager.closeTab(tab: tabs[4], shouldTrackForRestore: false)
+        tabManager.flushDeferredSaveIfNeeded()
+        try context.save()
+        #expect(publishCount == 0)
+
+        // Real container lifecycle changes must publish.
+        let secondSpace = tabManager.createContainer(name: "Work", emoji: "💼")
+        #expect(publishCount == 1)
+        #expect(tabManager.orderedContainers.count == 2)
+
+        tabManager.renameContainer(secondSpace, name: "Work 2", emoji: "🚀")
+        #expect(publishCount == 2)
+    }
+
+    @Test func splitTabCapsuleItemEquatableIgnoresUnrelatedActiveTabChanges() throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        let space = TabContainer(name: "Main", emoji: "•")
+        context.insert(space)
+        let t1 = Lino.Tab(url: URL(string: "https://a.example.com")!, title: "A", container: space, type: .normal, order: 1, isPrivate: false)
+        let t2 = Lino.Tab(url: URL(string: "https://b.example.com")!, title: "B", container: space, type: .normal, order: 2, isPrivate: false)
+        let unrelated1 = UUID()
+        let unrelated2 = UUID()
+        let group = SplitViewGroup(spaceID: space.id, tabIDs: [t1.id, t2.id], axis: .horizontal)
+
+        func makeItem(activeID: UUID?) -> SplitTabCapsuleItem {
+            SplitTabCapsuleItem(
+                group: group,
+                tabs: [t1, t2],
+                activeTabID: activeID,
+                draggedItem: nil,
+                activeAgentTabIDs: [],
+                agentInterfaceEnabled: false,
+                onDrag: { _ in NSItemProvider() },
+                onSelect: { _ in },
+                onPinToggle: { _ in },
+                onFavoriteToggle: { _ in },
+                onClose: { _ in },
+                onDuplicate: { _ in },
+                onMoveToContainer: { _, _ in },
+                onUnsplit: { _ in },
+                onSwap: { _ in },
+                onToggleAxis: { _ in },
+                availableContainers: [space]
+            )
+        }
+
+        // Switching between unrelated tabs outside the group must compare equal (skipping body re-eval).
+        #expect(makeItem(activeID: unrelated1) == makeItem(activeID: unrelated2))
+
+        // Focusing a tab inside the group must compare unequal.
+        let beforeFocus = makeItem(activeID: unrelated1)
+        let focusedT1 = makeItem(activeID: t1.id)
+        #expect(beforeFocus != focusedT1)
+
+        // Mutating a member tab's title in place must invalidate equality via snapshot comparison.
+        let beforeTitle = makeItem(activeID: t1.id)
+        t1.title = "Updated Title"
+        let afterTitle = makeItem(activeID: t1.id)
+        #expect(beforeTitle != afterTitle)
+    }
+
     private func makeHost() -> BrowserPageHostView {
         BrowserPageHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     }

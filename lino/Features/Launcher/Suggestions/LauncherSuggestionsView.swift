@@ -24,36 +24,48 @@ struct LauncherSuggestionsView: View {
             + CGFloat(max(0, suggestions.count - 1)) * Self.rowSpacing
     }
 
+    @ViewBuilder
+    private var rowsContent: some View {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+            ForEach(suggestions) { suggestion in
+                LauncherSuggestionItem(
+                    suggestion: suggestion,
+                    isFocused: focusState.focusedID == suggestion.id,
+                    scrollGate: scrollGate,
+                    onHoverFocus: {
+                        onHoverFocus(suggestion.id)
+                    },
+                    onSelect: {
+                        onSelect(suggestion)
+                    }
+                )
+                .equatable()
+                .id(suggestion.id)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         let contentHeight = estimatedContentHeight
-        let clampedHeight = min(contentHeight, Self.maxScrollHeight)
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: contentHeight > Self.maxScrollHeight) {
-                LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
-                    ForEach(suggestions) { suggestion in
-                        LauncherSuggestionItem(
-                            suggestion: suggestion,
-                            isFocused: focusState.focusedID == suggestion.id,
-                            scrollGate: scrollGate,
-                            onHoverFocus: {
-                                onHoverFocus(suggestion.id)
-                            },
-                            onSelect: {
-                                onSelect(suggestion)
-                            }
-                        )
-                        .equatable()
-                        .id(suggestion.id)
+        let needsScroll = contentHeight > Self.maxScrollHeight
+        Group {
+            if needsScroll {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        rowsContent
+                    }
+                    .frame(height: Self.maxScrollHeight)
+                    .onScrollPhaseChange { _, newPhase in
+                        scrollGate.isScrolling = (newPhase != .idle)
+                    }
+                    .onChange(of: focusState.keyboardScrollRevision) { _, _ in
+                        proxy.scrollTo(focusState.focusedID)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: clampedHeight)
-            .onScrollPhaseChange { _, newPhase in
-                scrollGate.isScrolling = (newPhase != .idle)
-            }
-            .onChange(of: focusState.keyboardScrollRevision) { _, _ in
-                proxy.scrollTo(focusState.focusedID)
+            } else {
+                rowsContent
+                    .frame(height: contentHeight, alignment: .top)
             }
         }
         .frame(maxWidth: .infinity)

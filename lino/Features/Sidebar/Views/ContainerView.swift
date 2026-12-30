@@ -12,9 +12,13 @@ struct ContainerView: View {
     @State private var scrollGate = SidebarScrollGate()
     @State private var dragCoordinator = TabDragCoordinator()
     @State private var hasMoreContentBelow = false
+    @State private var selectedTabIDs: Set<UUID> = []
+    @State private var selectionAnchorTabID: UUID?
+    @State private var escapeKeyMonitor: Any?
 
     var body: some View {
         let grouped = partitionedTabs
+        let orderedSelectableTabs = grouped.pinned + grouped.normal
         VStack(alignment: .leading, spacing: 16) {
             SidebarURLDisplaySlot()
             if privacyMode.isPrivate {
@@ -61,8 +65,11 @@ struct ContainerView: View {
                             draggedItem: $draggedItem,
                             scrollGate: scrollGate,
                             dragCoordinator: dragCoordinator,
+                            selectedTabIDs: selectedTabIDs,
                             onDrag: dragTab,
-                            onSelect: selectTab,
+                            onSelect: { handleTabTap($0, orderedTabs: orderedSelectableTabs) },
+                            onTileSelected: { tileSelectedTabs(preset: $0, orderedTabs: orderedSelectableTabs) },
+                            onClearSelection: clearMultiSelection,
                             onPinToggle: togglePin,
                             onFavoriteToggle: toggleFavorite,
                             onClose: removeTab,
@@ -77,8 +84,11 @@ struct ContainerView: View {
                         draggedItem: $draggedItem,
                         scrollGate: scrollGate,
                         dragCoordinator: dragCoordinator,
+                        selectedTabIDs: selectedTabIDs,
                         onDrag: dragTab,
-                        onSelect: selectTab,
+                        onSelect: { handleTabTap($0, orderedTabs: orderedSelectableTabs) },
+                        onTileSelected: { tileSelectedTabs(preset: $0, orderedTabs: orderedSelectableTabs) },
+                        onClearSelection: clearMultiSelection,
                         onPinToggle: togglePin,
                         onFavoriteToggle: toggleFavorite,
                         onClose: removeTab,
@@ -124,6 +134,15 @@ struct ContainerView: View {
                 dragCoordinator.reset()
             }
         }
+        .onChange(of: container.id) { _, _ in
+            clearMultiSelection()
+        }
+        .onChange(of: selectedTabIDs.isEmpty) { _, isEmpty in
+            syncEscapeMonitor(active: !isEmpty)
+        }
+        .onDisappear {
+            syncEscapeMonitor(active: false)
+        }
     }
 
     private var partitionedTabs: (favorites: [Tab], pinned: [Tab], normal: [Tab]) {
@@ -153,6 +172,8 @@ struct ContainerView: View {
     }
 
     private func removeTab(_ tab: Tab) {
+        selectedTabIDs.remove(tab.id)
+        if selectionAnchorTabID == tab.id { selectionAnchorTabID = nil }
         windowServices?.tabManager.closeTab(tab: tab)
     }
 
@@ -165,13 +186,96 @@ struct ContainerView: View {
     }
 
     private func selectTab(_ tab: Tab) {
+        clearMultiSelection()
         windowServices?.tabManager.activateTab(tab)
+    }
+
+    private func handleTabTap(_ tab: Tab, orderedTabs: [Tab]) {
+        let flags = NSEvent.modifierFlags.intersection([.command, .shift])
+        let validIDs = Set(orderedTabs.map(\.id))
+
+        if flags.contains(.shift) {
+            let anchorID = selectionAnchorTabID
+                ?? windowServices?.tabManager.activeTab?.id
+                ?? tab.id
+            if let startIdx = orderedTabs.firstIndex(where: { $0.id == anchorID }),
+               let endIdx = orderedTabs.firstIndex(where: { $0.id == tab.id })
+            {
+                let low = min(startIdx, endIdx)
+                let high = max(startIdx, endIdx)
+                var next = flags.contains(.command) ? selectedTabIDs.intersection(validIDs) : Set<UUID>()
+                for idx in low...high {
+                    next.insert(orderedTabs[idx].id)
+                }
+                selectedTabIDs = next
+                if selectionAnchorTabID == nil {
+                    selectionAnchorTabID = anchorID
+                }
+                return
+            }
+        }
+
+        if flags.contains(.command) {
+            var next = selectedTabIDs.intersection(validIDs)
+            if next.isEmpty,
+               let activeID = windowServices?.tabManager.activeTab?.id,
+               activeID != tab.id,
+               validIDs.contains(activeID)
+            {
+                next.insert(activeID)
+                next.insert(tab.id)
+            } else if next.contains(tab.id) {
+                next.remove(tab.id)
+            } else {
+                next.insert(tab.id)
+            }
+            selectedTabIDs = next
+            selectionAnchorTabID = next.isEmpty ? nil : tab.id
+            return
+        }
+
+        clearMultiSelection()
+        windowServices?.tabManager.activateTab(tab)
+    }
+
+    private func tileSelectedTabs(preset: SplitLayoutPreset, orderedTabs: [Tab]) {
+        let chosen = orderedTabs.filter { selectedTabIDs.contains($0.id) }
+        clearMultiSelection()
+        guard chosen.count >= 2 else { return }
+        _ = windowServices?.tabManager.tileTabs(Array(chosen.prefix(SplitViewGroup.maxPanes)), preset: preset)
+    }
+
+    private func clearMultiSelection() {
+        if !selectedTabIDs.isEmpty {
+            selectedTabIDs.removeAll()
+        }
+        selectionAnchorTabID = nil
+    }
+
+    private func syncEscapeMonitor(active: Bool) {
+        if active {
+            guard escapeKeyMonitor == nil else { return }
+            escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+                if event.keyCode == 53 { // Escape
+                    DispatchQueue.main.async {
+                        clearMultiSelection()
+                    }
+                    return nil
+                }
+                return event
+            }
+        } else if let monitor = escapeKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            escapeKeyMonitor = nil
+        }
     }
 
     private func moveTab(
         _ tab: Tab,
         _ newContainer: TabContainer
     ) {
+        selectedTabIDs.remove(tab.id)
+        if selectionAnchorTabID == tab.id { selectionAnchorTabID = nil }
         windowServices?.tabManager
             .moveTabToContainer(
                 tab,

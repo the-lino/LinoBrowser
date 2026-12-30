@@ -42,25 +42,28 @@ private struct StandaloneSidebarContentView: View {
             toolbarManager: toolbarManager,
             windowServices: nil,
             activeContainerID: tabManager.activeContainer?.id,
-            isShowingDownloads: downloadManager.isShowingDownloadsHistory
+            isShowingDownloads: downloadManager.isShowingDownloadsHistory,
+            rawContainers: tabManager.orderedContainers
         )
     }
 }
 
 /// Production shell sidebar: takes `WindowServicesHost` as a plain reference and subscribes ONLY
-/// to `activeContainer?.id` and `isShowingDownloadsHistory` so unrelated `AppState` (Launcher/URLBar/Find),
-/// `TabManager` (`activeTab`), `MediaController` (1Hz playback ticks), or `DownloadManager` progress
-/// never invalidate `SidebarView` or `NSPageView`.
+/// to `activeContainer?.id`, `orderedContainers`, and `isShowingDownloadsHistory` so unrelated
+/// `AppState` (Launcher/URLBar/Find), `TabManager` (`activeTab`), `MediaController` (1Hz playback ticks),
+/// `DownloadManager` progress, or SwiftData `Tab` saves never invalidate `SidebarView` or `NSPageView`.
 private struct IsolatedSidebarContentView: View {
     let services: WindowServicesHost
 
     @State private var activeContainerID: UUID?
     @State private var isShowingDownloads: Bool
+    @State private var rawContainers: [TabContainer]
 
     init(services: WindowServicesHost) {
         self.services = services
         _activeContainerID = State(initialValue: services.tabManager.activeContainer?.id)
         _isShowingDownloads = State(initialValue: services.downloadManager.isShowingDownloadsHistory)
+        _rawContainers = State(initialValue: services.tabManager.orderedContainers)
     }
 
     var body: some View {
@@ -75,12 +78,16 @@ private struct IsolatedSidebarContentView: View {
             toolbarManager: services.toolbarManager,
             windowServices: services,
             activeContainerID: activeContainerID,
-            isShowingDownloads: isShowingDownloads
+            isShowingDownloads: isShowingDownloads,
+            rawContainers: rawContainers
         )
         .onReceive(services.tabManager.$activeContainer.map(\.?.id).removeDuplicates()) { nextID in
             if activeContainerID != nextID {
                 activeContainerID = nextID
             }
+        }
+        .onReceive(services.tabManager.$orderedContainers) { nextContainers in
+            rawContainers = nextContainers
         }
         .onReceive(services.downloadManager.$isShowingDownloadsHistory.removeDuplicates()) { showing in
             if isShowingDownloads != showing {
@@ -102,13 +109,14 @@ private struct SidebarBodyView: View {
     let windowServices: WindowServicesHost?
     let activeContainerID: UUID?
     let isShowingDownloads: Bool
+    let rawContainers: [TabContainer]
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.theme) private var theme
     @Environment(\.window) var window: NSWindow?
 
-    @Query(sort: \TabContainer.createdAt, order: .forward) var rawContainers: [TabContainer]
     @State private var spaceOrder: [UUID] = SettingsStore.shared.spaceOrder
+    @State private var sidebarWidth: CGFloat = SidebarManager.minSidebarWidth
 
     private var containers: [TabContainer] {
         SettingsStore.sortedContainers(rawContainers, order: spaceOrder)
@@ -137,40 +145,47 @@ private struct SidebarBodyView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let progress = transitionProgress(for: width)
+        let width = max(sidebarWidth, 1)
+        let isDownloadsActive = isShowingDownloads || dragOffset != 0 || keepDownloadsMounted
+        let progress = isDownloadsActive ? transitionProgress(for: width) : 0
 
-            ZStack(alignment: .leading) {
-                // Spaces / NSPageView — hit-testing disabled while downloads is open (see NSPageView)
-                // so it stays visible for the push-back transition without stealing clicks.
-                // Swipe-to-enter downloads only; do NOT put DragGesture on DownloadsHistoryView
-                // (it steals the Spaces button tap on macOS SwiftUI).
-                spacesContent
+        ZStack(alignment: .leading) {
+            // Spaces / NSPageView — hit-testing disabled while downloads is open (see NSPageView)
+            // so it stays visible for the push-back transition without stealing clicks.
+            // Swipe-to-enter downloads only; do NOT put DragGesture on DownloadsHistoryView
+            // (it steals the Spaces button tap on macOS SwiftUI).
+            spacesContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .offset(x: isDownloadsActive ? width * 0.12 * progress : 0)
+                .scaleEffect(isDownloadsActive ? (CGFloat(1.0) - 0.06 * progress) : 1.0, anchor: .center)
+                .opacity(isDownloadsActive ? (CGFloat(1.0) - 0.5 * progress) : 1.0)
+                .allowsHitTesting(progress < 0.5)
+                .simultaneousGesture(downloadsNavigationGesture(width: width))
+
+            // Downloads history - mounted on demand while preserving the exact slide transition
+            if isDownloadsActive {
+                DownloadsHistoryView()
                     .frame(width: width)
-                    .offset(x: width * 0.12 * progress)
-                    .scaleEffect(CGFloat(1.0) - 0.06 * progress, anchor: .center)
-                    .opacity(CGFloat(1.0) - 0.5 * progress)
-                    .allowsHitTesting(progress < 0.5)
-                    .simultaneousGesture(downloadsNavigationGesture(width: width))
-
-                // Downloads history - mounted on demand while preserving the exact slide transition
-                if isShowingDownloads || dragOffset != 0 || keepDownloadsMounted {
-                    DownloadsHistoryView()
-                        .frame(width: width)
-                        .offset(x: -width + width * progress)
-                        .shadow(color: .black.opacity(0.08 * Double(progress)), radius: 8, x: 4, y: 0)
-                        .allowsHitTesting(progress >= 0.5)
-                        .transition(.asymmetric(insertion: .offset(x: -width), removal: .identity))
-                }
+                    .offset(x: -width + width * progress)
+                    .shadow(color: .black.opacity(0.08 * Double(progress)), radius: 8, x: 4, y: 0)
+                    .allowsHitTesting(progress >= 0.5)
+                    .transition(.asymmetric(insertion: .offset(x: -width), removal: .identity))
             }
-            .clipped()
-            .onChange(of: isShowingDownloads) { _, showing in
-                syncDownloadsMountState(showing: showing, dragOffset: dragOffset)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { _, newWidth in
+            if newWidth > 0, abs(newWidth - sidebarWidth) >= 1.0 {
+                sidebarWidth = newWidth
             }
-            .onChange(of: dragOffset) { _, offset in
-                syncDownloadsMountState(showing: isShowingDownloads, dragOffset: offset)
-            }
+        }
+        .onChange(of: isShowingDownloads) { _, showing in
+            syncDownloadsMountState(showing: showing, dragOffset: dragOffset)
+        }
+        .onChange(of: dragOffset) { _, offset in
+            syncDownloadsMountState(showing: isShowingDownloads, dragOffset: offset)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSettingsWindow)) { note in
             let targetWindow = note.object as? NSWindow
