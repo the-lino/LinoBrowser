@@ -40,6 +40,7 @@ enum LocalFavIconCache {
             }
             if let cgImage, cgImage.width > 0, cgImage.height > 0 {
                 let cost = cgImage.bytesPerRow * cgImage.height
+                setDarkMonochrome(detectDarkMonochromeTemplate(cgImage), for: url)
                 let image = NSImage(
                     cgImage: cgImage,
                     size: NSSize(width: CGFloat(cgImage.width) / 2.0, height: CGFloat(cgImage.height) / 2.0)
@@ -48,15 +49,92 @@ enum LocalFavIconCache {
             }
         }
         guard let fallback = NSImage(contentsOfFile: url.path) else { return nil }
+        if let cgImage = fallback.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            setDarkMonochrome(detectDarkMonochromeTemplate(cgImage), for: url)
+        }
         let pxW = max(1, Int(fallback.size.width * 2))
         let pxH = max(1, Int(fallback.size.height * 2))
         return (fallback, pxW * pxH * 4)
+    }
+
+    static func detectDarkMonochromeTemplate(_ cgImage: CGImage) -> Bool {
+        let size = 16
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return false
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        let totalPixels = size * size
+        var transparentCount = 0
+        var visibleCount = 0
+        var brightCount = 0
+        var lumSum = 0.0
+        var chromaSum = 0.0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let aByte = pixels[i + 3]
+            if aByte < 32 {
+                transparentCount += 1
+                continue
+            }
+            visibleCount += 1
+            let a = Double(aByte)
+            let r = min(1.0, Double(pixels[i]) / a)
+            let g = min(1.0, Double(pixels[i + 1]) / a)
+            let b = min(1.0, Double(pixels[i + 2]) / a)
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let chroma = max(r, g, b) - min(r, g, b)
+            lumSum += lum
+            chromaSum += chroma
+            if lum > 0.50 {
+                brightCount += 1
+            }
+        }
+
+        guard visibleCount > 0 else { return false }
+        let transparentRatio = Double(transparentCount) / Double(totalPixels)
+        let avgLum = lumSum / Double(visibleCount)
+        let avgChroma = chromaSum / Double(visibleCount)
+        let brightRatio = Double(brightCount) / Double(visibleCount)
+        return transparentRatio >= 0.12 && avgLum < 0.34 && avgChroma < 0.14 && brightRatio < 0.06
     }
 
     static let didUpdate = PassthroughSubject<URL, Never>()
 
     private static let missingLock = NSLock()
     private static var missingURLs: Set<URL> = []
+    private static var darkMonochromeURLs: Set<URL> = []
+
+    static func isDarkMonochrome(_ url: URL) -> Bool {
+        missingLock.lock()
+        defer { missingLock.unlock() }
+        return darkMonochromeURLs.contains(url)
+    }
+
+    static func setDarkMonochrome(_ isDark: Bool, for url: URL) {
+        missingLock.lock()
+        if isDark {
+            if darkMonochromeURLs.count >= 2048 {
+                darkMonochromeURLs.removeAll(keepingCapacity: false)
+            }
+            darkMonochromeURLs.insert(url)
+        } else {
+            darkMonochromeURLs.remove(url)
+        }
+        missingLock.unlock()
+    }
 
     static func isKnownMissing(_ url: URL) -> Bool {
         missingLock.lock()
@@ -77,6 +155,7 @@ enum LocalFavIconCache {
         shared.removeAllObjects()
         missingLock.lock()
         missingURLs.removeAll(keepingCapacity: false)
+        darkMonochromeURLs.removeAll(keepingCapacity: false)
         missingLock.unlock()
     }
 
@@ -87,7 +166,10 @@ enum LocalFavIconCache {
     }
 
     static func invalidate(_ url: URL) {
-        clearMissing(url)
+        missingLock.lock()
+        missingURLs.remove(url)
+        darkMonochromeURLs.remove(url)
+        missingLock.unlock()
         shared.removeObject(forKey: url as NSURL)
     }
 
@@ -112,26 +194,48 @@ final class SidebarScrollGate {
 struct LocalFavIcon: View {
     let faviconLocalFile: URL?
     let textColor: Color
+    var adaptDarkGlyphForDarkBackground: Bool = false
 
     @State private var image: NSImage?
     @State private var loadedURL: URL?
+    @State private var isDarkMonochrome: Bool = false
 
-    init(faviconLocalFile: URL?, textColor: Color) {
+    init(faviconLocalFile: URL?, textColor: Color, adaptDarkGlyphForDarkBackground: Bool = false) {
         self.faviconLocalFile = faviconLocalFile
         self.textColor = textColor
+        self.adaptDarkGlyphForDarkBackground = adaptDarkGlyphForDarkBackground
         let cached = faviconLocalFile.flatMap { LocalFavIconCache.shared.object(forKey: $0 as NSURL) }
         _image = State(initialValue: cached)
         _loadedURL = State(initialValue: cached != nil ? faviconLocalFile : nil)
+        _isDarkMonochrome = State(initialValue: cached != nil ? (faviconLocalFile.map(LocalFavIconCache.isDarkMonochrome) ?? false) : false)
+    }
+
+    private var shouldRenderAsLightTemplate: Bool {
+        guard adaptDarkGlyphForDarkBackground else { return false }
+        if let localURL = faviconLocalFile, LocalFavIconCache.shared.object(forKey: localURL as NSURL) != nil {
+            return LocalFavIconCache.isDarkMonochrome(localURL)
+        }
+        return isDarkMonochrome
     }
 
     var body: some View {
         Group {
             if let resolved = currentImage {
-                Image(nsImage: resolved)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 16, height: 16)
-                    .cornerRadius(4)
+                if shouldRenderAsLightTemplate {
+                    Image(nsImage: resolved)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundColor(textColor.opacity(0.92))
+                        .frame(width: 16, height: 16)
+                        .cornerRadius(4)
+                } else {
+                    Image(nsImage: resolved)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 16, height: 16)
+                        .cornerRadius(4)
+                }
             } else {
                 Image(systemName: "globe")
                     .resizable()
@@ -182,6 +286,7 @@ struct LocalFavIcon: View {
             if loadedURL != localURL || image !== cached {
                 loadedURL = localURL
                 image = cached
+                isDarkMonochrome = LocalFavIconCache.isDarkMonochrome(localURL)
             }
             return
         }
@@ -201,10 +306,12 @@ struct LocalFavIcon: View {
                 return
             }
             LocalFavIconCache.shared.setObject(decoded.image, forKey: localURL as NSURL, cost: decoded.costBytes)
+            let darkMonochrome = LocalFavIconCache.isDarkMonochrome(localURL)
             DispatchQueue.main.async {
                 guard self.faviconLocalFile == localURL else { return }
                 self.loadedURL = localURL
                 self.image = decoded.image
+                self.isDarkMonochrome = darkMonochrome
             }
         }
     }
@@ -216,13 +323,15 @@ struct FavIcon: View {
     let faviconLocalFile: URL?
     let textColor: Color
     var isPlayingMedia: Bool = false
+    var adaptDarkGlyphForDarkBackground: Bool = false
 
     var body: some View {
         HStack(spacing: 4) {
             if let faviconLocalFile {
                 LocalFavIcon(
                     faviconLocalFile: faviconLocalFile,
-                    textColor: textColor
+                    textColor: textColor,
+                    adaptDarkGlyphForDarkBackground: adaptDarkGlyphForDarkBackground
                 )
             } else if let favicon, isWebViewReady, FaviconService.isLikelyDirectIconURL(favicon) {
                 AsyncImage(
@@ -235,13 +344,15 @@ struct FavIcon: View {
                 } placeholder: {
                     LocalFavIcon(
                         faviconLocalFile: faviconLocalFile,
-                        textColor: textColor
+                        textColor: textColor,
+                        adaptDarkGlyphForDarkBackground: adaptDarkGlyphForDarkBackground
                     )
                 }
             } else {
                 LocalFavIcon(
                     faviconLocalFile: faviconLocalFile,
-                    textColor: textColor
+                    textColor: textColor,
+                    adaptDarkGlyphForDarkBackground: adaptDarkGlyphForDarkBackground
                 )
             }
 
@@ -359,7 +470,8 @@ struct TabItem: View, Equatable {
                 favicon: tab.favicon,
                 faviconLocalFile: tab.faviconLocalFile,
                 textColor: textColor,
-                isPlayingMedia: tab.isPlayingMedia
+                isPlayingMedia: tab.isPlayingMedia,
+                adaptDarkGlyphForDarkBackground: isSelected || colorScheme == .dark
             )
             .id(tab.faviconVersion)
             tabTitle

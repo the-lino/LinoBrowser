@@ -665,6 +665,58 @@ struct LinoTests {
         #expect(LocalFavIconCache.shared.object(forKey: url as NSURL) === image)
     }
 
+    @Test func localFavIconCacheDetectsDarkMonochromeGlyphsOnly() throws {
+        func makeIcon(draw: (CGContext, CGRect) -> Void) throws -> CGImage {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = try #require(CGContext(
+                data: nil,
+                width: 32,
+                height: 32,
+                bitsPerComponent: 8,
+                bytesPerRow: 32 * 4,
+                space: colorSpace,
+                bitmapInfo: info
+            ))
+            let rect = CGRect(x: 0, y: 0, width: 32, height: 32)
+            ctx.clear(rect)
+            draw(ctx, rect)
+            return try #require(ctx.makeImage())
+        }
+
+        // GitHub-like dark circle with transparent cutout -> dark monochrome template.
+        let darkGlyph = try makeIcon { ctx, rect in
+            ctx.setFillColor(red: 0.14, green: 0.16, blue: 0.18, alpha: 1.0)
+            ctx.fillEllipse(in: rect.insetBy(dx: 2, dy: 2))
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: rect.insetBy(dx: 10, dy: 10))
+        }
+        #expect(LocalFavIconCache.detectDarkMonochromeTemplate(darkGlyph) == true)
+
+        // Bright red brand icon -> must NOT be inverted/tinted.
+        let colorfulIcon = try makeIcon { ctx, rect in
+            ctx.setFillColor(red: 0.95, green: 0.1, blue: 0.1, alpha: 1.0)
+            ctx.fillEllipse(in: rect.insetBy(dx: 2, dy: 2))
+        }
+        #expect(LocalFavIconCache.detectDarkMonochromeTemplate(colorfulIcon) == false)
+
+        // White/light monochrome glyph -> already readable on dark surfaces.
+        let lightGlyph = try makeIcon { ctx, rect in
+            ctx.setFillColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1.0)
+            ctx.fillEllipse(in: rect.insetBy(dx: 2, dy: 2))
+        }
+        #expect(LocalFavIconCache.detectDarkMonochromeTemplate(lightGlyph) == false)
+
+        // Dark badge containing a bright white inner logo -> already readable, must NOT flatten to solid white.
+        let darkBadgeWithWhiteLogo = try makeIcon { ctx, rect in
+            ctx.setFillColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1.0)
+            ctx.fillEllipse(in: rect.insetBy(dx: 2, dy: 2))
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            ctx.fillEllipse(in: rect.insetBy(dx: 9, dy: 9))
+        }
+        #expect(LocalFavIconCache.detectDarkMonochromeTemplate(darkBadgeWithWhiteLogo) == false)
+    }
+
     @Test func bundledEmojiSetParsesCleanlyInCompactFormat() throws {
         let url = try #require(Bundle.main.url(forResource: "emoji-set", withExtension: "json"))
         let data = try Data(contentsOf: url)
