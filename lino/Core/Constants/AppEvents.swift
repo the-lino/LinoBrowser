@@ -16,6 +16,11 @@ extension Notification.Name {
     /// Posted when a tab finishes a navigation (including bfcache back/forward).
     static let tabDidFinishNavigation = Notification.Name("TabDidFinishNavigation")
     static let togglePinTab = Notification.Name("TogglePinTab")
+    static let newSplitView = Notification.Name("NewSplitView")
+    static let focusAdjacentSplitPane = Notification.Name("FocusAdjacentSplitPane")
+    static let swapSplitPanes = Notification.Name("SwapSplitPanes")
+    static let toggleSplitAxis = Notification.Name("ToggleSplitAxis")
+    static let unsplitActiveTab = Notification.Name("UnsplitActiveTab")
     static let nextTab = Notification.Name("NextTab")
     static let previousTab = Notification.Name("PreviousTab")
     static let toggleToolbar = Notification.Name("ToggleToolbar")

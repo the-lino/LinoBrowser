@@ -165,6 +165,23 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
         }
     }
 
+    func browserPage(_ page: BrowserPage, didRequestOpenInSplitView url: URL) {
+        guard let tab,
+              let tabManager = tab.tabManager
+        else {
+            return
+        }
+        MainActor.assumeIsolated {
+            _ = tabManager.openURLInSplitView(
+                url,
+                alongside: tab,
+                axis: .horizontal,
+                historyManager: tab.historyManager,
+                downloadManager: tab.downloadManager
+            )
+        }
+    }
+
     func browserPage(_ page: BrowserPage, didRequestOpenInNewTab url: URL) {
         guard let tab,
               let tabManager = tab.tabManager,

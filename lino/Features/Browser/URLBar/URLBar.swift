@@ -17,10 +17,47 @@ struct URLBar: View {
     @State private var showCopiedAnimation = false
     @State private var startWheelAnimation = false
 
+    var paneState: BrowserPaneSlotState?
     let onSidebarToggle: () -> Void
 
+    private var targetTab: Tab? {
+        paneState?.tab ?? tabManager.activeTab
+    }
+
+    private var isInSplitView: Bool {
+        paneState?.isInSplitView ?? false
+    }
+
+    private var isFocusedPane: Bool {
+        paneState?.isFocusedPane ?? true
+    }
+
+    private var density: PaneToolbarDensity {
+        paneState?.toolbarDensity ?? .regular
+    }
+
+    private var showsLeadingWindowChrome: Bool {
+        guard let paneState, paneState.isInSplitView else { return true }
+        if paneState.splitAxis == .vertical {
+            return paneState.paneIndex == 0
+        }
+        return paneState.isLeadingEdgePane
+    }
+
+    private var showsTrailingWindowChrome: Bool {
+        guard let paneState, paneState.isInSplitView else { return true }
+        if paneState.splitAxis == .vertical {
+            return paneState.paneIndex == 0
+        }
+        return paneState.isTrailingEdgePane
+    }
+
     private var isEditing: Bool {
-        appState.isURLBarEditing
+        guard appState.isURLBarEditing else { return false }
+        if let editingID = appState.editingURLBarTabID {
+            return editingID == targetTab?.id
+        }
+        return isFocusedPane
     }
 
     // MARK: - Helpers
@@ -66,8 +103,13 @@ struct URLBar: View {
     // MARK: - Inline Launcher
 
     private func startEditing() {
+        guard let tab = targetTab else { return }
+        if tabManager.activeTab?.id != tab.id {
+            tabManager.activateTab(tab)
+        }
         guard !isEditing else { return }
         withAnimation(.spring(response: 0.24, dampingFraction: 0.9)) {
+            appState.editingURLBarTabID = tab.id
             appState.isURLBarEditing = true
         }
     }
@@ -76,6 +118,7 @@ struct URLBar: View {
         DispatchQueue.main.async {
             guard appState.isURLBarEditing else { return }
             withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+                appState.editingURLBarTabID = nil
                 appState.isURLBarEditing = false
             }
         }
@@ -84,16 +127,18 @@ struct URLBar: View {
     // MARK: - Body
 
     var body: some View {
-        if let tab = tabManager.activeTab {
+        if let tab = targetTab {
             let isDark = isDarkBackground(tab)
             let baseFg: Color = isDark ? .white : .black
             let btnFg = isDark ? Color.white.opacity(0.82) : Color.black.opacity(0.55)
-            HStack(spacing: 4) {
-                if toolbarManager.isToolbarHidden || sidebarManager.sidebarPosition == .secondary {
+            HStack(spacing: density == .regular ? 4 : 2) {
+                if showsLeadingWindowChrome,
+                   toolbarManager.isToolbarHidden || sidebarManager.sidebarPosition == .secondary
+                {
                     WindowControls(isFullscreen: appState.isFullscreen)
                 }
 
-                if sidebarManager.sidebarPosition == .primary {
+                if showsLeadingWindowChrome, sidebarManager.sidebarPosition == .primary {
                     URLBarButton(
                         systemName: "sidebar.left",
                         isEnabled: true,
@@ -103,12 +148,13 @@ struct URLBar: View {
                     .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
                 }
 
-                URLBarNavButtons(tab: tab, navState: tab.navigationState, btnFg: btnFg)
+                URLBarNavButtons(tab: tab, navState: tab.navigationState, btnFg: btnFg, density: density)
 
                 // URL field area - morphs between display and launcher input
                 Group {
                     if isEditing {
                         URLBarInlineEditor(
+                            tab: tab,
                             initialURL: tab.url.absoluteString,
                             isDark: isDark,
                             baseFg: baseFg,
@@ -116,38 +162,62 @@ struct URLBar: View {
                         )
                         .transition(.opacity)
                     } else {
-                        urlDisplayField(tab: tab, isDark: isDark, btnFg: btnFg)
+                        urlDisplayField(tab: tab, isDark: isDark, btnFg: btnFg, density: density)
                             .transition(.opacity)
                     }
                 }
                 .zIndex(1)
 
-                URLBarPasswordButton(
-                    tab: tab,
-                    foregroundColor: btnFg
-                )
+                if density == .regular {
+                    URLBarPasswordButton(
+                        tab: tab,
+                        foregroundColor: btnFg
+                    )
 
-                URLBarUserscriptButton(
-                    tab: tab,
-                    foregroundColor: btnFg
-                )
+                    URLBarUserscriptButton(
+                        tab: tab,
+                        foregroundColor: btnFg
+                    )
 
-                URLBarExtensionsButton(
-                    tab: tab,
-                    foregroundColor: btnFg
-                )
+                    URLBarExtensionsButton(
+                        tab: tab,
+                        foregroundColor: btnFg
+                    )
+                }
 
                 URLBarMenuButton(
                     tab: tab,
                     foregroundColor: btnFg,
                     onShare: { sourceView, sourceRect in
-                        if let activeTab = tabManager.activeTab {
-                            shareCurrentPage(tab: activeTab, sourceView: sourceView, sourceRect: sourceRect)
-                        }
+                        shareCurrentPage(tab: tab, sourceView: sourceView, sourceRect: sourceRect)
                     }
                 )
 
-                if sidebarManager.sidebarPosition == .secondary {
+                if isInSplitView {
+                    if density == .regular {
+                        URLBarButton(
+                            systemName: "rectangle.split.2x1.slash",
+                            isEnabled: true,
+                            foregroundColor: btnFg,
+                            action: {
+                                tabManager.unsplitTab(tab)
+                            }
+                        )
+                        .linoShortcutHelp("Unsplit Tab", for: KeyboardShortcuts.Tabs.unsplit)
+                    }
+
+                    URLBarButton(
+                        systemName: "xmark",
+                        isEnabled: true,
+                        foregroundColor: btnFg,
+                        action: {
+                            tabManager.closeTab(tab: tab)
+                        }
+                    )
+                    .help(L10n.string("Close Tab"))
+                }
+
+                if showsTrailingWindowChrome, sidebarManager.sidebarPosition == .secondary {
                     URLBarButton(
                         systemName: "sidebar.right",
                         isEnabled: true,
@@ -157,6 +227,7 @@ struct URLBar: View {
                     .linoShortcutHelp("Toggle Sidebar", for: KeyboardShortcuts.App.toggleSidebar)
                 }
             }
+            .opacity(isInSplitView && !isFocusedPane ? 0.68 : 1.0)
             .padding(4)
             .background(
                 Rectangle()
@@ -164,44 +235,58 @@ struct URLBar: View {
                     .animation(.easeOut(duration: 0.2), value: tab.backgroundColorHex)
             )
             .animation(.spring(response: 0.24, dampingFraction: 0.9), value: isEditing)
-            // Hidden button for keyboard shortcut
-            .overlay(
-                Button("") { startEditing() }
-                    .linoShortcut(KeyboardShortcuts.Address.focus)
-                    .opacity(0)
-                    .allowsHitTesting(false)
-            )
+            // Hidden button for keyboard shortcut (focused pane only to avoid duplicate triggers in Split View)
+            .overlay {
+                if isFocusedPane {
+                    Button("") { startEditing() }
+                        .linoShortcut(KeyboardShortcuts.Address.focus)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                }
+            }
             .onChange(of: tabManager.activeTab?.id) { _, _ in
-                if isEditing { dismissEditing() }
+                if isEditing, appState.editingURLBarTabID != tab.id {
+                    dismissEditing()
+                }
             }
             .onChange(of: appState.showLauncher) { _, newValue in
                 // Dismiss URL bar editing if the center launcher is opened
                 if newValue, isEditing { dismissEditing() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .copyAddressURL)) { note in
+                guard isFocusedPane else { return }
                 if let sender = note.object as? NSWindow, let win = window, sender !== win { return }
-                if let activeTab = tabManager.activeTab {
-                    ClipboardUtils.copyWithToast(
-                        activeTab.url.absoluteString,
-                        toastManager: ToastManager.shared
-                    )
-                }
+                ClipboardUtils.copyWithToast(
+                    tab.url.absoluteString,
+                    toastManager: ToastManager.shared
+                )
             }
         }
     }
 
     // MARK: - URL Display Field (non-editing)
 
-    private func urlDisplayField(tab: Tab, isDark: Bool, btnFg: Color) -> some View {
+    private func urlDisplayField(tab: Tab, isDark: Bool, btnFg: Color, density: PaneToolbarDensity) -> some View {
         let hostFg = isDark ? Color.white.opacity(0.86) : Color.black.opacity(0.62)
         let titleFg = isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.4)
         let iconFg = isDark ? Color.white.opacity(0.72) : Color.black.opacity(0.5)
         let capsuleFill = isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.05)
         let capsuleStroke = isDark ? Color.white.opacity(0.08) : Color.clear
+        let fontSize: CGFloat = switch density {
+        case .regular: 14
+        case .compact: 13
+        case .ultraCompact: 12.5
+        }
 
-        return HStack(spacing: 8) {
-            // Security / loading indicator (isolated observer for live loading state)
-            URLBarLoadingIndicator(tab: tab, navState: tab.navigationState, btnFg: iconFg, isDarkBackground: isDark)
+        return HStack(spacing: density == .regular ? 8 : 5) {
+            // Security / loading indicator (hides idle shield in ultraCompact so domain gets maximum room)
+            URLBarLoadingIndicator(
+                tab: tab,
+                navState: tab.navigationState,
+                btnFg: iconFg,
+                isDarkBackground: isDark,
+                hideWhenIdle: density == .ultraCompact
+            )
 
             ZStack(alignment: .leading) {
                 CopiedURLOverlay(
@@ -214,46 +299,46 @@ struct URLBar: View {
                 let parts = URLDisplayUtils.displayParts(
                     url: tab.url,
                     title: tab.title,
-                    showFull: toolbarManager.showFullURL
+                    showFull: density == .regular && toolbarManager.showFullURL
                 )
                 HStack(spacing: 0) {
                     Text(parts.host)
-                        .font(.system(size: 14))
+                        .font(.system(size: fontSize))
                         .foregroundColor(hostFg)
-                    if let title = parts.title {
+                    if density == .regular, let title = parts.title {
                         Text(" / \(title)")
-                            .font(.system(size: 14))
+                            .font(.system(size: fontSize))
                             .foregroundColor(titleFg)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .truncationMode(density == .regular ? .middle : .tail)
                 .opacity(showCopiedAnimation ? 0 : 1)
                 .offset(y: showCopiedAnimation ? (startWheelAnimation ? -12 : 12) : 0)
                 .animation(.easeOut(duration: 0.3), value: showCopiedAnimation)
                 .animation(.easeOut(duration: 0.3), value: startWheelAnimation)
             }
-            .font(.system(size: 14))
+            .font(.system(size: fontSize))
             .foregroundColor(hostFg)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                if let activeTab = tabManager.activeTab {
-                    triggerCopy(activeTab.url.absoluteString)
+            if density == .regular {
+                Button {
+                    triggerCopy(tab.url.absoluteString)
+                } label: {
+                    Image(systemName: "link")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(iconFg)
+                        .frame(width: 16, height: 16)
                 }
-            } label: {
-                Image(systemName: "link")
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(iconFg)
-                    .frame(width: 16, height: 16)
+                .buttonStyle(.plain)
+                .linoShortcutHelp("Copy URL", for: KeyboardShortcuts.Address.copyURL)
+                .accessibilityLabel(Text("Copy URL"))
             }
-            .buttonStyle(.plain)
-            .linoShortcutHelp("Copy URL", for: KeyboardShortcuts.Address.copyURL)
-            .accessibilityLabel(Text("Copy URL"))
         }
         .frame(height: 30)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, density == .regular ? 8 : 7)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(capsuleFill)
@@ -271,6 +356,7 @@ struct URLBar: View {
 /// Isolates inline launcher typing & suggestion updates from the rest of `URLBar`
 /// so keystrokes never re-evaluate sibling toolbar controls.
 private struct URLBarInlineEditor: View {
+    let tab: Tab
     // Keep the comparison baseline for the same lifetime as launcherInput.
     @State private var initialURL: String
     let isDark: Bool
@@ -289,7 +375,8 @@ private struct URLBarInlineEditor: View {
     @State private var mouseMonitor: Any?
     @State private var isDeletingLauncherInput = false
 
-    init(initialURL: String, isDark: Bool, baseFg: Color, onDismiss: @escaping () -> Void) {
+    init(tab: Tab, initialURL: String, isDark: Bool, baseFg: Color, onDismiss: @escaping () -> Void) {
+        self.tab = tab
         _initialURL = State(initialValue: initialURL)
         self.isDark = isDark
         self.baseFg = baseFg
@@ -317,7 +404,7 @@ private struct URLBarInlineEditor: View {
                     launcherViewModel.submitAddressBarInput(
                         launcherInput,
                         initialURL: initialURL,
-                        onNavigate: { tabManager.activeTab?.loadURL($0) },
+                        onNavigate: { tab.loadURL($0) },
                         onDismiss: onDismiss
                     )
                 },
@@ -468,7 +555,7 @@ private struct URLBarInlineEditor: View {
                 customEngine: customEngine
             )
             if let url = launcherViewModel.searchEngineService.createSearchURL(for: match, query: correctInput) {
-                tabManager.activeTab?.loadURL(url.absoluteString)
+                tab.loadURL(url.absoluteString)
             }
         }
         onDismiss()
@@ -479,6 +566,18 @@ private struct URLBarNavButtons: View {
     let tab: Tab
     @ObservedObject var navState: TabNavigationState
     let btnFg: Color
+    var density: PaneToolbarDensity = .regular
+
+    private var showsForwardButton: Bool {
+        switch density {
+        case .regular:
+            return true
+        case .compact:
+            return navState.canGoForward
+        case .ultraCompact:
+            return false
+        }
+    }
 
     var body: some View {
         URLBarButton(
@@ -489,13 +588,15 @@ private struct URLBarNavButtons: View {
         )
         .linoShortcutHelp("Go Back", for: KeyboardShortcuts.Navigation.back)
 
-        URLBarButton(
-            systemName: "chevron.right",
-            isEnabled: navState.canGoForward,
-            foregroundColor: btnFg,
-            action: { tab.goForward() }
-        )
-        .linoShortcutHelp("Go Forward", for: KeyboardShortcuts.Navigation.forward)
+        if showsForwardButton {
+            URLBarButton(
+                systemName: "chevron.right",
+                isEnabled: navState.canGoForward,
+                foregroundColor: btnFg,
+                action: { tab.goForward() }
+            )
+            .linoShortcutHelp("Go Forward", for: KeyboardShortcuts.Navigation.forward)
+        }
 
         URLBarButton(
             systemName: "arrow.clockwise",
@@ -512,19 +613,22 @@ private struct URLBarLoadingIndicator: View {
     @ObservedObject var navState: TabNavigationState
     let btnFg: Color
     let isDarkBackground: Bool
+    var hideWhenIdle: Bool = false
 
     var body: some View {
-        ZStack {
-            if navState.isLoading {
-                ProgressView()
-                    .colorScheme(isDarkBackground ? .dark : .light)
-                    .scaleEffect(0.5)
-            } else {
-                Image(systemName: tab.url.scheme == "https" ? "shield.lefthalf.filled" : "globe")
-                    .font(.system(size: 12))
-                    .foregroundColor(btnFg)
+        if navState.isLoading || !hideWhenIdle {
+            ZStack {
+                if navState.isLoading {
+                    ProgressView()
+                        .colorScheme(isDarkBackground ? .dark : .light)
+                        .scaleEffect(0.5)
+                } else {
+                    Image(systemName: tab.url.scheme == "https" ? "shield.lefthalf.filled" : "globe")
+                        .font(.system(size: 12))
+                        .foregroundColor(btnFg)
+                }
             }
+            .frame(width: 16, height: 16)
         }
-        .frame(width: 16, height: 16)
     }
 }

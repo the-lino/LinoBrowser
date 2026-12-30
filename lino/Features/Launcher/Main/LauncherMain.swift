@@ -5,6 +5,7 @@ struct LauncherMain: View {
     @Binding var match: LauncherMatch?
     var isFocused: FocusState<Bool>.Binding
     var autoFocus: Bool = false
+    var splitTargetAxis: SplitViewAxis? = nil
     let onTabPress: () -> Void
     let onSubmit: (String?) -> Void
     @ObservedObject var viewModel: LauncherViewModel
@@ -14,6 +15,24 @@ struct LauncherMain: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let splitTargetAxis {
+                HStack(spacing: 6) {
+                    Image(systemName: splitTargetAxis == .horizontal ? "rectangle.split.2x1" : "rectangle.split.1x2")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(L10n.string("Open in Split View"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(theme.foreground.opacity(0.72))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(theme.foreground.opacity(0.08))
+                )
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
+            }
+
             HStack(alignment: .center, spacing: 10) {
                 if match == nil {
                     Image(systemName: getIconName(match: match, text: text))
@@ -129,6 +148,9 @@ struct LauncherMain: View {
 
     private func getPlaceholder(match: LauncherMatch?) -> String {
         guard let match else {
+            if splitTargetAxis != nil {
+                return L10n.string("Search or choose a tab to open in Split View...")
+            }
             return L10n.string("Search the web or enter url...")
         }
 

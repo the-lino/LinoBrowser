@@ -214,8 +214,40 @@ final class WindowServicesHost: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
                 if self.tabManager.activeTab != nil {
+                    self.appState.resetLauncherMode()
                     self.appState.showLauncher.toggle()
                 }
+            }
+        }
+        observe(.newSplitView) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                guard let activeTab = self.tabManager.activeTab else { return }
+                self.appState.presentSplitLauncher(anchorTabID: activeTab.id, axis: .horizontal)
+            }
+        }
+        observe(.focusAdjacentSplitPane) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                self.tabManager.focusAdjacentSplitPane()
+            }
+        }
+        observe(.swapSplitPanes) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                self.tabManager.swapActiveSplitPanes()
+            }
+        }
+        observe(.toggleSplitAxis) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                self.tabManager.toggleActiveSplitAxis()
+            }
+        }
+        observe(.unsplitActiveTab) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+                self.tabManager.unsplitActiveTab()
             }
         }
         observe(.closeActiveTab) { [weak self] note in

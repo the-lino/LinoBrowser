@@ -358,13 +358,49 @@ func deleteSwiftDataStore(_ loc: String) {
     try? fileManager.removeItem(at: walURL)
 }
 
+enum LauncherTargetMode: Equatable {
+    case newTab
+    case splitView(anchorTabID: UUID, axis: SplitViewAxis)
+
+    var isSplitView: Bool {
+        if case .splitView = self { return true }
+        return false
+    }
+}
+
 class AppState: ObservableObject {
     @Published var showLauncher: Bool = false
+    @Published var launcherTargetMode: LauncherTargetMode = .newTab
     @Published var launcherSearchText: String = ""
     @Published var showFinderIn: UUID?
     @Published var isFloatingTabSwitchVisible: Bool = false
     @Published var isFullscreen: Bool = false
-    @Published var isURLBarEditing: Bool = false
+    @Published var editingURLBarTabID: UUID? {
+        didSet {
+            let nextEditing = editingURLBarTabID != nil
+            if isURLBarEditing != nextEditing {
+                isURLBarEditing = nextEditing
+            }
+        }
+    }
+    @Published var isURLBarEditing: Bool = false {
+        didSet {
+            if !isURLBarEditing, editingURLBarTabID != nil {
+                editingURLBarTabID = nil
+            }
+        }
+    }
+
+    func presentSplitLauncher(anchorTabID: UUID, axis: SplitViewAxis = .horizontal) {
+        launcherTargetMode = .splitView(anchorTabID: anchorTabID, axis: axis)
+        showLauncher = true
+    }
+
+    func resetLauncherMode() {
+        if launcherTargetMode != .newTab {
+            launcherTargetMode = .newTab
+        }
+    }
 }
 
 enum SharedSettingsModelContainer {

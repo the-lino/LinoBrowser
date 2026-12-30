@@ -25,6 +25,11 @@ struct LauncherView: View {
     /// That instance must not be driven by the modal `showLauncher` flag.
     private var isEmbeddedHomeLauncher: Bool { clearOverlay == true }
 
+    private var splitLauncherAxis: SplitViewAxis? {
+        guard case let .splitView(_, axis) = appState.launcherTargetMode else { return nil }
+        return axis
+    }
+
     private func onTabPress() {
         guard !input.isEmpty else { return }
         if let searchEngine = viewModel.searchEngineService.findSearchEngine(for: input) {
@@ -58,13 +63,27 @@ struct LauncherView: View {
         if let engine = engineToUse,
            let url = viewModel.searchEngineService.createSearchURL(for: engine, query: correctInput)
         {
-            tabManager
-                .openTab(
-                    url: url,
+            if !isEmbeddedHomeLauncher,
+               case let .splitView(anchorTabID, axis) = appState.launcherTargetMode,
+               let anchorTab = tabManager.activeContainer?.tabs.first(where: { $0.id == anchorTabID })
+                   ?? tabManager.activeTab
+            {
+                tabManager.openURLInSplitView(
+                    url,
+                    alongside: anchorTab,
+                    axis: axis,
                     historyManager: historyManager,
-                    downloadManager: downloadManager,
-                    isPrivate: privacyMode.isPrivate
+                    downloadManager: downloadManager
                 )
+            } else {
+                tabManager
+                    .openTab(
+                        url: url,
+                        historyManager: historyManager,
+                        downloadManager: downloadManager,
+                        isPrivate: privacyMode.isPrivate
+                    )
+            }
         }
         dismissLauncher()
     }
@@ -91,6 +110,7 @@ struct LauncherView: View {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
             appState.showLauncher = false
+            appState.resetLauncherMode()
         }
     }
 
@@ -126,6 +146,7 @@ struct LauncherView: View {
                 match: $match,
                 isFocused: $isTextFieldFocused,
                 autoFocus: !isEmbeddedHomeLauncher,
+                splitTargetAxis: isEmbeddedHomeLauncher ? nil : splitLauncherAxis,
                 onTabPress: onTabPress,
                 onSubmit: onSubmit,
                 viewModel: viewModel
@@ -161,7 +182,8 @@ struct LauncherView: View {
                     appState: appState,
                     privacyMode: privacyMode,
                     onSubmit: onSubmit,
-                    onDismiss: { dismissLauncher() }
+                    onDismiss: { dismissLauncher() },
+                    splitTargetMode: isEmbeddedHomeLauncher ? .newTab : appState.launcherTargetMode
                 )
                 if isTextFieldFocused {
                     viewModel.currentText = input

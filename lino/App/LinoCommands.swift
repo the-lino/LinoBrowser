@@ -226,6 +226,35 @@ struct LinoCommands: Commands {
 
             Divider()
 
+            Button("New Split View") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
+                NotificationCenter.default.post(name: .newSplitView, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.newSplit.keyboardShortcut)
+            .disabled(isFirstLaunchLocked)
+
+            Button("Switch Split Pane") {
+                NotificationCenter.default.post(name: .focusAdjacentSplitPane, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.focusAdjacentSplit.keyboardShortcut)
+
+            Button("Swap Split Panes") {
+                NotificationCenter.default.post(name: .swapSplitPanes, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.swapSplit.keyboardShortcut)
+
+            Button("Toggle Split Orientation") {
+                NotificationCenter.default.post(name: .toggleSplitAxis, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.toggleSplitAxis.keyboardShortcut)
+
+            Button("Unsplit Tab") {
+                NotificationCenter.default.post(name: .unsplitActiveTab, object: NSApp.keyWindow)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.unsplit.keyboardShortcut)
+
+            Divider()
+
             Button("Next Tab") {
                 NotificationCenter.default.post(name: .nextTab, object: NSApp.keyWindow)
             }

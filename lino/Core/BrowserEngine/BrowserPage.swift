@@ -130,6 +130,8 @@ private final class LinoWKWebView: WKWebView {
     var onSwipeNavigate: ((_ isBack: Bool) -> Void)?
     var onScrollActivityChanged: ((_ isScrolling: Bool) -> Void)?
     var onPointerExited: (() -> Void)?
+    var hoveredLinkURLProvider: (() -> String?)?
+    var onOpenLinkInSplitView: ((_ url: URL) -> Void)?
     private(set) var isActivelyScrolling = false
     private var scrollSettleWorkItem: DispatchWorkItem?
     private var scrollSettleDeadline: CFAbsoluteTime = 0
@@ -246,6 +248,37 @@ private final class LinoWKWebView: WKWebView {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         onPointerExited?()
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard let rawURL = hoveredLinkURLProvider?(),
+              let url = URL(string: rawURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else {
+            return
+        }
+        guard let linkItemIndex = menu.items.firstIndex(where: { item in
+            let raw = item.identifier?.rawValue ?? ""
+            return raw == "WKMenuItemIdentifierOpenLinkInNewWindow"
+                || raw == "WKMenuItemIdentifierOpenLink"
+        }) else {
+            return
+        }
+        let splitItem = NSMenuItem(
+            title: L10n.string("Open Link in Split View"),
+            action: #selector(handleOpenLinkInSplitViewMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        splitItem.target = self
+        splitItem.representedObject = url
+        menu.insertItem(splitItem, at: linkItemIndex + 1)
+    }
+
+    @objc private func handleOpenLinkInSplitViewMenuItem(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        onOpenLinkInSplitView?(url)
     }
 
     override func viewDidMoveToWindow() {
@@ -644,6 +677,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             linoWebView.onPointerExited = { [weak self] in
                 self?.clearNativeHoverIfNeeded()
+            }
+            linoWebView.hoveredLinkURLProvider = { [weak self] in
+                self?.lastNativeHoveredURL
+            }
+            linoWebView.onOpenLinkInSplitView = { [weak self] url in
+                guard let self else { return }
+                self.delegate?.browserPage(self, didRequestOpenInSplitView: url)
             }
         }
         webView.wantsLayer = true

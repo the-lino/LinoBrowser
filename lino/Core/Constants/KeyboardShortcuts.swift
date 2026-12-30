@@ -53,6 +53,36 @@ enum KeyboardShortcuts {
             category: "Tabs",
             defaultChord: KeyChord(keyEquivalent: .init("d"), modifiers: [.command])
         )
+        static let newSplit = KeyboardShortcutDefinition(
+            id: "tabs.newSplit",
+            name: "New Split View",
+            category: "Tabs",
+            defaultChord: KeyChord(keyEquivalent: .init("="), modifiers: [.control, .shift])
+        )
+        static let focusAdjacentSplit = KeyboardShortcutDefinition(
+            id: "tabs.focusAdjacentSplit",
+            name: "Switch Split Pane",
+            category: "Tabs",
+            defaultChord: KeyChord(keyEquivalent: .init("]"), modifiers: [.option, .command])
+        )
+        static let swapSplit = KeyboardShortcutDefinition(
+            id: "tabs.swapSplit",
+            name: "Swap Split Panes",
+            category: "Tabs",
+            defaultChord: KeyChord(keyEquivalent: .init("s"), modifiers: [.control, .option])
+        )
+        static let toggleSplitAxis = KeyboardShortcutDefinition(
+            id: "tabs.toggleSplitAxis",
+            name: "Toggle Split Orientation",
+            category: "Tabs",
+            defaultChord: KeyChord(keyEquivalent: .init("v"), modifiers: [.control, .option])
+        )
+        static let unsplit = KeyboardShortcutDefinition(
+            id: "tabs.unsplit",
+            name: "Unsplit Tab",
+            category: "Tabs",
+            defaultChord: KeyChord(keyEquivalent: .init("u"), modifiers: [.control, .option])
+        )
         static let tab1 = KeyboardShortcutDefinition(
             id: "tabs.tab1",
             name: "Tab 1",
@@ -336,6 +366,7 @@ enum KeyboardShortcuts {
         // Tabs
         Tabs.new, Tabs.close, Tabs.restore, Tabs.next, Tabs.previous,
         Tabs.moveRight, Tabs.moveLeft, Tabs.pin,
+        Tabs.newSplit, Tabs.focusAdjacentSplit, Tabs.swapSplit, Tabs.toggleSplitAxis, Tabs.unsplit,
         Tabs.tab1, Tabs.tab2, Tabs.tab3, Tabs.tab4, Tabs.tab5,
         Tabs.tab6, Tabs.tab7, Tabs.tab8, Tabs.tab9,
 

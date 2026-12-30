@@ -7,6 +7,7 @@ protocol BrowserPageDelegate: AnyObject {
         decidePolicyFor navigationAction: BrowserNavigationAction
     ) -> BrowserNavigationActionDisposition
     func browserPage(_ page: BrowserPage, didRequestOpenInNewTab url: URL)
+    func browserPage(_ page: BrowserPage, didRequestOpenInSplitView url: URL)
     func browserPage(
         _ page: BrowserPage,
         didCreatePopupPage popupPage: BrowserPage,
@@ -64,6 +65,8 @@ extension BrowserPageDelegate {
     }
 
     func browserPage(_ page: BrowserPage, didRequestOpenInNewTab url: URL) {}
+
+    func browserPage(_ page: BrowserPage, didRequestOpenInSplitView url: URL) {}
 
     func browserPage(
         _ page: BrowserPage,

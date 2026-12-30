@@ -117,6 +117,8 @@ private struct URLBarPageMenuPopover: View {
     let onClose: () -> Void
 
     @Environment(\.theme) private var theme
+    @EnvironmentObject private var tabManager: TabManager
+    @EnvironmentObject private var appState: AppState
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var passwordManager = PasswordManagerService.shared
     @ObservedObject private var proxyRuntimeStore = ProxyRuntimeStatusStore.shared
@@ -266,11 +268,26 @@ private struct URLBarPageMenuPopover: View {
             }
 
             PopoverMenuRow(
+                icon: "link",
+                title: L10n.string("Copy URL")
+            ) {
+                onClose()
+                ClipboardUtils.copyWithToast(
+                    tab.url.absoluteString,
+                    toastManager: ToastManager.shared
+                )
+            }
+
+            PopoverMenuRow(
                 icon: "square.and.arrow.up",
                 title: L10n.string("Share link")
             ) {
                 onShare()
             }
+
+            subtleDivider
+
+            splitViewMenuRows
 
             subtleDivider
 
@@ -280,6 +297,53 @@ private struct URLBarPageMenuPopover: View {
                 isChecked: settings.pinchToZoomPageEnabled
             ) {
                 settings.pinchToZoomPageEnabled.toggle()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var splitViewMenuRows: some View {
+        if let splitGroup = tabManager.splitGroup(containing: tab) {
+            PopoverMenuRow(
+                icon: splitGroup.axis == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1",
+                title: splitGroup.axis == .horizontal
+                    ? L10n.string("Switch to Vertical Split")
+                    : L10n.string("Switch to Horizontal Split")
+            ) {
+                onClose()
+                tabManager.toggleSplitAxis(containing: tab)
+            }
+
+            PopoverMenuRow(
+                icon: "arrow.left.arrow.right",
+                title: L10n.string("Swap Split Panes")
+            ) {
+                onClose()
+                tabManager.swapSplitPanes(containing: tab)
+            }
+
+            PopoverMenuRow(
+                icon: "rectangle.split.2x1.slash",
+                title: L10n.string("Unsplit Tab")
+            ) {
+                onClose()
+                tabManager.unsplitTab(tab)
+            }
+        } else {
+            PopoverMenuRow(
+                icon: "rectangle.split.2x1",
+                title: L10n.string("New Split View")
+            ) {
+                onClose()
+                appState.presentSplitLauncher(anchorTabID: tab.id, axis: .horizontal)
+            }
+
+            PopoverMenuRow(
+                icon: "rectangle.split.1x2",
+                title: L10n.string("Split Vertically")
+            ) {
+                onClose()
+                appState.presentSplitLauncher(anchorTabID: tab.id, axis: .vertical)
             }
         }
     }

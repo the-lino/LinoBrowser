@@ -51,6 +51,7 @@ class LauncherViewModel: ObservableObject {
     private(set) var onDismiss: (() -> Void)?
     var navigateInCurrentTab: Bool = false
     var showBookmarksOnEmptyQuery: Bool = true
+    var splitTargetMode: LauncherTargetMode = .newTab
 
     func configure(
         tabManager: TabManager,
@@ -61,7 +62,8 @@ class LauncherViewModel: ObservableObject {
         onSubmit: @escaping (String?) -> Void,
         onDismiss: (() -> Void)? = nil,
         navigateInCurrentTab: Bool = false,
-        showBookmarksOnEmptyQuery: Bool = true
+        showBookmarksOnEmptyQuery: Bool = true,
+        splitTargetMode: LauncherTargetMode = .newTab
     ) {
         self.tabManager = tabManager
         self.historyManager = historyManager
@@ -72,6 +74,54 @@ class LauncherViewModel: ObservableObject {
         self.onDismiss = onDismiss
         self.navigateInCurrentTab = navigateInCurrentTab
         self.showBookmarksOnEmptyQuery = showBookmarksOnEmptyQuery
+        self.splitTargetMode = splitTargetMode
+    }
+
+    private func openResolvedURL(_ url: URL) {
+        guard let tabManager, let historyManager, let privacyMode else { return }
+        if case let .splitView(anchorTabID, axis) = splitTargetMode,
+           let anchorTab = tabManager.activeContainer?.tabs.first(where: { $0.id == anchorTabID })
+               ?? tabManager.activeTab
+        {
+            tabManager.openURLInSplitView(
+                url,
+                alongside: anchorTab,
+                axis: axis,
+                historyManager: historyManager,
+                downloadManager: downloadManager
+            )
+        } else if navigateInCurrentTab {
+            tabManager.activeTab?.loadURL(url.absoluteString)
+        } else {
+            tabManager.openTab(
+                url: url,
+                historyManager: historyManager,
+                downloadManager: downloadManager,
+                isPrivate: privacyMode.isPrivate
+            )
+        }
+    }
+
+    private func openOrSplitExistingTab(_ tab: Tab) {
+        guard let tabManager, let historyManager, let downloadManager, let privacyMode else { return }
+        if case let .splitView(anchorTabID, axis) = splitTargetMode,
+           let anchorTab = tabManager.activeContainer?.tabs.first(where: { $0.id == anchorTabID })
+               ?? tabManager.activeTab,
+           anchorTab.id != tab.id,
+           anchorTab.container.id == tab.container.id
+        {
+            tabManager.splitTab(anchorTab, with: tab, axis: axis, focusSecondary: true)
+            return
+        }
+        if !tab.isWebViewReady {
+            tab.restoreTransientState(
+                historyManager: historyManager,
+                downloadManager: downloadManager,
+                tabManager: tabManager,
+                isPrivate: privacyMode.isPrivate
+            )
+        }
+        tabManager.activateTab(tab)
     }
 
     // MARK: - Search Logic
@@ -510,20 +560,20 @@ class LauncherViewModel: ObservableObject {
                       let historyManager = self.historyManager,
                       let privacyMode = self.privacyMode
                 else { return }
-                if self.navigateInCurrentTab, let tab = tabManager.activeTab {
-                    if let url = self.searchEngineService.getSearchURLForEngine(
-                        engineName: engineName,
-                        query: query ?? self.currentText
-                    ) {
-                        tab.loadURL(url.absoluteString)
+                if let url = self.searchEngineService.getSearchURLForEngine(
+                    engineName: engineName,
+                    query: query ?? self.currentText
+                ) {
+                    if self.splitTargetMode.isSplitView || self.navigateInCurrentTab {
+                        self.openResolvedURL(url)
+                    } else {
+                        tabManager.openFromEngine(
+                            engineName: engineName,
+                            query: query ?? self.currentText,
+                            historyManager: historyManager,
+                            isPrivate: privacyMode.isPrivate
+                        )
                     }
-                } else {
-                    tabManager.openFromEngine(
-                        engineName: engineName,
-                        query: query ?? self.currentText,
-                        historyManager: historyManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
                 }
             }
         )
@@ -546,16 +596,8 @@ class LauncherViewModel: ObservableObject {
             faviconLocalFile: tab.faviconLocalFile,
             isFavoriteBookmark: tab.type == .fav,
             queryTokens: queryTokens,
-            action: {
-                if !tab.isWebViewReady {
-                    tab.restoreTransientState(
-                        historyManager: historyManager,
-                        downloadManager: downloadManager,
-                        tabManager: tabManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
-                }
-                tabManager.activateTab(tab)
+            action: { [weak self] in
+                self?.openOrSplitExistingTab(tab)
             }
         )
     }
@@ -575,7 +617,7 @@ class LauncherViewModel: ObservableObject {
     }
 
     private func makeOpenTabSuggestion(_ tab: Tab, queryTokens: [String]) -> LauncherSuggestion? {
-        guard let tabManager, let historyManager, let downloadManager, let privacyMode else {
+        guard tabManager != nil else {
             return nil
         }
         return LauncherSuggestion(
@@ -586,16 +628,8 @@ class LauncherViewModel: ObservableObject {
             faviconURL: tab.favicon,
             faviconLocalFile: tab.faviconLocalFile,
             queryTokens: queryTokens,
-            action: {
-                if !tab.isWebViewReady {
-                    tab.restoreTransientState(
-                        historyManager: historyManager,
-                        downloadManager: downloadManager,
-                        tabManager: tabManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
-                }
-                tabManager.activateTab(tab)
+            action: { [weak self] in
+                self?.openOrSplitExistingTab(tab)
             }
         )
     }
@@ -613,37 +647,20 @@ class LauncherViewModel: ObservableObject {
     }
 
     private func makeOpenURLSuggestion(title: String, url: URL, queryTokens: [String] = []) -> LauncherSuggestion {
-        let navigateCurrent = self.navigateInCurrentTab
-        let tabManager = self.tabManager
-        let historyManager = self.historyManager
-        let privacyMode = self.privacyMode
-        return LauncherSuggestion(
+        LauncherSuggestion(
             id: LauncherSuggestion.stableID(namespace: "open-url", key: url.absoluteString),
             type: .suggestedLink,
             section: .topHit,
             title: title,
             url: url,
             queryTokens: queryTokens,
-            action: {
-                guard let tabManager, let historyManager, let privacyMode else { return }
-                if navigateCurrent {
-                    tabManager.activeTab?.loadURL(url.absoluteString)
-                } else {
-                    tabManager.openTab(
-                        url: url,
-                        historyManager: historyManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
-                }
+            action: { [weak self] in
+                self?.openResolvedURL(url)
             }
         )
     }
 
     private func makeTopHitSuggestion(from completion: InlineCompletion, queryTokens: [String] = []) -> LauncherSuggestion {
-        let navigateCurrent = self.navigateInCurrentTab
-        let tabManager = self.tabManager
-        let historyManager = self.historyManager
-        let privacyMode = self.privacyMode
         let targetURL = completion.targetURL
         return LauncherSuggestion(
             id: LauncherSuggestion.stableID(namespace: "top-hit", key: targetURL.absoluteString),
@@ -654,17 +671,8 @@ class LauncherViewModel: ObservableObject {
             faviconURL: completion.faviconURL,
             faviconLocalFile: completion.faviconLocalFile,
             queryTokens: queryTokens,
-            action: {
-                guard let tabManager, let historyManager, let privacyMode else { return }
-                if navigateCurrent {
-                    tabManager.activeTab?.loadURL(targetURL.absoluteString)
-                } else {
-                    tabManager.openTab(
-                        url: targetURL,
-                        historyManager: historyManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
-                }
+            action: { [weak self] in
+                self?.openResolvedURL(targetURL)
             }
         )
     }
@@ -709,16 +717,8 @@ class LauncherViewModel: ObservableObject {
             faviconURL: history.faviconURL,
             faviconLocalFile: history.faviconLocalFile,
             queryTokens: queryTokens,
-            action: {
-                if navigateCurrent {
-                    tabManager.activeTab?.loadURL(history.url.absoluteString)
-                } else {
-                    tabManager.openTab(
-                        url: history.url,
-                        historyManager: historyManager,
-                        isPrivate: privacyMode.isPrivate
-                    )
-                }
+            action: { [weak self] in
+                self?.openResolvedURL(history.url)
             }
         )
     }
