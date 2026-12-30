@@ -9,6 +9,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var pendingIncomingURLs: [URL] = []
     private var hasRegisteredBrowserWindow = false
+    var hasFinishedLaunching = false
+
+    private var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     override init() {
         super.init()
@@ -16,6 +21,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func registerBrowserWindow(_ window: NSWindow) {
+        let shouldReject = MainActor.assumeIsolated {
+            OnboardingWindowController.shared.isFirstLaunchActive
+                || (!isRunningUnderXCTest && OnboardingManager.shared.shouldShowOnFirstLaunch())
+        }
+        if shouldReject {
+            window.orderOut(nil)
+            window.close()
+            MainActor.assumeIsolated {
+                _ = presentFirstLaunchOnboardingIfNeeded()
+            }
+            return
+        }
+
         hasRegisteredBrowserWindow = true
         guard !pendingIncomingURLs.isEmpty else { return }
         let urls = pendingIncomingURLs
@@ -34,6 +52,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func isAuxiliaryWindow(_ window: NSWindow) -> Bool {
+        if MainActor.assumeIsolated({ OnboardingWindowController.shared.isOnboardingWindow(window) }) {
+            return true
+        }
         let auxiliaryTitles = [
             "Settings", "Passwords", "Welcome",
             L10n.string("Settings"), L10n.string("Passwords"), L10n.string("Welcome")
@@ -48,7 +69,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    private func isBrowserWindow(_ window: NSWindow) -> Bool {
+    func isSettingsWindow(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.contains("settings") == true
+            || window.title == "Settings"
+            || window.title == L10n.string("Settings")
+    }
+
+    func isBrowserWindow(_ window: NSWindow) -> Bool {
         !isAuxiliaryWindow(window) && window.canBecomeMain && !window.isExcludedFromWindowsMenu
     }
 
@@ -71,7 +98,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppSupportMigrator.migrateIfNeeded()
         AppearanceManager.shared.updateAppearance()
         BrowserEngine.shared.initializeIfNeeded()
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        hasFinishedLaunching = true
+        if !isRunningUnderXCTest {
             // Shift-left launch path: present the initial window before kicking disk/filter prewarms
             // so cold AdBlock metadata/rule loads never delay first-window paint.
             presentInitialWindowIfNeeded()
@@ -177,10 +205,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         handleIncomingURLs(urls)
     }
 
+    @MainActor
+    var requiresFirstLaunchOnboarding: Bool {
+        OnboardingWindowController.shared.isFirstLaunchActive
+            || OnboardingManager.shared.shouldShowOnFirstLaunch()
+    }
+
+    @MainActor
+    private func dismissNonOnboardingAppWindows() {
+        for win in NSApp.windows where isBrowserWindow(win) || isSettingsWindow(win) {
+            win.orderOut(nil)
+            win.close()
+        }
+    }
+
+    @MainActor
     @discardableResult
-    func openNewBrowserWindow(isPrivate: Bool = false) -> NSWindow {
+    func presentFirstLaunchOnboardingIfNeeded() -> Bool {
+        guard requiresFirstLaunchOnboarding else { return false }
+        dismissNonOnboardingAppWindows()
+        OnboardingWindowController.shared.show(mode: .firstLaunch) { [weak self] preferredContainerID in
+            self?.openBrowserWindowAfterOnboarding(preferredContainerId: preferredContainerID)
+        }
+        return true
+    }
+
+    @discardableResult
+    func openNewBrowserWindow(isPrivate: Bool = false) -> NSWindow? {
         MainActor.assumeIsolated {
-            WindowFactory.makeMainWindow(
+            if presentFirstLaunchOnboardingIfNeeded() {
+                return nil
+            }
+            return WindowFactory.makeMainWindow(
                 contentViewController: BrowserShellViewController(services: WindowServicesHost(isPrivate: isPrivate)),
                 minSize: NSSize(width: 500, height: 360)
             )
@@ -192,22 +248,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if ASWebAuthenticationSessionWebBrowserSessionManager.shared.wasLaunchedByAuthenticationServices {
             return
         }
-        guard !OnboardingWindowController.shared.isVisible else { return }
+        if presentFirstLaunchOnboardingIfNeeded() {
+            return
+        }
+        guard !OnboardingWindowController.shared.hasWindow else { return }
         if !pendingIncomingURLs.isEmpty {
             if preferredBrowserWindow() == nil {
                 openNewBrowserWindow()
             }
             return
         }
-        if OnboardingManager.shared.shouldShowOnFirstLaunch() {
-            // Dismiss any SwiftUI-restored browser window so first-launch onboarding stands alone.
-            for win in NSApp.windows where isBrowserWindow(win) {
-                win.close()
-            }
-            OnboardingWindowController.shared.show(mode: .firstLaunch) { [weak self] preferredContainerID in
-                self?.openBrowserWindowAfterOnboarding(preferredContainerId: preferredContainerID)
-            }
-        } else if preferredBrowserWindow() == nil {
+        if preferredBrowserWindow() == nil {
             openNewBrowserWindow()
         }
     }
@@ -233,6 +284,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if MainActor.assumeIsolated({ presentFirstLaunchOnboardingIfNeeded() }) {
+            return false
+        }
         if let browser = preferredBrowserWindow() {
             if browser.isMiniaturized {
                 browser.deminiaturize(nil)
@@ -241,8 +295,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return false
         }
-        if OnboardingWindowController.shared.isVisible {
-            OnboardingWindowController.shared.bringToFront()
+        if MainActor.assumeIsolated({ OnboardingWindowController.shared.hasWindow }) {
+            MainActor.assumeIsolated {
+                OnboardingWindowController.shared.bringToFront()
+            }
             return false
         }
         openNewBrowserWindow()
@@ -250,6 +306,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func getWindow() -> NSWindow? {
+        if MainActor.assumeIsolated({ presentFirstLaunchOnboardingIfNeeded() }) {
+            return nil
+        }
         if let browser = preferredBrowserWindow() {
             browser.makeKeyAndOrderFront(nil)
             return browser
@@ -259,6 +318,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func handleIncomingURLs(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        if !hasFinishedLaunching {
+            pendingIncomingURLs.append(contentsOf: urls)
+            return
+        }
+        if MainActor.assumeIsolated({ presentFirstLaunchOnboardingIfNeeded() }) {
+            pendingIncomingURLs.append(contentsOf: urls)
+            return
+        }
         guard hasRegisteredBrowserWindow, let window = preferredBrowserWindow() else {
             pendingIncomingURLs.append(contentsOf: urls)
             if preferredBrowserWindow() == nil {
@@ -328,6 +395,7 @@ struct LinoApp: App {
         .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
         .handlesExternalEvents(matching: [])
 
         WindowGroup("Settings", id: "settings") {

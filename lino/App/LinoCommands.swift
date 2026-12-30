@@ -8,11 +8,29 @@ struct LinoCommands: Commands {
     @AppStorage("ui.toolbar.showfullurl") private var showFullURL: Bool = false
     @ObservedObject private var localizationManager = LocalizationManager.shared
     @ObservedObject private var shortcutManager = CustomKeyboardShortcutManager.shared
+    @ObservedObject private var onboardingController = OnboardingWindowController.shared
     @Environment(\.openWindow) private var openWindow
+
+    private var isFirstLaunchLocked: Bool {
+        onboardingController.isFirstLaunchActive
+    }
+
+    @MainActor
+    private func blockIfFirstLaunchOnboardingRequired() -> Bool {
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+            return appDelegate.presentFirstLaunchOnboardingIfNeeded()
+        }
+        if onboardingController.isFirstLaunchActive {
+            onboardingController.bringToFront()
+            return true
+        }
+        return false
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Window") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 if let appDelegate = NSApp.delegate as? AppDelegate {
                     appDelegate.openNewBrowserWindow(isPrivate: false)
                 } else {
@@ -20,8 +38,10 @@ struct LinoCommands: Commands {
                 }
             }
             .keyboardShortcut(KeyboardShortcuts.Window.new.keyboardShortcut)
+            .disabled(isFirstLaunchLocked)
 
             Button("New Private Window") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 if let appDelegate = NSApp.delegate as? AppDelegate {
                     appDelegate.openNewBrowserWindow(isPrivate: true)
                 } else {
@@ -29,29 +49,39 @@ struct LinoCommands: Commands {
                 }
             }
             .keyboardShortcut(KeyboardShortcuts.Window.newPrivate.keyboardShortcut)
+            .disabled(isFirstLaunchLocked)
 
             Button("New Tab") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 NotificationCenter.default.post(name: .showLauncher, object: NSApp.keyWindow)
-            }.keyboardShortcut(KeyboardShortcuts.Tabs.new.keyboardShortcut)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.new.keyboardShortcut)
+            .disabled(isFirstLaunchLocked)
 
             Divider()
 
             ImportDataButton()
+                .disabled(isFirstLaunchLocked)
 
             Divider()
 
             Button("Close Tab") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 if let keyWindow = NSApp.keyWindow, isAuxiliaryWindow(keyWindow) {
                     keyWindow.performClose(nil)
                 } else {
                     NotificationCenter.default.post(name: .closeActiveTab, object: NSApp.keyWindow)
                 }
-            }.keyboardShortcut(KeyboardShortcuts.Tabs.close.keyboardShortcut)
+            }
+            .keyboardShortcut(KeyboardShortcuts.Tabs.close.keyboardShortcut)
+            .disabled(isFirstLaunchLocked)
 
             Button("Close Window") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 NSApp.keyWindow?.performClose(nil)
             }
             .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(isFirstLaunchLocked)
         }
 
         CommandGroup(after: .undoRedo) {
@@ -223,12 +253,14 @@ struct LinoCommands: Commands {
 
         CommandMenu("Passwords") {
             Button("Manage Passwords") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 UserDefaults.standard.set(
                     SettingsTab.passwords.rawValue,
                     forKey: SettingsContentView.selectedTabDefaultsKey
                 )
                 openWindow(id: "settings")
             }
+            .disabled(isFirstLaunchLocked)
 
             #if DEBUG
                 Divider()
@@ -267,19 +299,23 @@ struct LinoCommands: Commands {
 
         CommandGroup(replacing: .appSettings) {
             Button("Settings...") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 openWindow(id: "settings")
             }
             .keyboardShortcut(",", modifiers: .command)
+            .disabled(isFirstLaunchLocked)
         }
 
         CommandGroup(replacing: .help) {
             Button("Welcome to Lino...") {
+                guard !blockIfFirstLaunchOnboardingRequired() else { return }
                 OnboardingWindowController.shared.show(mode: .revisit) { preferredContainerID in
                     if let appDelegate = NSApp.delegate as? AppDelegate {
                         appDelegate.openBrowserWindowAfterOnboarding(preferredContainerId: preferredContainerID)
                     }
                 }
             }
+            .disabled(isFirstLaunchLocked)
         }
     }
 
@@ -292,6 +328,9 @@ struct LinoCommands: Commands {
     #endif
 
     private func isAuxiliaryWindow(_ window: NSWindow) -> Bool {
+        if OnboardingWindowController.shared.isOnboardingWindow(window) {
+            return true
+        }
         let auxiliaryTitles = [
             "Settings", "Passwords", "Welcome",
             L10n.string("Settings"), L10n.string("Passwords"), L10n.string("Welcome")

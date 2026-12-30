@@ -335,4 +335,169 @@ struct OnboardingManagerTests {
         let freshStore = SettingsStore()
         #expect(freshStore.autoUpdateEnabled == true)
     }
+
+    @MainActor
+    @Test func firstLaunchOnboardingCannotBeClosedOrMarkedCompletedByClosing() {
+        let key = "settings.onboarding.completed"
+        let previousValue = UserDefaults.standard.object(forKey: key)
+        let controller = OnboardingWindowController.shared
+        defer {
+            controller.activeWindow?.close()
+            if let previousValue {
+                UserDefaults.standard.set(previousValue, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            SettingsStore.shared.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: key)
+        }
+
+        UserDefaults.standard.removeObject(forKey: key)
+        SettingsStore.shared.hasCompletedOnboarding = false
+        UserDefaults.standard.removeObject(forKey: key)
+
+        var finishCallCount = 0
+        controller.show(mode: .firstLaunch) { _ in
+            finishCallCount += 1
+        }
+
+        let window = controller.activeWindow
+        #expect(window != nil)
+        #expect(controller.isFirstLaunchActive == true)
+        #expect(SettingsStore.shared.hasStoredOnboardingFlag == true)
+        #expect(SettingsStore.shared.hasCompletedOnboarding == false)
+
+        if let window {
+            #expect(window.styleMask.contains(.closable) == false)
+            let closeButton = window.standardWindowButton(.closeButton)
+            #expect(closeButton == nil || (closeButton?.isHidden == true && closeButton?.isEnabled == false))
+            #expect(controller.windowShouldClose(window) == false)
+
+            // performClose must be rejected without closing or completing onboarding.
+            window.performClose(nil)
+            #expect(controller.hasWindow == true)
+            #expect(controller.isFirstLaunchActive == true)
+            #expect(finishCallCount == 0)
+            #expect(SettingsStore.shared.hasCompletedOnboarding == false)
+
+            // Even an unexpected forced close (e.g. app quit) must NOT mark completed or launch browser.
+            window.close()
+            #expect(controller.hasWindow == false)
+            #expect(controller.isFirstLaunchActive == false)
+            #expect(finishCallCount == 0)
+            #expect(SettingsStore.shared.hasCompletedOnboarding == false)
+        }
+    }
+
+    @MainActor
+    @Test func revisitRequestWhileIncompleteEnforcesFirstLaunchAndRevisitAfterCompletionRemainsClosable() {
+        let key = "settings.onboarding.completed"
+        let previousValue = UserDefaults.standard.object(forKey: key)
+        let controller = OnboardingWindowController.shared
+        defer {
+            controller.activeWindow?.close()
+            if let previousValue {
+                UserDefaults.standard.set(previousValue, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            SettingsStore.shared.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: key)
+        }
+
+        // Explicitly incomplete: requesting .revisit must be promoted to non-closable .firstLaunch.
+        SettingsStore.shared.hasCompletedOnboarding = false
+        controller.show(mode: .revisit)
+        #expect(controller.isFirstLaunchActive == true)
+        if let firstLaunchWindow = controller.activeWindow {
+            #expect(firstLaunchWindow.styleMask.contains(.closable) == false)
+            #expect(controller.windowShouldClose(firstLaunchWindow) == false)
+            firstLaunchWindow.close()
+        }
+
+        // Completed user: .revisit must remain closable and invoke completion callback on close.
+        SettingsStore.shared.hasCompletedOnboarding = true
+        var revisitClosedCount = 0
+        controller.show(mode: .revisit) { _ in
+            revisitClosedCount += 1
+        }
+        #expect(controller.isFirstLaunchActive == false)
+        if let revisitWindow = controller.activeWindow {
+            #expect(revisitWindow.styleMask.contains(.closable) == true)
+            #expect(controller.windowShouldClose(revisitWindow) == true)
+            revisitWindow.close()
+            #expect(revisitClosedCount == 1)
+        }
+    }
+
+    @MainActor
+    @Test func appDelegateBlocksBrowserWindowsAndQueuesIncomingURLsDuringFirstLaunchOnboarding() throws {
+        let key = "settings.onboarding.completed"
+        let previousValue = UserDefaults.standard.object(forKey: key)
+        let controller = OnboardingWindowController.shared
+        let previousSharedDelegate = AppDelegate.shared
+        defer {
+            controller.activeWindow?.close()
+            if let previousValue {
+                UserDefaults.standard.set(previousValue, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            SettingsStore.shared.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: key)
+            _ = previousSharedDelegate
+        }
+
+        SettingsStore.shared.hasCompletedOnboarding = false
+        let delegate = AppDelegate()
+        delegate.hasFinishedLaunching = true
+
+        // Attempting to open a browser window, get a window, reopen, or handle an incoming URL
+        // must all present first-launch onboarding instead of opening a browser window.
+        let incomingURL = try #require(URL(string: "https://example.com"))
+        #expect(delegate.openNewBrowserWindow(isPrivate: false) == nil)
+        #expect(delegate.openNewBrowserWindow(isPrivate: true) == nil)
+        #expect(delegate.getWindow() == nil)
+        #expect(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) == false)
+        delegate.handleIncomingURLs([incomingURL])
+
+        #expect(controller.isFirstLaunchActive == true)
+        #expect(controller.hasWindow == true)
+
+        // Stray Settings window becoming key during first-launch onboarding must be dismissed,
+        // while an NSPanel (such as NSOpenPanel / NSAlert) must remain open.
+        let settingsWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.title = "Settings"
+        settingsWindow.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: settingsWindow)
+        #expect(settingsWindow.isVisible == false)
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+        #expect(panel.isVisible == true)
+        panel.close()
+
+        // Stray browser window registering during active first-launch onboarding must be rejected.
+        let rogueBrowserWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        rogueBrowserWindow.isReleasedWhenClosed = false
+        rogueBrowserWindow.title = "Lino"
+        rogueBrowserWindow.orderFront(nil)
+        delegate.registerBrowserWindow(rogueBrowserWindow)
+        #expect(rogueBrowserWindow.isVisible == false)
+    }
 }
