@@ -20,6 +20,8 @@ final class FileDropOverlayView: NSView {
     private(set) var isDragging = false
     /// Optional fallback when a non-modal overlay sits above the active WKWebView.
     var activeWebViewProvider: (() -> WKWebView?)?
+    /// Multi-pane fallback checking all currently visible Split View WKWebViews.
+    var visibleWebViewsProvider: (() -> [WKWebView])?
 
     private static let fileTypes: [NSPasteboard.PasteboardType] = [
         .fileURL,
@@ -307,6 +309,17 @@ final class FileDropOverlayView: NSView {
                 return webView
             }
             current = view.superview
+        }
+
+        if let visibleWebViews = visibleWebViewsProvider?() {
+            for candidate in visibleWebViews
+                where !candidate.isHiddenOrHasHiddenAncestor && candidate.window === window
+            {
+                let rectInWindow = candidate.convert(candidate.bounds, to: nil)
+                if rectInWindow.contains(windowPoint) {
+                    return candidate
+                }
+            }
         }
 
         if let active = activeWebViewProvider?(),

@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import QuartzCore
 import SwiftUI
+import WebKit
 
 /// Pure AppKit pass-through `NSHostingView` used only for sparse overlays (such as the
 /// Agent cursor) so mouse events and cursor rects fall straight through to `WKWebView`.
@@ -299,47 +300,112 @@ private func refreshPassThroughOverlayRegions(from view: NSView) {
 
 /// Pure AppKit browser content pane.
 ///
-/// Hosts `WKWebView` directly inside `BrowserPageHostView` (an `NSView` hierarchy with no
-/// SwiftUI `NSHostingView` ancestor or full-screen overlay during normal web browsing), while
-/// isolating `URLBar` and transient SwiftUI views (`HomeView`, `StatusPageView`, `FindView`,
-/// password autofill) into dedicated `NSHostingView`s that stay disjoint or hidden during
-/// regular page interaction and scrolling.
+/// Hosts `WKWebView` directly inside `BrowserPaneSlot` / `BrowserPageHostView` (an `NSView`
+/// hierarchy with no SwiftUI `NSHostingView` ancestor or full-screen overlay during normal web
+/// browsing). In single-tab mode only Slot 0 is created (zero overhead); entering Split View
+/// lazily creates Slot 1 separated by a 6pt translucent `SplitDividerNSView`.
 @MainActor
 final class BrowserContentPaneViewController: NSViewController {
     private let services: WindowServicesHost
     private weak var hostWindow: NSWindow?
 
-    let cardClipView = NSView()
-    private let webViewportView = NSView()
-    private let pageHostView = BrowserPageHostView(frame: .zero)
-    private let linkPreviewView = LinkPreviewPillNSView(frame: .zero)
-    private let agentEdgeGlowView = AgentEdgeGlowNSView(frame: .zero)
-
-    /// Toolbar-height host (expands to full card only while URL editing).
-    /// Must be a normal `NSHostingView` — URLBar uses AppKit `ClickNSView` catchers
-    /// that break under pass-through filtering. File drops use `FileDropOverlayView`.
-    private var urlBarHostingView: NSHostingView<AnyView>!
+    private var primarySlot: BrowserPaneSlot!
+    private var secondarySlot: BrowserPaneSlot?
+    private let splitDividerView = SplitDividerNSView(frame: .zero)
     private var homeHostingView: NSHostingView<AnyView>!
-    /// Find-in-page / password popovers; pass-through outside those chrome regions.
-    private var transientOverlayHostingView: PassThroughHostingView<AnyView>!
-    private var agentCursorHostingView: NonInteractiveHostingView<AnyView>!
+
+    var cardClipView: NSView {
+        primarySlot.cardClipView
+    }
+
+    var hasSecondarySlotInstantiated: Bool {
+        secondarySlot != nil
+    }
 
     private let cornerRadiusBox = BrowserContentCornerRadiusBox()
     private let homeVisibility = HomeOverlayVisibilityState()
-    private let transientOverlayVisibility = TransientOverlayVisibilityState()
-    private let urlBarHeight: CGFloat = 38
+    private let splitGap: CGFloat = 6
     private var cancellables: Set<AnyCancellable> = []
-    private var activeTabCancellables: Set<AnyCancellable> = []
-    private weak var observedTab: Tab?
     private var mouseEventMonitor: Any?
     private(set) var currentCornerRadius: CGFloat = 0
     private var lastChromeLayoutState: (isFullscreen: Bool, isSidebarHidden: Bool, sidebarPosition: SidebarPosition, isToolbarHidden: Bool)?
-    private var lastEdgeGlowVisible = false
-    private var lastAgentCursorTabID: UUID?
+    private var liveSplitDragRatio: CGFloat?
 
     var onCardGeometryDidChange: (() -> Void)?
     var onTransientOverlayVisibilityDidChange: (() -> Void)?
     var onActivePageDidSync: (() -> Void)?
+
+    struct SplitLayoutGeometry: Equatable {
+        let firstCardFrame: CGRect
+        let secondCardFrame: CGRect
+        let dividerFrame: CGRect
+    }
+
+    static func computeSplitLayout(
+        containerFrame: CGRect,
+        axis: SplitViewAxis,
+        primaryRatio: CGFloat,
+        gap: CGFloat = 6
+    ) -> SplitLayoutGeometry {
+        let clamped = min(max(primaryRatio, SplitViewGroup.minPrimaryRatio), SplitViewGroup.maxPrimaryRatio)
+        switch axis {
+        case .horizontal:
+            let usableWidth = max(0, containerFrame.width - gap)
+            let firstW = floor(usableWidth * clamped)
+            let secondW = max(0, usableWidth - firstW)
+            let firstFrame = CGRect(
+                x: containerFrame.minX,
+                y: containerFrame.minY,
+                width: firstW,
+                height: containerFrame.height
+            )
+            let dividerFrame = CGRect(
+                x: firstFrame.maxX,
+                y: containerFrame.minY,
+                width: gap,
+                height: containerFrame.height
+            )
+            let secondFrame = CGRect(
+                x: dividerFrame.maxX,
+                y: containerFrame.minY,
+                width: secondW,
+                height: containerFrame.height
+            )
+            return SplitLayoutGeometry(
+                firstCardFrame: firstFrame,
+                secondCardFrame: secondFrame,
+                dividerFrame: dividerFrame
+            )
+        case .vertical:
+            let usableHeight = max(0, containerFrame.height - gap)
+            let firstH = floor(usableHeight * clamped)
+            let secondH = max(0, usableHeight - firstH)
+            // Unflipped AppKit coordinates: Pane 0 sits at the top (higher Y), Pane 1 at the bottom.
+            let secondFrame = CGRect(
+                x: containerFrame.minX,
+                y: containerFrame.minY,
+                width: containerFrame.width,
+                height: secondH
+            )
+            let dividerFrame = CGRect(
+                x: containerFrame.minX,
+                y: secondFrame.maxY,
+                width: containerFrame.width,
+                height: gap
+            )
+            let firstFrame = CGRect(
+                x: containerFrame.minX,
+                y: dividerFrame.maxY,
+                width: containerFrame.width,
+                height: firstH
+            )
+            return SplitLayoutGeometry(
+                firstCardFrame: firstFrame,
+                secondCardFrame: secondFrame,
+                dividerFrame: dividerFrame
+            )
+        }
+    }
 
     init(services: WindowServicesHost) {
         self.services = services
@@ -380,62 +446,113 @@ final class BrowserContentPaneViewController: NSViewController {
         guard hostWindow !== window else { return }
         hostWindow = window
         // `WindowHostBox` propagates window attachment into all hosted SwiftUI views in place,
-        // avoiding tearing down and rebuilding 4 NSHostingView graphs on every window launch.
+        // avoiding tearing down and rebuilding NSHostingView graphs on every window launch.
+    }
+
+    func contentCardsContainerFrameInSelf() -> CGRect {
+        computeFullCardFrame(in: view.bounds)
+    }
+
+    func visibleCardFramesInSelf() -> [CGRect] {
+        guard services.tabManager.activeTab != nil else {
+            return [computeFullCardFrame(in: view.bounds)]
+        }
+        var frames: [CGRect] = []
+        if !primarySlot.cardClipView.isHidden, primarySlot.cardClipView.frame.width > 0, primarySlot.cardClipView.frame.height > 0 {
+            frames.append(primarySlot.cardClipView.frame)
+        }
+        if let secondarySlot,
+           !secondarySlot.cardClipView.isHidden,
+           secondarySlot.cardClipView.frame.width > 0,
+           secondarySlot.cardClipView.frame.height > 0
+        {
+            frames.append(secondarySlot.cardClipView.frame)
+        }
+        return frames.isEmpty ? [computeFullCardFrame(in: view.bounds)] : frames
+    }
+
+    func visibleWebViews() -> [WKWebView] {
+        var result: [WKWebView] = []
+        for slot in activeSlots {
+            if !slot.cardClipView.isHidden,
+               let webView = slot.slotState.tab?.browserPage?.contentView as? WKWebView
+            {
+                result.append(webView)
+            }
+        }
+        return result
+    }
+
+    private var activeSlots: [BrowserPaneSlot] {
+        if let secondarySlot {
+            return [primarySlot, secondarySlot]
+        }
+        return [primarySlot]
+    }
+
+    private func ensureSecondarySlot() -> BrowserPaneSlot {
+        if let secondarySlot {
+            return secondarySlot
+        }
+        let slot = makePaneSlot()
+        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        slot.applyAppearanceColors(isDark: isDark)
+        slot.updateCorners(
+            radius: currentCornerRadius,
+            roundTopCorners: services.toolbarManager.isToolbarHidden
+        )
+        view.addSubview(slot.cardClipView, positioned: .below, relativeTo: splitDividerView)
+        secondarySlot = slot
+        return slot
+    }
+
+    private func makePaneSlot() -> BrowserPaneSlot {
+        let slot = BrowserPaneSlot(
+            services: services,
+            hostWindow: hostWindow,
+            cornerRadius: currentCornerRadius
+        )
+        slot.onTransientOverlayVisibilityDidChange = { [weak self] in
+            self?.onTransientOverlayVisibilityDidChange?()
+        }
+        slot.onNeedsRelayout = { [weak self] in
+            self?.layoutSubviews()
+        }
+        return slot
     }
 
     // MARK: - View Hierarchy
 
     private func setupHierarchy() {
-        cardClipView.wantsLayer = true
-        cardClipView.layerContentsRedrawPolicy = .never
-        cardClipView.layer?.cornerCurve = .continuous
+        primarySlot = makePaneSlot()
 
-        webViewportView.wantsLayer = true
-        webViewportView.layerContentsRedrawPolicy = .never
-        webViewportView.layer?.isOpaque = true
+        homeHostingView = NSHostingView(rootView: buildHomeRoot())
+        homeHostingView.safeAreaRegions = []
+        homeHostingView.wantsLayer = true
+        homeHostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        agentEdgeGlowView.isHidden = true
-        agentEdgeGlowView.alphaValue = 0
+        splitDividerView.isHidden = true
+        splitDividerView.containerFrameProvider = { [weak self] in
+            guard let self else { return .zero }
+            return self.computeFullCardFrame(in: self.view.bounds)
+        }
+        splitDividerView.currentRatioProvider = { [weak self] in
+            guard let self else { return 0.5 }
+            return self.liveSplitDragRatio ?? self.services.tabManager.activeSplitGroup?.primaryRatio ?? 0.5
+        }
+        splitDividerView.onRatioChange = { [weak self] ratio, isFinal in
+            guard let self else { return }
+            self.liveSplitDragRatio = isFinal ? nil : ratio
+            self.services.tabManager.updateActiveSplitRatio(ratio, persist: isFinal)
+            self.layoutSubviews()
+            self.onCardGeometryDidChange?()
+        }
 
-        urlBarHostingView = makeHostingView(buildURLBarRoot())
-        homeHostingView = makeHostingView(buildHomeRoot())
-        transientOverlayHostingView = PassThroughHostingView(rootView: buildTransientOverlayRoot())
-        transientOverlayHostingView.safeAreaRegions = []
-        transientOverlayHostingView.wantsLayer = true
-        transientOverlayHostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        agentCursorHostingView = NonInteractiveHostingView(rootView: buildAgentCursorRoot(tabID: nil))
-        agentCursorHostingView.safeAreaRegions = []
-        agentCursorHostingView.isHidden = true
-
-        webViewportView.addSubview(pageHostView)
-        webViewportView.addSubview(linkPreviewView)
-        webViewportView.addSubview(agentEdgeGlowView)
-        webViewportView.addSubview(agentCursorHostingView)
-        webViewportView.addSubview(transientOverlayHostingView)
-
-        cardClipView.addSubview(webViewportView)
-        cardClipView.addSubview(homeHostingView)
-        cardClipView.addSubview(urlBarHostingView)
-
-        view.addSubview(cardClipView)
+        view.addSubview(homeHostingView)
+        view.addSubview(primarySlot.cardClipView)
+        view.addSubview(splitDividerView)
 
         applyAppearanceColors()
-    }
-
-    private func makeHostingView(_ rootView: AnyView) -> NSHostingView<AnyView> {
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.safeAreaRegions = []
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        return hosting
-    }
-
-    private func buildURLBarRoot() -> AnyView {
-        services.wrapWithEnvironment(
-            URLBarPaneContainerView(),
-            window: hostWindow,
-            cornerRadius: currentCornerRadius
-        )
     }
 
     private func buildHomeRoot() -> AnyView {
@@ -449,34 +566,21 @@ final class BrowserContentPaneViewController: NSViewController {
         )
     }
 
-    private func buildTransientOverlayRoot() -> AnyView {
-        services.wrapWithEnvironment(
-            WebTransientOverlayView(visibility: transientOverlayVisibility),
-            window: hostWindow,
-            cornerRadius: currentCornerRadius
-        )
-    }
-
-    private func buildAgentCursorRoot(tabID: UUID?) -> AnyView {
-        let content: AnyView = if let tabID {
-            AnyView(AgentCursorOverlay(tabID: tabID))
-        } else {
-            AnyView(EmptyView())
-        }
-        return services.wrapWithEnvironment(
-            content,
-            window: hostWindow,
-            cornerRadius: currentCornerRadius
-        )
-    }
-
     // MARK: - Combine Bindings
 
     private func bindState() {
         services.tabManager.$activeTab
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] tab in
-                self?.handleActiveTabChange(tab)
+            .sink { [weak self] _ in
+                self?.syncVisiblePanes()
+            }
+            .store(in: &cancellables)
+
+        services.tabManager.$splitLayoutVersion
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncVisiblePanes()
             }
             .store(in: &cancellables)
 
@@ -488,11 +592,22 @@ final class BrowserContentPaneViewController: NSViewController {
             }
             .store(in: &cancellables)
 
+        services.appState.$editingURLBarTabID
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.layoutSubviews()
+            }
+            .store(in: &cancellables)
+
         services.appState.$showFinderIn
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.syncWebTransientOverlayVisibility()
+                guard let self else { return }
+                for slot in self.activeSlots {
+                    slot.syncTransientOverlayVisibility()
+                }
             }
             .store(in: &cancellables)
 
@@ -521,7 +636,10 @@ final class BrowserContentPaneViewController: NSViewController {
         AgentActivityTracker.shared.$activeTabIDs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.syncAgentVisualOverlays()
+                guard let self else { return }
+                for slot in self.activeSlots {
+                    slot.syncAgentVisualOverlays(hostWindow: self.hostWindow)
+                }
             }
             .store(in: &cancellables)
 
@@ -531,195 +649,138 @@ final class BrowserContentPaneViewController: NSViewController {
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] _, _ in
-            self?.syncAgentVisualOverlays()
+            guard let self else { return }
+            for slot in self.activeSlots {
+                slot.syncAgentVisualOverlays(hostWindow: self.hostWindow)
+            }
         }
         .store(in: &cancellables)
-    }
-
-    private func handleActiveTabChange(_ tab: Tab?) {
-        guard observedTab !== tab else {
-            syncActivePage()
-            return
-        }
-        observedTab = tab
-        activeTabCancellables.removeAll()
-
-        if let tab {
-            if !tab.isWebViewReady {
-                tab.restoreTransientState(
-                    historyManager: services.historyManager,
-                    downloadManager: services.downloadManager,
-                    tabManager: services.tabManager,
-                    isPrivate: services.privacyMode.isPrivate
-                )
-            }
-
-            Publishers.CombineLatest(
-                tab.webViewReadyPublisher,
-                tab.$hasNavigationError.removeDuplicates()
-            )
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _ in
-                self?.syncActivePage()
-            }
-            .store(in: &activeTabCancellables)
-
-            Publishers.CombineLatest(
-                tab.passwordOverlayModel.$passwordOverlayState.map { $0 != nil }.removeDuplicates(),
-                tab.passwordOverlayModel.$passwordTriggerOverlayState.map { $0 != nil }.removeDuplicates()
-            )
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _ in
-                self?.syncWebTransientOverlayVisibility()
-            }
-            .store(in: &activeTabCancellables)
-
-            tab.hoverState.$hoveredLinkURL
-                .removeDuplicates()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] url in
-                    self?.updateLinkPreview(text: url)
-                }
-                .store(in: &activeTabCancellables)
-
-            updateLinkPreview(text: tab.hoverState.hoveredLinkURL)
-        } else {
-            updateLinkPreview(text: nil)
-        }
-
-        syncActivePage()
-        syncAgentVisualOverlays()
-    }
-
-    private func updateLinkPreview(text url: String?) {
-        if let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let webBounds = webViewportView.bounds
-            let previewWidth = min(480, max(120, webBounds.width - 16))
-            let previewFrame = NSRect(x: 8, y: 8, width: previewWidth, height: 34)
-            if linkPreviewView.frame != previewFrame {
-                linkPreviewView.frame = previewFrame
-            }
-        }
-        linkPreviewView.update(text: url)
     }
 
     // MARK: - Synchronization
 
     private func syncAll() {
-        syncActivePage()
-        syncAgentVisualOverlays()
+        syncVisiblePanes()
         syncChromeLayoutAndCorners()
     }
 
-    private func syncActivePage() {
+    private func syncVisiblePanes() {
         let activeTab = services.tabManager.activeTab
         let hasActiveTab = activeTab != nil
-
         let shouldShowHome = !hasActiveTab
+
         if homeVisibility.isVisible != shouldShowHome {
             homeVisibility.isVisible = shouldShowHome
         }
-        if !hasActiveTab, homeHostingView.frame != cardClipView.bounds {
-            homeHostingView.frame = cardClipView.bounds
+        let fullCardFrame = computeFullCardFrame(in: view.bounds)
+        if shouldShowHome, homeHostingView.frame != fullCardFrame {
+            homeHostingView.frame = fullCardFrame
         }
         homeHostingView.isHidden = hasActiveTab
-        webViewportView.isHidden = !hasActiveTab
 
-        if let tab = activeTab, tab.isWebViewReady, !tab.hasNavigationError, let page = tab.browserPage {
-            pageHostView.host(page: page)
-            pageHostView.isHidden = false
-        } else {
-            pageHostView.host(page: nil)
-            pageHostView.isHidden = true
-        }
-
-        let wasURLBarHidden = urlBarHostingView.isHidden
-        syncWebTransientOverlayVisibility()
-        syncURLBarVisibility()
-        if wasURLBarHidden != urlBarHostingView.isHidden || webViewportView.frame.isEmpty {
-            layoutSubviews()
-        }
-        onActivePageDidSync?()
-    }
-
-    private func syncWebTransientOverlayVisibility() {
-        let activeTab = services.tabManager.activeTab
-        transientOverlayHostingView.capturesFullPageHits = activeTab?.hasNavigationError == true
-        guard let tab = activeTab else {
-            if transientOverlayVisibility.isVisible {
-                transientOverlayVisibility.isVisible = false
+        guard let activeTab else {
+            primarySlot.cardClipView.isHidden = true
+            primarySlot.bind(
+                tab: nil,
+                isFocusedPane: true,
+                isInSplitView: false,
+                paneIndex: 0,
+                splitAxis: .horizontal,
+                isLeadingEdgePane: true,
+                isTrailingEdgePane: true,
+                hostWindow: hostWindow
+            )
+            if let secondarySlot {
+                secondarySlot.cardClipView.isHidden = true
+                secondarySlot.bind(
+                    tab: nil,
+                    isFocusedPane: false,
+                    isInSplitView: false,
+                    paneIndex: 1,
+                    splitAxis: .horizontal,
+                    isLeadingEdgePane: false,
+                    isTrailingEdgePane: false,
+                    hostWindow: hostWindow
+                )
             }
-            transientOverlayHostingView.isHidden = true
+            splitDividerView.isHidden = true
+            onCardGeometryDidChange?()
+            onActivePageDidSync?()
             return
         }
-        let needsOverlay = !tab.isWebViewReady
-            || tab.hasNavigationError
-            || tab.browserPage == nil
-            || tab.passwordTriggerOverlayState != nil
-            || tab.passwordOverlayState != nil
-            || services.appState.showFinderIn == tab.id
 
-        if transientOverlayVisibility.isVisible != needsOverlay {
-            transientOverlayVisibility.isVisible = needsOverlay
-        }
-        let nextHidden = !needsOverlay
-        if !nextHidden, transientOverlayHostingView.frame != webViewportView.bounds {
-            transientOverlayHostingView.frame = webViewportView.bounds
-        }
-        if transientOverlayHostingView.isHidden != nextHidden {
-            transientOverlayHostingView.isHidden = nextHidden
-            onTransientOverlayVisibilityDidChange?()
-        }
-    }
+        let visibleTabs = services.tabManager.visibleTabs
+        let splitGroup = services.tabManager.activeSplitGroup
+        let isSplit = (splitGroup != nil && visibleTabs.count >= 2)
 
-    private func syncURLBarVisibility() {
-        let shouldShow = services.tabManager.activeTab != nil && !services.toolbarManager.isToolbarHidden
-        urlBarHostingView.isHidden = !shouldShow
-    }
+        primarySlot.cardClipView.isHidden = false
+        if isSplit, let splitGroup {
+            let firstTab = visibleTabs[0]
+            let secondTab = visibleTabs[1]
+            let axis = splitGroup.axis
 
-    private func syncAgentVisualOverlays() {
-        let activeTabID = services.tabManager.activeTab?.id
-        let settings = SettingsStore.shared
-        let isAgentActive = activeTabID.map { AgentActivityTracker.shared.isTabActive($0) } ?? false
+            let primaryIsLeading = true
+            let primaryIsTrailing = (axis == .vertical)
+            let secondaryIsLeading = (axis == .vertical)
+            let secondaryIsTrailing = true
 
-        let showGlow = settings.agentInterfaceEnabled && settings.agentEdgeGlowEnabled && isAgentActive
-        if showGlow != lastEdgeGlowVisible {
-            lastEdgeGlowVisible = showGlow
-            if showGlow {
-                if agentEdgeGlowView.frame != webViewportView.bounds {
-                    agentEdgeGlowView.frame = webViewportView.bounds
-                }
-                agentEdgeGlowView.isHidden = false
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.25
-                    agentEdgeGlowView.animator().alphaValue = 1
-                }
-            } else {
-                NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = 0.25
-                    agentEdgeGlowView.animator().alphaValue = 0
-                }, completionHandler: { [weak self] in
-                    guard let self, !self.lastEdgeGlowVisible else { return }
-                    self.agentEdgeGlowView.isHidden = true
-                })
-            }
-        }
+            primarySlot.bind(
+                tab: firstTab,
+                isFocusedPane: firstTab.id == activeTab.id,
+                isInSplitView: true,
+                paneIndex: 0,
+                splitAxis: axis,
+                isLeadingEdgePane: primaryIsLeading,
+                isTrailingEdgePane: primaryIsTrailing,
+                hostWindow: hostWindow
+            )
 
-        let showCursor = settings.agentInterfaceEnabled && isAgentActive
-        if showCursor {
-            if agentCursorHostingView.frame != webViewportView.bounds {
-                agentCursorHostingView.frame = webViewportView.bounds
-            }
-            if lastAgentCursorTabID != activeTabID {
-                lastAgentCursorTabID = activeTabID
-                agentCursorHostingView.rootView = buildAgentCursorRoot(tabID: activeTabID)
-            }
-            agentCursorHostingView.isHidden = false
+            let secondSlot = ensureSecondarySlot()
+            secondSlot.cardClipView.isHidden = false
+            secondSlot.bind(
+                tab: secondTab,
+                isFocusedPane: secondTab.id == activeTab.id,
+                isInSplitView: true,
+                paneIndex: 1,
+                splitAxis: axis,
+                isLeadingEdgePane: secondaryIsLeading,
+                isTrailingEdgePane: secondaryIsTrailing,
+                hostWindow: hostWindow
+            )
+
+            splitDividerView.axis = axis
+            splitDividerView.isHidden = false
         } else {
-            agentCursorHostingView.isHidden = true
+            primarySlot.bind(
+                tab: activeTab,
+                isFocusedPane: true,
+                isInSplitView: false,
+                paneIndex: 0,
+                splitAxis: .horizontal,
+                isLeadingEdgePane: true,
+                isTrailingEdgePane: true,
+                hostWindow: hostWindow
+            )
+
+            if let secondarySlot {
+                secondarySlot.cardClipView.isHidden = true
+                secondarySlot.bind(
+                    tab: nil,
+                    isFocusedPane: false,
+                    isInSplitView: false,
+                    paneIndex: 1,
+                    splitAxis: .horizontal,
+                    isLeadingEdgePane: false,
+                    isTrailingEdgePane: false,
+                    hostWindow: hostWindow
+                )
+            }
+            splitDividerView.isHidden = true
         }
+
+        layoutSubviews()
+        onCardGeometryDidChange?()
+        onActivePageDidSync?()
     }
 
     private func syncChromeLayoutAndCorners() {
@@ -744,22 +805,23 @@ final class BrowserContentPaneViewController: NSViewController {
         }
 
         let roundTopCorners = state.isToolbarHidden
-        // cardClipView already clips all 4 continuous corners; avoid a redundant nested masksToBounds over WKWebView.
-        pageHostView.updateCornerMask(radius: 0, roundTopCorners: roundTopCorners)
-        agentEdgeGlowView.updateCornerMask(radius: radius, roundTopCorners: roundTopCorners)
+        for slot in activeSlots {
+            slot.updateCorners(radius: radius, roundTopCorners: roundTopCorners)
+            slot.syncURLBarVisibility()
+        }
 
-        if let clipLayer = cardClipView.layer {
+        if let homeLayer = homeHostingView.layer {
             let shouldMask = radius > 0
-            if clipLayer.cornerRadius != radius || clipLayer.masksToBounds != shouldMask {
+            if homeLayer.cornerRadius != radius || homeLayer.masksToBounds != shouldMask {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                clipLayer.cornerRadius = radius
-                clipLayer.masksToBounds = shouldMask
+                homeLayer.cornerRadius = radius
+                homeLayer.cornerCurve = .continuous
+                homeLayer.masksToBounds = shouldMask
                 CATransaction.commit()
             }
         }
 
-        syncURLBarVisibility()
         layoutSubviews()
         onCardGeometryDidChange?()
     }
@@ -768,18 +830,12 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func applyAppearanceColors() {
         let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let bgColor = isDark
-            ? NSColor(srgbRed: 15.0 / 255.0, green: 14.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
-            : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        cardClipView.layer?.backgroundColor = bgColor.cgColor
-        webViewportView.layer?.backgroundColor = bgColor.cgColor
-        pageHostView.updateAppearance(isDark: isDark)
+        for slot in activeSlots {
+            slot.applyAppearanceColors(isDark: isDark)
+        }
     }
 
-    private func layoutSubviews() {
-        let bounds = view.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-
+    private func computeFullCardFrame(in bounds: CGRect) -> CGRect {
         let isCompleteFullscreen = services.appState.isFullscreen && services.sidebarManager.isSidebarHidden
         let sidebar = services.sidebarManager
         let topPad: CGFloat = isCompleteFullscreen ? 0 : 6
@@ -791,76 +847,58 @@ final class BrowserContentPaneViewController: NSViewController {
             ? 0
             : ((sidebar.sidebarPosition != .secondary || sidebar.isSidebarHidden) ? 6 : 0)
 
-        let cardFrame = NSRect(
+        return NSRect(
             x: leadingPad,
             y: bottomPad,
             width: max(0, bounds.width - leadingPad - trailingPad),
             height: max(0, bounds.height - topPad - bottomPad)
         )
-        let cardFrameChanged = cardClipView.frame != cardFrame
-        if cardFrameChanged {
-            cardClipView.frame = cardFrame
-        }
-        let cardBounds = cardClipView.bounds
-        if !homeHostingView.isHidden, homeHostingView.frame != cardBounds {
-            homeHostingView.frame = cardBounds
+    }
+
+    private func layoutSubviews() {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        let fullCardFrame = computeFullCardFrame(in: bounds)
+        var cardGeometryChanged = false
+
+        if !homeHostingView.isHidden, homeHostingView.frame != fullCardFrame {
+            homeHostingView.frame = fullCardFrame
+            cardGeometryChanged = true
         }
 
-        let showToolbar = !urlBarHostingView.isHidden
-        let effectiveBarHeight: CGFloat = showToolbar ? urlBarHeight : 0
-
-        if showToolbar {
-            let targetBarFrame = services.appState.isURLBarEditing
-                ? cardBounds
-                : NSRect(
-                    x: 0,
-                    y: max(0, cardBounds.height - effectiveBarHeight),
-                    width: cardBounds.width,
-                    height: effectiveBarHeight
-                )
-            if urlBarHostingView.frame != targetBarFrame {
-                urlBarHostingView.frame = targetBarFrame
+        if let splitGroup = services.tabManager.activeSplitGroup,
+           let secondarySlot,
+           !secondarySlot.cardClipView.isHidden
+        {
+            let ratio = liveSplitDragRatio ?? splitGroup.primaryRatio
+            let geo = Self.computeSplitLayout(
+                containerFrame: fullCardFrame,
+                axis: splitGroup.axis,
+                primaryRatio: ratio,
+                gap: splitGap
+            )
+            if primarySlot.cardClipView.frame != geo.firstCardFrame || secondarySlot.cardClipView.frame != geo.secondCardFrame {
+                cardGeometryChanged = true
             }
-        }
-
-        let webFrame = NSRect(
-            x: 0,
-            y: 0,
-            width: cardBounds.width,
-            height: max(0, cardBounds.height - effectiveBarHeight)
-        )
-        if webViewportView.frame != webFrame {
-            webViewportView.frame = webFrame
-        }
-        let webBounds = webViewportView.bounds
-
-        if pageHostView.frame != webBounds {
-            pageHostView.frame = webBounds
-        }
-        if !agentEdgeGlowView.isHidden, agentEdgeGlowView.frame != webBounds {
-            agentEdgeGlowView.frame = webBounds
-        }
-        if !agentCursorHostingView.isHidden, agentCursorHostingView.frame != webBounds {
-            agentCursorHostingView.frame = webBounds
-        }
-        if !transientOverlayHostingView.isHidden, transientOverlayHostingView.frame != webBounds {
-            transientOverlayHostingView.frame = webBounds
-        }
-
-        if !linkPreviewView.isHidden {
-            let previewWidth = min(480, max(120, webBounds.width - 16))
-            let previewFrame = NSRect(x: 8, y: 8, width: previewWidth, height: 34)
-            if linkPreviewView.frame != previewFrame {
-                linkPreviewView.frame = previewFrame
+            primarySlot.layout(cardFrame: geo.firstCardFrame)
+            secondarySlot.layout(cardFrame: geo.secondCardFrame)
+            if splitDividerView.frame != geo.dividerFrame {
+                splitDividerView.frame = geo.dividerFrame
             }
+        } else {
+            if primarySlot.cardClipView.frame != fullCardFrame {
+                cardGeometryChanged = true
+            }
+            primarySlot.layout(cardFrame: fullCardFrame)
         }
 
-        if cardFrameChanged {
+        if cardGeometryChanged {
             onCardGeometryDidChange?()
         }
     }
 
-    // MARK: - Mouse Event Monitoring (Middle-Click, Back/Forward, Agent Idle Dismiss)
+    // MARK: - Mouse Event Monitoring (Pane Focus, Middle-Click, Back/Forward, Agent Idle Dismiss)
 
     private func startMouseEventMonitoring() {
         mouseEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .leftMouseDown]) { [weak self] event in
@@ -873,45 +911,75 @@ final class BrowserContentPaneViewController: NSViewController {
 
     private func handleMouseEvent(_ event: NSEvent) -> NSEvent? {
         if event.type == .leftMouseDown {
-            guard AgentActivityTracker.shared.hasAnyActiveVisualTab,
-                  let activeTab = services.tabManager.activeTab,
-                  let page = activeTab.browserPage,
-                  isEventInContentView(event, contentView: page.contentView)
-            else {
-                return event
+            // Clicking inside an unfocused split pane immediately focuses it without swallowing the click.
+            if let hitSlot = visiblePaneSlot(containingWindowEvent: event),
+               let slotTab = hitSlot.slotState.tab
+            {
+                if services.tabManager.activeTab?.id != slotTab.id {
+                    services.tabManager.activateTab(slotTab)
+                }
+                if AgentActivityTracker.shared.hasAnyActiveVisualTab,
+                   let page = slotTab.browserPage,
+                   isEventInContentView(event, contentView: page.contentView)
+                {
+                    AgentActivityTracker.shared.dismissIdleVisualState(for: slotTab.id)
+                }
             }
-            AgentActivityTracker.shared.dismissIdleVisualState(for: activeTab.id)
             return event
         }
 
-        guard let activeTab = services.tabManager.activeTab,
-              let page = activeTab.browserPage
-        else {
+        // Middle-click / back-forward thumb buttons target whichever visible pane contains the cursor.
+        guard let target = visibleContentViewTarget(for: event) else {
             return event
         }
+        let targetTab = target.tab
+        let page = target.page
         let contentView = page.contentView
-
-        guard isEventInContentView(event, contentView: contentView) else {
-            return event
-        }
 
         switch event.buttonNumber {
         case 2:
             handleMiddleClick(at: event.locationInWindow, contentView: contentView, page: page)
             return nil
         case 3:
-            if activeTab.canGoBack {
-                DispatchQueue.main.async { activeTab.goBack() }
+            if targetTab.canGoBack {
+                DispatchQueue.main.async { targetTab.goBack() }
             }
             return nil
         case 4:
-            if activeTab.canGoForward {
-                DispatchQueue.main.async { activeTab.goForward() }
+            if targetTab.canGoForward {
+                DispatchQueue.main.async { targetTab.goForward() }
             }
             return nil
         default:
             return event
         }
+    }
+
+    private func visiblePaneSlot(containingWindowEvent event: NSEvent) -> BrowserPaneSlot? {
+        guard let eventWindow = event.window else { return nil }
+        for slot in activeSlots {
+            let card = slot.cardClipView
+            guard !card.isHidden, card.window === eventWindow else { continue }
+            let local = card.convert(event.locationInWindow, from: nil)
+            if card.bounds.contains(local) {
+                return slot
+            }
+        }
+        return nil
+    }
+
+    private func visibleContentViewTarget(for event: NSEvent) -> (tab: Tab, page: BrowserPage)? {
+        for slot in activeSlots {
+            guard !slot.cardClipView.isHidden,
+                  let tab = slot.slotState.tab,
+                  let page = tab.browserPage,
+                  isEventInContentView(event, contentView: page.contentView)
+            else {
+                continue
+            }
+            return (tab, page)
+        }
+        return nil
     }
 
     private func handleMiddleClick(at location: NSPoint, contentView: NSView, page: BrowserPage) {
@@ -1002,8 +1070,10 @@ private final class ContentPaneRootView: NSView {
 /// to `0` whenever `NSView.shadow` is `nil`.
 final class CardShadowNSView: NSView {
     let shadowLayer = CALayer()
+    private var extraShadowLayers: [CALayer] = []
     private var appliedRadius: CGFloat = -1
-    private var appliedBounds: CGRect = .zero
+    private var appliedFrames: [CGRect] = []
+    private var usesExplicitCardFrames = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1036,20 +1106,32 @@ final class CardShadowNSView: NSView {
     }
 
     func updateShadow(cornerRadius: CGFloat) {
-        let radiusChanged = appliedRadius != cornerRadius
-        let boundsChanged = appliedBounds != bounds
-        guard radiusChanged || boundsChanged else { return }
+        usesExplicitCardFrames = false
+        let targetFrames = [bounds]
+        guard appliedRadius != cornerRadius || appliedFrames != targetFrames else { return }
         appliedRadius = cornerRadius
-        appliedBounds = bounds
-        applyShadowPath()
+        appliedFrames = targetFrames
+        applyShadowPaths()
+    }
+
+    func updateShadows(frames: [CGRect], cornerRadius: CGFloat) {
+        usesExplicitCardFrames = true
+        guard appliedRadius != cornerRadius || appliedFrames != frames else { return }
+        appliedRadius = cornerRadius
+        appliedFrames = frames
+        applyShadowPaths()
     }
 
     override func layout() {
         super.layout()
-        if appliedBounds != bounds {
-            appliedBounds = bounds
-            applyShadowPath()
+        if !usesExplicitCardFrames, appliedFrames != [bounds] {
+            appliedFrames = [bounds]
+            applyShadowPaths()
         }
+    }
+
+    private func allShadowLayers() -> [CALayer] {
+        [shadowLayer] + extraShadowLayers
     }
 
     private func applyFillColor() {
@@ -1057,80 +1139,63 @@ final class CardShadowNSView: NSView {
         let fill = isDark
             ? NSColor(srgbRed: 15.0 / 255.0, green: 14.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
             : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        shadowLayer.backgroundColor = fill.cgColor
+        for shadow in allShadowLayers() {
+            shadow.backgroundColor = fill.cgColor
+        }
     }
 
-    private func applyShadowPath() {
+    private func ensureShadowLayerCount(_ count: Int) {
+        let extraNeeded = max(0, count - 1)
+        while extraShadowLayers.count < extraNeeded {
+            let extra = CALayer()
+            extra.masksToBounds = false
+            extra.cornerCurve = .continuous
+            extra.backgroundColor = shadowLayer.backgroundColor
+            layer?.addSublayer(extra)
+            extraShadowLayers.append(extra)
+        }
+    }
+
+    private func applyShadowPaths() {
+        ensureShadowLayerCount(appliedFrames.count)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shadowLayer.frame = bounds
-        shadowLayer.cornerRadius = appliedRadius
-        if appliedRadius > 0, bounds.width > 0, bounds.height > 0 {
-            shadowLayer.shadowColor = NSColor.black.cgColor
-            shadowLayer.shadowOpacity = 0.15
-            // Verified pixel-for-pixel against SwiftUI `.shadow(color: .black.opacity(0.15), radius: r, x: 0, y: 2)`.
-            shadowLayer.shadowRadius = appliedRadius
-            shadowLayer.shadowOffset = CGSize(width: 0, height: -2)
-            shadowLayer.shadowPath = CGPath(
-                roundedRect: bounds,
-                cornerWidth: appliedRadius,
-                cornerHeight: appliedRadius,
-                transform: nil
-            )
-        } else {
-            shadowLayer.shadowOpacity = 0
-            shadowLayer.shadowPath = nil
+
+        let layers = allShadowLayers()
+        for (index, sublayer) in layers.enumerated() {
+            if index < appliedFrames.count {
+                let rect = appliedFrames[index]
+                sublayer.isHidden = false
+                sublayer.frame = rect
+                sublayer.cornerRadius = appliedRadius
+                if appliedRadius > 0, rect.width > 0, rect.height > 0 {
+                    let localBounds = CGRect(origin: .zero, size: rect.size)
+                    sublayer.shadowColor = NSColor.black.cgColor
+                    sublayer.shadowOpacity = 0.15
+                    // Verified pixel-for-pixel against SwiftUI `.shadow(color: .black.opacity(0.15), radius: r, x: 0, y: 2)`.
+                    sublayer.shadowRadius = appliedRadius
+                    sublayer.shadowOffset = CGSize(width: 0, height: -2)
+                    sublayer.shadowPath = CGPath(
+                        roundedRect: localBounds,
+                        cornerWidth: appliedRadius,
+                        cornerHeight: appliedRadius,
+                        transform: nil
+                    )
+                } else {
+                    sublayer.shadowOpacity = 0
+                    sublayer.shadowPath = nil
+                }
+            } else {
+                sublayer.isHidden = true
+                sublayer.shadowOpacity = 0
+                sublayer.shadowPath = nil
+            }
         }
         CATransaction.commit()
     }
 }
 
-// MARK: - Isolated SwiftUI Panes (URLBar & Transient Web Overlays)
-
-private struct URLBarPaneContainerView: View {
-    @EnvironmentObject private var tabManager: TabManager
-
-    var body: some View {
-        if let tab = tabManager.activeTab {
-            ActiveTabURLBarContainer(tab: tab)
-        }
-    }
-}
-
-/// Observes `tab` strictly inside the isolated URLBar `NSHostingView` so website theme-color
-/// updates (`backgroundColor` / `colorUpdated`) tint the URLBar live without touching `WKWebView`.
-private struct ActiveTabURLBarContainer: View {
-    @EnvironmentObject private var appState: AppState
-    @ObservedObject var tab: Tab
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            URLBar(
-                onSidebarToggle: {
-                    NotificationCenter.default.post(
-                        name: .toggleSidebar,
-                        object: nil
-                    )
-                }
-            )
-            .zIndex(1)
-
-            if appState.isURLBarEditing {
-                Color.black.opacity(0.15)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        DispatchQueue.main.async {
-                            appState.isURLBarEditing = false
-                        }
-                    }
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.18), value: appState.isURLBarEditing)
-    }
-}
+// MARK: - Isolated Home Overlay
 
 @MainActor
 private final class HomeOverlayVisibilityState: ObservableObject {
@@ -1147,78 +1212,5 @@ private struct GatedHomeOverlayView: View {
         if visibility.isVisible {
             HomeView(cornerRadiusBox: cornerRadiusBox)
         }
-    }
-}
-
-@MainActor
-private final class TransientOverlayVisibilityState: ObservableObject {
-    @Published var isVisible: Bool = false
-}
-
-/// Only visible when showing `StatusPageView`, initial loading spinner, `FindView`,
-/// or Password Autofill popovers. Unmounts `ActiveTabTransientOverlay` while hidden
-/// so routine `Tab` title/URL/color mutations never re-evaluate an invisible SwiftUI tree.
-private struct WebTransientOverlayView: View {
-    @ObservedObject var visibility: TransientOverlayVisibilityState
-    @EnvironmentObject private var tabManager: TabManager
-
-    var body: some View {
-        if visibility.isVisible, let tab = tabManager.activeTab {
-            ActiveTabTransientOverlay(tab: tab, passwordOverlayModel: tab.passwordOverlayModel)
-        }
-    }
-}
-
-private struct ActiveTabTransientOverlay: View {
-    @Environment(\.theme) private var theme
-    @EnvironmentObject private var appState: AppState
-    @ObservedObject var tab: Tab
-    @ObservedObject var passwordOverlayModel: TabPasswordOverlayState
-
-    var body: some View {
-        ZStack {
-            if !tab.isWebViewReady || tab.browserPage == nil {
-                ZStack {
-                    Rectangle().fill(theme.background)
-                    ProgressView().frame(width: 32, height: 32)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if tab.hasNavigationError, let error = tab.navigationError {
-                StatusPageView(
-                    error: error,
-                    failedURL: tab.failedURL,
-                    onRetry: { tab.retryNavigation() },
-                    onGoBack: tab.canGoBack
-                        ? {
-                            tab.goBack()
-                        } : nil,
-                    onContinueAnyway: {
-                        tab.continueToInsecureSite()
-                    }
-                )
-                .id(tab.id)
-            } else if let page = tab.browserPage {
-                Color.clear
-                    .allowsHitTesting(false)
-                    .overlay(alignment: .topLeading) {
-                        if let triggerState = passwordOverlayModel.passwordTriggerOverlayState {
-                            PasswordAutofillTriggerView(overlay: triggerState, tab: tab)
-                        }
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if let passwordOverlayState = passwordOverlayModel.passwordOverlayState {
-                            PasswordAutofillOverlayView(overlay: passwordOverlayState, tab: tab)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if appState.showFinderIn == tab.id {
-                            FindView(page: page)
-                                .padding(.top, 16)
-                                .padding(.trailing, 16)
-                        }
-                    }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

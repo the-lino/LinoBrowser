@@ -77,10 +77,14 @@ final class BrowserShellViewController: NSViewController {
     /// Above SwiftUI hosts over the web card only (not sidebar). Claims hitTest during
     /// file pointer-drags (cmux) and forwards the drag lifecycle to WKWebView (mygo).
     private let fileDropOverlayView = FileDropOverlayView(frame: .zero)
+    /// Above `windowOverlayHostingView` (where `FloatingSidebar` lives) so dragging a tab from
+    /// either the docked sidebar OR the floating sidebar onto the webpage reliably triggers Split View.
+    private let splitTabDropOverlayView = SplitTabDropOverlayView(frame: .zero)
     private let overlayState = WindowOverlayUIState()
     private let sidebarEdgeTriggerView = EdgeHoverTriggerNSView()
     private let urlBarEdgeTriggerView = EdgeHoverTriggerNSView()
     private var overlayHideWorkItem: DispatchWorkItem?
+    private var splitDragSessionObserverID: UUID?
 
     private weak var observedWindow: NSWindow?
     private var windowObservers: [NSObjectProtocol] = []
@@ -126,6 +130,11 @@ final class BrowserShellViewController: NSViewController {
     deinit {
         for observer in windowObservers {
             NotificationCenter.default.removeObserver(observer)
+        }
+        if let observerID = splitDragSessionObserverID {
+            Task { @MainActor in
+                SplitTabDragSession.shared.removeObserver(observerID)
+            }
         }
     }
 
@@ -292,6 +301,56 @@ final class BrowserShellViewController: NSViewController {
         view.addSubview(urlBarEdgeTriggerView)
         view.addSubview(windowOverlayHostingView)
         view.addSubview(toastOverlayHostingView)
+
+        splitTabDropOverlayView.canAcceptDraggedTab = { [weak self] draggedTabID, draggedSpaceID in
+            guard let self,
+                  let activeTab = self.services.tabManager.activeTab,
+                  activeTab.container.id == draggedSpaceID
+            else {
+                return false
+            }
+            if activeTab.id != draggedTabID {
+                return true
+            }
+            return self.services.tabManager.activeSplitGroup != nil
+        }
+        splitTabDropOverlayView.onDragEnteredContentArea = { [weak self] in
+            guard let self else { return }
+            if self.services.sidebarManager.isSidebarHidden, self.overlayState.showFloatingSidebar {
+                self.overlayState.isMouseOverSidebar = false
+                self.overlayState.showFloatingSidebar = false
+                self.layoutSplitTabDropOverlay()
+            }
+        }
+        splitTabDropOverlayView.onDropTabInZone = { [weak self] draggedTabID, zone in
+            guard let self,
+                  let activeTab = self.services.tabManager.activeTab,
+                  let draggedTab = activeTab.container.tabs.first(where: { $0.id == draggedTabID })
+            else {
+                return false
+            }
+            let anchorTab: Tab
+            if draggedTab.id == activeTab.id {
+                guard let siblingID = self.services.tabManager.activeSplitGroup?.otherTabID(from: draggedTab.id),
+                      let siblingTab = activeTab.container.tabs.first(where: { $0.id == siblingID })
+                else {
+                    return false
+                }
+                anchorTab = siblingTab
+            } else {
+                anchorTab = activeTab
+            }
+            self.services.tabManager.splitTab(
+                anchorTab,
+                with: draggedTab,
+                axis: zone.axis,
+                insertFirst: zone.insertFirst,
+                focusSecondary: true
+            )
+            return true
+        }
+        view.addSubview(splitTabDropOverlayView)
+
         // Always above SwiftUI hosts. hitTest claims only during file pointer-drags (cmux).
         fileDropOverlayView.activeWebViewProvider = { [weak self] in
             guard let self else { return nil }
@@ -300,6 +359,14 @@ final class BrowserShellViewController: NSViewController {
                 || !self.services.dialogManager.dialogs.isEmpty
             guard !hasModal else { return nil }
             return self.services.tabManager.activeTab?.browserPage?.contentView as? WKWebView
+        }
+        fileDropOverlayView.visibleWebViewsProvider = { [weak self] in
+            guard let self else { return [] }
+            let hasModal = (self.services.appState.showLauncher && self.services.tabManager.activeTab != nil)
+                || self.services.appState.isFloatingTabSwitchVisible
+                || !self.services.dialogManager.dialogs.isEmpty
+            guard !hasModal else { return [] }
+            return self.contentPaneVC.visibleWebViews()
         }
         view.addSubview(fileDropOverlayView)
 
@@ -443,6 +510,7 @@ final class BrowserShellViewController: NSViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in
                 self?.injectSidebarMouseShield(visible: visible)
+                self?.layoutSplitTabDropOverlay()
                 self?.syncWindowOverlayVisibility()
             }
             .store(in: &cancellables)
@@ -476,6 +544,26 @@ final class BrowserShellViewController: NSViewController {
                 self?.syncBackgroundMediaViews()
             }
             .store(in: &cancellables)
+
+        services.tabManager.$splitLayoutVersion
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncCardShadowFrame()
+                self?.syncBackgroundMediaViews()
+                self?.syncWindowOverlayVisibility()
+            }
+            .store(in: &cancellables)
+
+        splitDragSessionObserverID = SplitTabDragSession.shared.addObserver { [weak self] in
+            guard let self else { return }
+            self.splitTabDropOverlayView.updateCornerRadius(self.contentPaneVC.currentCornerRadius)
+            self.layoutSplitTabDropOverlay()
+            self.splitTabDropOverlayView.syncDragSessionState()
+            if !SplitTabDragSession.shared.isActive {
+                self.syncWindowOverlayVisibility()
+            }
+        }
 
         services.tabManager.$activeTab
             .receive(on: DispatchQueue.main)
@@ -760,27 +848,34 @@ final class BrowserShellViewController: NSViewController {
     }
 
     private func syncCardShadowFrame() {
-        let clipView = contentPaneVC.cardClipView
-        guard clipView.window != nil || clipView.superview != nil else { return }
-        let frameInShell = view.convert(clipView.bounds, from: clipView)
-        if frameInShell.width > 0, frameInShell.height > 0 {
-            if cardShadowView.frame != frameInShell {
-                cardShadowView.frame = frameInShell
-            }
-            cardShadowView.updateShadow(cornerRadius: contentPaneVC.currentCornerRadius)
+        let paneView = contentPaneVC.view
+        guard paneView.window != nil || paneView.superview != nil else { return }
+        if cardShadowView.frame != view.bounds {
+            cardShadowView.frame = view.bounds
+        }
+        let convertedFrames = contentPaneVC.visibleCardFramesInSelf().compactMap { localRect -> CGRect? in
+            let inShell = view.convert(localRect, from: paneView)
+            guard inShell.width > 0, inShell.height > 0 else { return nil }
+            return inShell
+        }
+        if !convertedFrames.isEmpty {
+            cardShadowView.updateShadows(
+                frames: convertedFrames,
+                cornerRadius: contentPaneVC.currentCornerRadius
+            )
         }
     }
 
     // MARK: - Overlays, Media & Shield
 
     private func syncBackgroundMediaViews() {
-        let activeID = services.tabManager.activeTab?.id
+        let visibleIDs = services.tabManager.visibleTabIDs
         var seen: Set<ObjectIdentifier> = []
         var views: [NSView] = []
         for session in services.mediaController.visibleSessions {
             // Only keep actively playing background video tabs attached for cross-tab PiP;
             // paused video tabs stay detached so WebKit can suspend them cleanly.
-            guard session.hasVideo, session.isPlaying, session.tabID != activeID,
+            guard session.hasVideo, session.isPlaying, !visibleIDs.contains(session.tabID),
                   let view = services.mediaController.contentView(for: session.tabID)
             else { continue }
             if seen.insert(ObjectIdentifier(view)).inserted {
@@ -789,7 +884,7 @@ final class BrowserShellViewController: NSViewController {
         }
         // Keep opener tabs attached while a live popup (e.g. Google OAuth) is open so WebKit
         // never suspends the opener before window.opener.postMessage / popup.closed completes.
-        for view in services.tabManager.activeOpenerContentViews(excluding: activeID) {
+        for view in services.tabManager.activeOpenerContentViews(excluding: visibleIDs) {
             if seen.insert(ObjectIdentifier(view)).inserted {
                 views.append(view)
             }
@@ -838,21 +933,24 @@ final class BrowserShellViewController: NSViewController {
         let hasFloatingSidebarOpen = sidebarCollapsed && (overlayState.showFloatingSidebar || overlayState.isResizingFloatingSidebar)
         let hasFloatingURLBarOpen = floatingURLBarEnabled && overlayState.showFloatingURLBar
 
-        let activeID = services.tabManager.activeTab?.id
+        let visibleIDs = services.tabManager.visibleTabIDs
         let hasOtherMedia = services.mediaController.visibleSessions.contains { session in
-            guard let activeID else { return true }
-            return session.tabID != activeID
+            !visibleIDs.contains(session.tabID)
         }
         let hasMediaOverlay = services.mediaController.isVisible && hasOtherMedia
 
         // Toasts intentionally excluded — they use `toastOverlayHostingView` so they
         // never keep this modal layer up over the sidebar.
+        // While a FloatingSidebar tab drag is active, keep `windowOverlayHostingView` mounted
+        // so AppKit's drag source view isn't hidden mid-drag.
+        let keepOverlayForActiveTabDrag = sidebarCollapsed && SplitTabDragSession.shared.isActive
         let needsOverlay = hasActiveModal
             || hasTabSwitcher
             || hasDialogs
             || hasFloatingSidebarOpen
             || hasFloatingURLBarOpen
             || hasMediaOverlay
+            || keepOverlayForActiveTabDrag
 
         // Keep tiny native edge triggers active when collapsed so the full-window SwiftUI overlay stays hidden over WKWebView.
         let hideSidebarTrigger = !sidebarCollapsed || hasFloatingSidebarOpen
@@ -976,14 +1074,14 @@ final class BrowserShellViewController: NSViewController {
             || services.appState.isFloatingTabSwitchVisible
             || !services.dialogManager.dialogs.isEmpty
             || (sidebarCollapsed && (overlayState.showFloatingSidebar || overlayState.isResizingFloatingSidebar))
+            || (sidebarCollapsed && SplitTabDragSession.shared.isActive)
             || (services.toolbarManager.isToolbarHidden
                 && services.sidebarManager.sidebarPosition != .primary
                 && overlayState.showFloatingURLBar)
             || {
-                let activeID = services.tabManager.activeTab?.id
+                let visibleIDs = services.tabManager.visibleTabIDs
                 let hasOtherMedia = services.mediaController.visibleSessions.contains { session in
-                    guard let activeID else { return true }
-                    return session.tabID != activeID
+                    !visibleIDs.contains(session.tabID)
                 }
                 return services.mediaController.isVisible && hasOtherMedia
             }()
@@ -1023,18 +1121,59 @@ final class BrowserShellViewController: NSViewController {
         if !toastOverlayHostingView.isHidden, toastOverlayHostingView.frame != bounds {
             toastOverlayHostingView.frame = bounds
         }
-        // Cover the web card only — never the sidebar — so chrome clicks cannot be eaten.
-        let cardFrame = contentPaneVC.cardClipView.convert(contentPaneVC.cardClipView.bounds, to: view)
+        // Cover the web cards container only — never the sidebar — so chrome clicks cannot be eaten.
+        let cardFrame = view.convert(contentPaneVC.contentCardsContainerFrameInSelf(), from: contentPaneVC.view)
         if fileDropOverlayView.frame != cardFrame {
             fileDropOverlayView.frame = cardFrame
         }
-        // DnD Z-order: keep the file-drop overlay above every SwiftUI host.
+        layoutSplitTabDropOverlay(cardFrame: cardFrame)
+        // DnD Z-order: keep split-tab and file-drop overlays above every SwiftUI host (incl. FloatingSidebar).
         if view.subviews.last !== fileDropOverlayView {
+            view.addSubview(splitTabDropOverlayView, positioned: .above, relativeTo: toastOverlayHostingView)
             view.addSubview(fileDropOverlayView, positioned: .above, relativeTo: nil)
         }
         layoutEdgeTriggers()
         applyInitialSidebarWidthIfNeeded()
         syncCardShadowFrame()
+    }
+
+    private func layoutSplitTabDropOverlay(cardFrame: CGRect? = nil) {
+        let baseFrame = cardFrame ?? view.convert(contentPaneVC.contentCardsContainerFrameInSelf(), from: contentPaneVC.view)
+        // Span full vertical window height so dragging all the way to the top/bottom window border
+        // never drops out of bounds and loses `.top` / `.bottom` detection.
+        var targetFrame = CGRect(
+            x: baseFrame.minX,
+            y: 0,
+            width: baseFrame.width,
+            height: view.bounds.height
+        )
+        // When the floating sidebar is open over the card, exclude its strip so dragging to
+        // reorder tabs inside the floating sidebar keeps working; crossing out of the sidebar
+        // immediately hits `splitTabDropOverlayView` above `windowOverlayHostingView`.
+        if services.sidebarManager.isSidebarHidden, overlayState.showFloatingSidebar {
+            let floatingWidth = services.sidebarManager.clampedSidebarWidth(for: view.bounds.width)
+            if services.sidebarManager.sidebarPosition == .primary {
+                let inset = max(0, floatingWidth - targetFrame.minX)
+                targetFrame = CGRect(
+                    x: targetFrame.minX + inset,
+                    y: targetFrame.minY,
+                    width: max(0, targetFrame.width - inset),
+                    height: targetFrame.height
+                )
+            } else {
+                let trailingInset = max(0, floatingWidth - (view.bounds.maxX - targetFrame.maxX))
+                targetFrame = CGRect(
+                    x: targetFrame.minX,
+                    y: targetFrame.minY,
+                    width: max(0, targetFrame.width - trailingInset),
+                    height: targetFrame.height
+                )
+            }
+        }
+        if splitTabDropOverlayView.frame != targetFrame {
+            splitTabDropOverlayView.frame = targetFrame
+        }
+        splitTabDropOverlayView.updateCornerRadius(contentPaneVC.currentCornerRadius)
     }
 }
 
@@ -1205,10 +1344,9 @@ private struct ShellMediaOverlayContainer: View {
     var showFloatingSidebar: Bool = false
 
     private var shouldShowMediaOverlay: Bool {
-        let activeId = tabManager.activeTab?.id
+        let visibleIDs = tabManager.visibleTabIDs
         let hasOtherSession = media.visibleSessions.contains { session in
-            guard let activeId else { return true }
-            return session.tabID != activeId
+            !visibleIDs.contains(session.tabID)
         }
         guard media.isVisible, hasOtherSession else { return false }
         // Docked PiP is inline in SidebarView (including FloatingSidebar).
