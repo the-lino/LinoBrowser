@@ -346,25 +346,92 @@ final class WebExtensionStore: ObservableObject {
 
         try validateExtractedTreeHasNoEscapingSymlinks(root: extractedDir)
         let resourceDir = try resolveExtensionResourceDirectory(from: extractedDir)
+        if resourceDir.standardizedFileURL != extractedDir.standardizedFileURL {
+            try validateExtractedTreeHasNoEscapingSymlinks(root: resourceDir)
+        }
         return (resourceDir, detectedKind)
     }
 
     private func validateExtractedTreeHasNoEscapingSymlinks(root: URL) throws {
-        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let rootPrefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
+        let canonicalRootURL = root.standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalRoot = canonicalRootURL.path.hasSuffix("/") && canonicalRootURL.path != "/"
+            ? String(canonicalRootURL.path.dropLast())
+            : canonicalRootURL.path
+        let rootPrefix = canonicalRoot == "/" ? "/" : canonicalRoot + "/"
+
         guard let enumerator = fileManager.enumerator(
-            at: root,
+            at: canonicalRootURL,
             includingPropertiesForKeys: [.isSymbolicLinkKey],
             options: []
-        ) else { return }
+        ) else {
+            throw WebExtensionError.invalidPackage("Unable to inspect extracted archive.")
+        }
 
         for case let itemURL as URL in enumerator {
-            let isSymlink = (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false
+            let symlinkFlag = try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink
+            let isSymlink = symlinkFlag ?? ((try? fileManager.destinationOfSymbolicLink(atPath: itemURL.path)) != nil)
             if isSymlink {
-                let resolved = itemURL.standardizedFileURL.resolvingSymlinksInPath().path
-                if resolved != canonicalRoot && !resolved.hasPrefix(rootPrefix) {
+                try validateSymlinkStaysWithinRoot(itemURL, canonicalRoot: canonicalRoot, rootPrefix: rootPrefix)
+            }
+        }
+    }
+
+    /// Walks symlink targets via `destinationOfSymbolicLink` so dangling symlinks, chains,
+    /// absolute targets, loops, and `../` re-entry escapes are rejected before install.
+    private func validateSymlinkStaysWithinRoot(
+        _ symlinkURL: URL,
+        canonicalRoot: String,
+        rootPrefix: String
+    ) throws {
+        guard let initialDest = try? fileManager.destinationOfSymbolicLink(atPath: symlinkURL.path),
+              !initialDest.isEmpty,
+              !initialDest.hasPrefix("/")
+        else {
+            throw WebExtensionError.invalidPackage("Archive contains unsafe symbolic links.")
+        }
+
+        let parentPath = symlinkURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        var relativeComponents: [String]
+        if parentPath == canonicalRoot {
+            relativeComponents = []
+        } else if parentPath.hasPrefix(rootPrefix) {
+            relativeComponents = String(parentPath.dropFirst(rootPrefix.count))
+                .split(separator: "/")
+                .map(String.init)
+        } else {
+            throw WebExtensionError.invalidPackage("Archive contains unsafe symbolic links.")
+        }
+
+        var pending = initialDest.split(separator: "/").map(String.init)
+        var symlinkCount = 1
+        let maxSymlinks = 40
+
+        var idx = 0
+        while idx < pending.count {
+            let comp = pending[idx]
+            idx += 1
+
+            if comp.isEmpty || comp == "." {
+                continue
+            }
+            if comp == ".." {
+                guard !relativeComponents.isEmpty else {
                     throw WebExtensionError.invalidPackage("Archive contains unsafe symbolic links.")
                 }
+                relativeComponents.removeLast()
+                continue
+            }
+
+            let candidatePath = rootPrefix + (relativeComponents + [comp]).joined(separator: "/")
+            if let dest = try? fileManager.destinationOfSymbolicLink(atPath: candidatePath) {
+                symlinkCount += 1
+                if symlinkCount > maxSymlinks || dest.isEmpty || dest.hasPrefix("/") {
+                    throw WebExtensionError.invalidPackage("Archive contains unsafe symbolic links.")
+                }
+                pending = dest.split(separator: "/").map(String.init) + pending[idx...]
+                idx = 0
+            } else {
+                relativeComponents.append(comp)
             }
         }
     }

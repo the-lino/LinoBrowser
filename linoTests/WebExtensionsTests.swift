@@ -213,15 +213,21 @@ struct WebExtensionsTests {
 
     // MARK: - Cross-Browser Packaging, Localization, Store Parsing & Discovery
 
-    private func zipDirectory(_ sourceDir: URL, to archiveURL: URL, includeRootFolder: Bool = false) throws {
+    private func zipDirectory(
+        _ sourceDir: URL,
+        to archiveURL: URL,
+        includeRootFolder: Bool = false,
+        preserveSymlinks: Bool = false
+    ) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        let flags = preserveSymlinks ? "-qry" : "-qr"
         if includeRootFolder {
             process.currentDirectoryURL = sourceDir.deletingLastPathComponent()
-            process.arguments = ["-qr", archiveURL.path, sourceDir.lastPathComponent]
+            process.arguments = [flags, archiveURL.path, sourceDir.lastPathComponent]
         } else {
             process.currentDirectoryURL = sourceDir
-            process.arguments = ["-qr", archiveURL.path, "."]
+            process.arguments = [flags, archiveURL.path, "."]
         }
         try process.run()
         process.waitUntilExit()
@@ -414,6 +420,103 @@ struct WebExtensionsTests {
         #expect(FileManager.default.fileExists(atPath: stageDir.path))
         store.discardCandidate(zipCandidate)
         #expect(!FileManager.default.fileExists(atPath: stageDir.path))
+    }
+
+    @Test func archiveUnpackingRejectsDanglingAndEscapingSymlinksAndAllowsSafeInternalSymlinks() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let store = WebExtensionStore(baseDirectory: root.appendingPathComponent("store", isDirectory: true))
+        let spaceID = UUID()
+
+        func expectRejectedArchive(
+            named name: String,
+            includeRootFolder: Bool = false,
+            setup: (URL) throws -> Void
+        ) throws {
+            let srcDir = root.appendingPathComponent(name, isDirectory: true)
+            try writeSampleExtension(at: srcDir)
+            try setup(srcDir)
+            let zipURL = root.appendingPathComponent("\(name).zip")
+            try zipDirectory(srcDir, to: zipURL, includeRootFolder: includeRootFolder, preserveSymlinks: true)
+            do {
+                _ = try store.prepareInstallCandidate(from: zipURL, spaceID: spaceID)
+                Issue.record("Expected archive '\(name)' with unsafe symlink to be rejected")
+            } catch let error as WebExtensionError {
+                guard case .invalidPackage = error else {
+                    Issue.record("Expected WebExtensionError.invalidPackage for '\(name)', got \(error)")
+                    return
+                }
+            }
+        }
+
+        // 1. Dangling absolute symlink pointing outside extraction root
+        try expectRejectedArchive(named: "dangling-absolute") { dir in
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("escape").path,
+                withDestinationPath: "/Users/victim/.ssh/nonexistent-\(UUID().uuidString)"
+            )
+        }
+
+        // 2. Dangling relative symlink escaping extraction root
+        try expectRejectedArchive(named: "dangling-relative") { dir in
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("escape").path,
+                withDestinationPath: "../../../../../tmp/lino-nonexistent-\(UUID().uuidString)"
+            )
+        }
+
+        // 3. Chained symlink leading to a dangling external target
+        try expectRejectedArchive(named: "chained-dangling") { dir in
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("hop").path,
+                withDestinationPath: "../../nonexistent-outside-dir"
+            )
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("entry").path,
+                withDestinationPath: "hop/secret"
+            )
+        }
+
+        // 4. Symlink loop must be rejected cleanly
+        try expectRejectedArchive(named: "symlink-loop") { dir in
+            try fm.createSymbolicLink(atPath: dir.appendingPathComponent("loopA").path, withDestinationPath: "loopB")
+            try fm.createSymbolicLink(atPath: dir.appendingPathComponent("loopB").path, withDestinationPath: "loopA")
+        }
+
+        // 5. Re-entry via hardcoded "../extracted/..." escapes once copied to installed UUID dir
+        try expectRejectedArchive(named: "reentry-extracted") { dir in
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("reentry").path,
+                withDestinationPath: "../extracted/manifest.json"
+            )
+        }
+
+        // 6. Wrapper folder symlink escaping the unwrapped resource directory (e.g. "../extensions.json")
+        try expectRejectedArchive(named: "wrapper-escape", includeRootFolder: true) { dir in
+            try fm.createSymbolicLink(
+                atPath: dir.appendingPathComponent("escape").path,
+                withDestinationPath: "../extensions.json"
+            )
+        }
+
+        // 7. Safe relative symlink staying strictly inside the extension still unpacks and installs
+        let safeSrc = root.appendingPathComponent("safe-internal", isDirectory: true)
+        try writeSampleExtension(at: safeSrc)
+        let subDir = safeSrc.appendingPathComponent("nested", isDirectory: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(
+            atPath: subDir.appendingPathComponent("content-alias.js").path,
+            withDestinationPath: "../content.js"
+        )
+        let safeZip = root.appendingPathComponent("safe-internal.zip")
+        try zipDirectory(safeSrc, to: safeZip, preserveSymlinks: true)
+
+        let candidate = try store.prepareInstallCandidate(from: safeZip, spaceID: spaceID)
+        let record = try store.commitInstall(candidate: candidate)
+        let installedLink = store.resourceDirectory(for: record).appendingPathComponent("nested/content-alias.js")
+        #expect(try fm.destinationOfSymbolicLink(atPath: installedLink.path) == "../content.js")
     }
 
     @Test func parsesChromeWebStoreFirefoxAMOAndDirectArchiveInputs() {
