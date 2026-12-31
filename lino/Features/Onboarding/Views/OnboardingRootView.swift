@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Native Lino onboarding shell:
-/// - Page 0 (`cover`): pure, uncluttered cover screen (logo, poetic tagline, centered Get Started button).
-/// - Pages 1–6: classic two-band layout (upper controls + lower persistent live half-window of Lino).
+/// Two-band layout (upper controls + lower persistent live half-window of Lino) across setup steps.
 struct OnboardingRootView: View {
     @ObservedObject var viewModel: OnboardingViewModel
     @Environment(\.colorScheme) private var colorScheme
@@ -17,12 +16,6 @@ struct OnboardingRootView: View {
                 OnboardingInitializationView(viewModel: viewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity.combined(with: .scale(scale: 0.99)))
-            } else if viewModel.isCoverPage {
-                CoverStepView(onStart: {
-                    viewModel.goNext()
-                })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else {
                 VStack(spacing: 0) {
                     topChrome
@@ -67,44 +60,38 @@ struct OnboardingRootView: View {
     }
 
     private var topChrome: some View {
-        ZStack {
-            // Show refined progress dots only once inside setup steps (keep Cover pure)
-            if !viewModel.isCoverPage {
-                HStack(spacing: 6) {
-                    ForEach(OnboardingStep.setupSteps) { step in
-                        let isCurrent = step == viewModel.currentStep
-                        let isVisited = step.rawValue <= viewModel.highestVisitedStepIndex
+        HStack(spacing: 6) {
+            ForEach(OnboardingStep.allCases) { step in
+                let isCurrent = step == viewModel.currentStep
+                let isVisited = step.rawValue <= viewModel.highestVisitedStepIndex
 
-                        Button {
-                            performHapticFeedback(pattern: .alignment)
-                            viewModel.jumpTo(step: step)
-                        } label: {
-                            ZStack {
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        isVisited
-                                            ? colors.textPrimary.opacity(0.24)
-                                            : colors.textPrimary.opacity(0.11)
-                                    )
-                                    .frame(width: isCurrent ? 18 : 6, height: 6)
+                Button {
+                    performHapticFeedback(pattern: .alignment)
+                    viewModel.jumpTo(step: step)
+                } label: {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(
+                                isVisited
+                                    ? colors.textPrimary.opacity(0.24)
+                                    : colors.textPrimary.opacity(0.11)
+                            )
+                            .frame(width: isCurrent ? 18 : 6, height: 6)
 
-                                if isCurrent {
-                                    Capsule(style: .continuous)
-                                        .fill(theme.accent)
-                                        .frame(width: 18, height: 6)
-                                        .matchedGeometryEffect(id: "activeDot", in: dotNamespace)
-                                }
-                            }
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: viewModel.currentStep)
+                        if isCurrent {
+                            Capsule(style: .continuous)
+                                .fill(theme.accent)
+                                .frame(width: 18, height: 6)
+                                .matchedGeometryEffect(id: "activeDot", in: dotNamespace)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!isVisited || isCurrent)
                     }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: viewModel.currentStep)
                 }
+                .buttonStyle(.plain)
+                .disabled(!isVisited || isCurrent)
             }
-
         }
     }
 
@@ -114,13 +101,13 @@ struct OnboardingRootView: View {
                 OnboardingGhostAction(label: "Previous", leadingIcon: "chevron.left") {
                     viewModel.goBack()
                 }
-            }
 
-            Spacer()
+                Spacer()
+            }
 
             OnboardingPrimaryCTA(
                 label: viewModel.primaryButtonTitleKey,
-                showReturnKey: !viewModel.isBootstrapping,
+                showReturnKey: !viewModel.isBootstrapping && viewModel.currentStep != .language,
                 isLarge: false,
                 haptic: viewModel.isLastStep ? .generic : .alignment
             ) {
@@ -135,8 +122,6 @@ struct OnboardingRootView: View {
     @ViewBuilder
     private var stepControls: some View {
         switch viewModel.currentStep {
-        case .cover:
-            EmptyView()
         case .language:
             WelcomeStepView()
         case .appearance:

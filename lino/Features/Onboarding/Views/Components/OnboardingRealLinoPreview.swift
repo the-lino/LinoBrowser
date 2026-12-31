@@ -742,7 +742,7 @@ struct OnboardingRealLinoPreview: View {
     private var realContentPane: some View {
         ZStack {
             switch viewModel.currentStep {
-            case .language, .appearance, .importData, .ready, .cover:
+            case .language, .appearance, .importData, .ready:
                 realHomeCanvas
             case .searchEngine:
                 realLauncherDemoCanvas
@@ -1330,7 +1330,7 @@ struct OnboardingRealLinoPreview: View {
         }
 
         switch step {
-        case .cover, .language, .ready:
+        case .language, .ready:
             sandbox.selectSpace(index: 0, activateTab: false)
 
         case .appearance:

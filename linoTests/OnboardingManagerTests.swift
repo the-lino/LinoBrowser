@@ -286,10 +286,11 @@ struct OnboardingManagerTests {
             }
         }
 
-        // Cover -> Language -> Appearance -> Search Engine -> Import Data -> ... -> Ready
-        vm.goNext() // .language
-        await pump(0.2)
+        // Starts directly on Language -> Appearance -> Search Engine -> Import Data -> ... -> Ready
+        #expect(vm.currentStep == .language)
+        #expect(vm.canGoBack == false)
         vm.goNext() // .appearance
+        #expect(vm.canGoBack == true)
         await pump(0.2)
         vm.goNext() // .searchEngine
         await pump(0.4)

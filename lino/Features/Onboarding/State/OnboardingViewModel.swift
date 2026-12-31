@@ -4,8 +4,7 @@ import SwiftData
 import SwiftUI
 
 enum OnboardingStep: Int, CaseIterable, Identifiable {
-    case cover = 0
-    case language
+    case language = 0
     case appearance
     case searchEngine
     case importData
@@ -15,11 +14,6 @@ enum OnboardingStep: Int, CaseIterable, Identifiable {
     case ready
 
     var id: Int { rawValue }
-
-    /// Steps shown in the top dot indicator (excludes the standalone Cover page).
-    static var setupSteps: [OnboardingStep] {
-        allCases.filter { $0 != .cover }
-    }
 }
 
 enum ImportDestinationOption: String, CaseIterable, Identifiable {
@@ -73,7 +67,7 @@ struct OnboardingInitializationTiming: Sendable {
 
 @MainActor
 final class OnboardingViewModel: ObservableObject {
-    @Published var currentStep: OnboardingStep = .cover
+    @Published var currentStep: OnboardingStep = .language
     @Published var highestVisitedStepIndex: Int = 0
 
     // Import state
@@ -133,10 +127,6 @@ final class OnboardingViewModel: ObservableObject {
         self.onComplete = onComplete
     }
 
-    var isCoverPage: Bool {
-        currentStep == .cover
-    }
-
     var canGoBack: Bool {
         currentStep.rawValue > 0 && !isBootstrapping
     }
@@ -147,7 +137,6 @@ final class OnboardingViewModel: ObservableObject {
 
     var primaryButtonTitleKey: String {
         switch currentStep {
-        case .cover: return "Get Started"
         case .ready: return "Start Browsing"
         default: return "Continue"
         }

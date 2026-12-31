@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Native macOS initialization screen shown after the user completes onboarding choices.
-/// Matches CoverStepView's quiet typography and optical centering with a restrained
+/// Uses quiet typography and optical centering with a restrained
 /// 4pt hairline progress bar and edge-aligned status metadata.
 struct OnboardingInitializationView: View {
     @ObservedObject var viewModel: OnboardingViewModel
