@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0;
+    padding: 12px 16px;
+    font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
+    color: -apple-system-label;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+  li {
+    margin: 5px 0;
+  }
+  p.note {
+    margin: 10px 0 0;
+    font-size: 12px;
+    color: -apple-system-secondary-label;
+  }
+</style>
+</head>
+<body>
+  <h2>Lino 1.8.0 更新内容</h2>
+  <ul>
+    <li><strong>多窗格分屏视图</strong>：支持在同一空间内将 2–4 个标签页自由横向、纵向或嵌套分屏，配备实时拖拽分隔线、拖放分屏浮层、独立窗格地址栏、启动器分屏模式、侧边栏分屏胶囊、右键分屏打开链接与快捷键。</li>
+    <li><strong>随时导入浏览器数据与密码</strong>：在通用设置、密码设置、菜单栏及侧边栏新增随时导入入口，升级导入弹窗体验，支持读取 Chrome 账号同步书签（<code>AccountBookmarks</code>）、更清晰的历史条数显示及密码 CSV 导入。</li>
+    <li><strong>应用壳层与交互流畅度优化</strong>：启动器、地址栏、页内查找与浮动标签切换器全面改用原生 AppKit 焦点管理；优化侧边栏与空间刷新、延迟落盘合并、按需拖拽目标与标签切换快照缓存，操作更跟手。</li>
+    <li><strong>稳定性、扩展与细节修复</strong>：修复挂起 WebView 与主线程异常回退导致的崩溃（#12），修复扩展压缩包悬空符号链接校验失败（#11），优化深色侧边栏中深色单色图标的可见性，并精简首次引导流程与首页启动器展示。</li>
+  </ul>
+  <p class="note">感谢你在 2026 年一路相伴，这是 Lino 2026 年的最后一次更新，我们 2027 年见！</p>
+</body>
+</html>
