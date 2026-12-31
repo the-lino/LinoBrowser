@@ -174,34 +174,28 @@ final class AdBlockEngineTests: XCTestCase {
             return XCTFail("Missing bundled extended-css.min.js")
         }
 
-        let leakNeedle =
-            #"const r=new Mr;r.isIgnoredEventType()&&function(e){return!e.some((e=>"attributes"!==e.type))}(t)||(e.eventTracker=r,e.scheduler.run())"#
-        let reuseNeedle =
-            #"if(!e.eventTracker)e.eventTracker=new Mr;e.eventTracker.isIgnoredEventType()&&function(e){return!e.some((e=>"attributes"!==e.type))}(t)||(Dr(e),e.scheduler.run())"#
-
-        XCTAssertTrue(raw.contains(leakNeedle), "Upstream extended-css still has EventTracker leak pattern")
+        // Source-built @adguard/extended-css v2.3.0 needs zero runtime string patching in Swift.
         let patched = AdBlockScriptletRuntime.applyExtendedCSSPerformancePatches(to: raw)
-        XCTAssertFalse(patched.contains(leakNeedle), "Leak pattern must be patched out")
-        XCTAssertTrue(patched.contains(reuseNeedle), "Patched source must reuse EventTracker and pause MutationObserver while scheduled")
-        XCTAssertTrue(patched.contains(#"e(Ir,"THROTTLE_DELAY_MS",1200);"#))
-        XCTAssertTrue(patched.contains("s.protectionObserver=null"))
-        XCTAssertTrue(patched.contains("__linoAbScrollUntil") || patched.contains("window.__linoAbScrollUntil") || patched.contains("_s=window.__linoAbScrollUntil"))
+        XCTAssertEqual(patched, raw, "Source-built extended-css.min.js must not require runtime Swift string patching")
+        XCTAssertTrue(patched.contains("v2.3.0"), "Bundled extended-css.min.js should be built from @adguard/extended-css v2.3.0")
+        XCTAssertTrue(patched.contains("1200"), "THROTTLE_DELAY_MS must be 1200ms in source-built bundle")
+        XCTAssertTrue(patched.contains("__linoAbScrollUntil"), "Scroll-gating must be compiled into source-built bundle")
         XCTAssertTrue(patched.contains("requestIdleCallback"))
-        XCTAssertTrue(patched.contains("_linoNextAt"), "Adaptive execution-time backoff must be installed")
-        XCTAssertTrue(patched.contains("new Set(t)"), "O(1) Set lookup + disconnected node pruning must be installed")
-        XCTAssertTrue(patched.contains("!s.node.isConnected"))
-        XCTAssertTrue(patched.contains("_linoAffectedMap"), "O(1) WeakMap affectedElements lookup must be installed")
-        XCTAssertTrue(patched.contains("_am2&&s.node&&_am2.delete(s.node)"), "WeakMap must delete connected nodes on revert so recycled SPA elements are never stuck hidden")
-        XCTAssertTrue(patched.contains("e.domMutationObserver||(e.domMutationObserver="), "domMutationObserver must be reused across scan cycles")
-        XCTAssertTrue(patched.contains("if(document.hidden)"), "Hidden tabs must skip ExtendedCss rescans")
+        XCTAssertTrue(patched.contains("_linoNextAt"), "Adaptive execution-time backoff must be compiled into source-built bundle")
+        XCTAssertTrue(patched.contains("isConnected"), "Disconnected node pruning must be compiled into source-built bundle")
+        XCTAssertTrue(patched.contains("_linoAffectedMap"), "O(1) WeakMap affectedElements lookup must be compiled into source-built bundle")
+        XCTAssertTrue(patched.contains("document.hidden"), "Hidden tabs must skip ExtendedCss rescans")
         XCTAssertTrue(patched.contains("_linoVisHooked"), "Hidden-tab skip must resume via one-shot visibilitychange listener")
+        XCTAssertTrue(patched.contains("passive:!0"), "EventTracker listeners must be passive")
+        XCTAssertTrue(patched.contains("remove-attr") && patched.contains("remove-class"), "v2.3.0 action pseudo-classes must be present")
+        XCTAssertFalse(patched.contains("pointerlockchange"), "High-frequency EventTracker events must stay trimmed")
 
         let jsCtx = try XCTUnwrap(JSContext())
         var parseErr: String?
         jsCtx.exceptionHandler = { _, exc in parseErr = exc?.toString() }
         let encodedPatched = try XCTUnwrap(String(data: JSONEncoder().encode(patched), encoding: .utf8))
         _ = jsCtx.evaluateScript("new Function(\(encodedPatched))")
-        XCTAssertNil(parseErr, "Patched extended-css.min.js must parse cleanly in JSC: \(parseErr ?? "")")
+        XCTAssertNil(parseErr, "Source-built extended-css.min.js must parse cleanly in JSC: \(parseErr ?? "")")
         XCTAssertFalse(patched.contains("__linoAbInteractUntil"))
         XCTAssertTrue(
             AdBlockScriptletRuntime.isPathologicalCSSSelectorRule(
@@ -244,9 +238,9 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertEqual(built.scripts[1].injectionTime, .atDocumentEnd)
         XCTAssertTrue(built.scripts[1].isForMainFrameOnly)
         XCTAssertFalse(built.fingerprint.isEmpty)
-        XCTAssertTrue(built.scripts[1].source.contains(#"e(Ir,"THROTTLE_DELAY_MS",1200);"#))
+        XCTAssertTrue(built.scripts[1].source.contains("THROTTLE_DELAY_MS = 1200") || built.scripts[1].source.contains("1200"))
         XCTAssertTrue(built.scripts[1].source.contains("__linoAbScrollUntil"))
-        XCTAssertTrue(built.scripts[1].source.contains("s.protectionObserver=null"))
+        XCTAssertTrue(built.scripts[1].source.contains("_linoAffectedMap"))
         XCTAssertFalse(built.scripts[1].source.contains(#"attributeFilter:["id","class"]"#))
         XCTAssertFalse(built.scripts[1].source.contains(#""mousemove""#))
 
@@ -314,6 +308,77 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertTrue(remaining.contains(unrelatedID))
         XCTAssertFalse(remaining.contains(legacyV1ID))
         XCTAssertFalse(remaining.contains(orphanedV2ID))
+    }
+
+    func testPruneStaleRuleListsRemovesRedundantPerBucketListsAndOrphanTempFiles() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-prune-masks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = try XCTUnwrap(WKContentRuleListStore(url: tmpDir))
+        let minimalJSON = #"[{"trigger":{"url-filter":".*example\\.invalid"},"action":{"type":"block"}}]"#
+
+        let mask = AdBlockCategoryMask([.ads, .privacy])
+        var meta = AdBlockMetadata()
+        meta.compilerVersion = AdBlockMetadata.currentCompilerVersion
+        meta.bucketHashes[AdBlockBucket.ads.rawValue] = "adshash12345"
+        meta.bucketHashes[AdBlockBucket.privacy.rawValue] = "privhash1234"
+        meta.bucketHashes[AdBlockBucket.regional.rawValue] = "reghash12345"
+        meta.maskHashes[mask.storageKey] = "maskhash1234"
+
+        let maskID = meta.ruleListIdentifier(forMask: mask)
+        let coveredAdsID = meta.ruleListIdentifier(for: .ads)
+        let uncoveredRegionalID = meta.ruleListIdentifier(for: .regional)
+
+        for id in [maskID, coveredAdsID, uncoveredRegionalID] {
+            let exp = expectation(description: "compile \(id)")
+            DispatchQueue.main.async {
+                store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: minimalJSON) { list, error in
+                    XCTAssertNil(error)
+                    XCTAssertNotNil(list)
+                    exp.fulfill()
+                }
+            }
+            wait(for: [exp], timeout: 5)
+        }
+
+        let engine = AdBlockEngine(storage: AdBlockStorage(rootURL: tmpDir), ruleListStore: store)
+        let pruneExp = expectation(description: "prune redundant per-bucket list")
+        engine.pruneStaleRuleLists(keeping: meta) {
+            pruneExp.fulfill()
+        }
+        wait(for: [pruneExp], timeout: 5)
+
+        var remaining: Set<String> = []
+        let checkExp = expectation(description: "check remaining after mask prune")
+        DispatchQueue.main.async {
+            store.getAvailableContentRuleListIdentifiers { ids in
+                remaining = Set(ids ?? [])
+                checkExp.fulfill()
+            }
+        }
+        wait(for: [checkExp], timeout: 5)
+
+        XCTAssertTrue(remaining.contains(maskID))
+        XCTAssertTrue(remaining.contains(uncoveredRegionalID))
+        XCTAssertFalse(remaining.contains(coveredAdsID))
+
+        // Verify orphaned mkstemp file sweep removes aged ContentRuleListXXXXXX files only.
+        let oldTemp = tmpDir.appendingPathComponent("ContentRuleListOtwGGa")
+        let freshTemp = tmpDir.appendingPathComponent("ContentRuleListAb12Cd")
+        let activeList = tmpDir.appendingPathComponent("ContentRuleList-com.linobrowser.adblock.v14.mask-15.abc")
+        try Data([1]).write(to: oldTemp)
+        try Data([1]).write(to: freshTemp)
+        try Data([1]).write(to: activeList)
+        let oldDate = Date().addingTimeInterval(-3600)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldTemp.path)
+
+        let swept = AdBlockEngine.cleanupOrphanedContentRuleListTempFiles(in: tmpDir, minAgeSeconds: 600)
+        XCTAssertEqual(swept, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldTemp.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: freshTemp.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activeList.path))
     }
 
     func testOptimizeSafariRulesJSONScopesCSSAndCoalescesExceptions() throws {

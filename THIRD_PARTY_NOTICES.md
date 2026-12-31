@@ -2,7 +2,7 @@
 
 Lino Browser is licensed under [GPL-3.0](LICENSE). This repository redistributes and/or depends on third-party software that remains subject to its own licenses. This file lists the projects Lino uses so attribution stays complete.
 
-Unless noted otherwise, versions are what currently ships: SwiftPM versions as resolved in `Package.resolved` (constraint in `project.yml`), Rust crates as locked in `rust/lino-cable/Cargo.lock`, and others as pinned in build scripts or bundled resource headers / manifests. Last checked: 2026-12-27.
+Unless noted otherwise, versions are what currently ships: SwiftPM versions as resolved in `Package.resolved` (constraint in `project.yml`), Rust crates as locked in `rust/lino-cable/Cargo.lock`, and others as pinned in build scripts or bundled resource headers / manifests. Last checked: 2026-12-31.
 
 ---
 
@@ -43,7 +43,7 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 ### AdGuard SafariConverterLib
 
 - Project: [AdguardTeam/SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib)
-- Version: `4.3.3` (constraint `from: 4.3.2`)
+- Version: `4.3.4` (constraint `from: 4.3.2`)
 - Products used: `ContentBlockerConverter` (linked), `FilterEngine` (imported by the AdBlock engine)
 - Use: compile AdGuard/EasyList-compatible rules into WebKit content-blocker / advanced blocking payloads
 - License: GPL-3.0
@@ -107,10 +107,19 @@ The full dependency graph (258 crates locked in `rust/lino-cable/Cargo.lock`) us
 ### DuckDuckGo Autofill
 
 - Project: [duckduckgo/duckduckgo-autofill](https://github.com/duckduckgo/duckduckgo-autofill)
-- Version / tag: `19.3.0`
+- Version / tag: `19.4.0` (built from source with `scripts/patches/duckduckgo-autofill-19.4.0.patch`)
 - Local path: `lino/Resources/WebScripts/duckduckgo-autofill.js`
 - Build script: `scripts/update-autofill-engine.sh`
 - Use: password / autofill WebKit user script
+- License: Apache-2.0
+
+### DuckDuckGo Content Scope Scripts
+
+- Project: [duckduckgo/content-scope-scripts](https://github.com/duckduckgo/content-scope-scripts)
+- Version / tag: `26.3.0` (fingerprinting-hardware, fingerprinting-canvas, fingerprinting-audio, fingerprinting-battery, fingerprinting-temporary-storage modules; built from source with `scripts/patches/ddg-content-scope-scripts-26.3.0.patch`)
+- Local path: `lino/Resources/WebScripts/ddg-content-scope-fingerprint.js`
+- Build script: `scripts/update-privacy-scripts.sh` (entry: `scripts/privacy/lino-ddg-fingerprint-entry.js`)
+- Use: anti-fingerprinting WebKit user script
 - License: Apache-2.0
 
 ### mark.js
@@ -124,7 +133,7 @@ The full dependency graph (258 crates locked in `rust/lino-cable/Cargo.lock`) us
 
 ### AdGuard Scriptlets
 
-- Package: [`@adguard/scriptlets`](https://github.com/AdguardTeam/Scriptlets) `2.3.1`
+- Package: [`@adguard/scriptlets`](https://github.com/AdguardTeam/Scriptlets) `3.0.2`
 - Local path: `lino/Resources/AdBlock/scriptlets.corelibs.json.gz`
 - Update script: `scripts/update-adblock-baseline.py`
 - Use: AdGuard scriptlet payloads for advanced cosmetic / anti-adblock rules
@@ -132,10 +141,10 @@ The full dependency graph (258 crates locked in `rust/lino-cable/Cargo.lock`) us
 
 ### AdGuard ExtendedCss
 
-- Package: [`@adguard/extended-css`](https://github.com/AdguardTeam/ExtendedCss) `2.1.1`
+- Package: [`@adguard/extended-css`](https://github.com/AdguardTeam/ExtendedCss) `2.3.0` (built from TypeScript source with `scripts/patches/adguard-extended-css-2.3.0.patch`)
 - Local path: `lino/Resources/AdBlock/extended-css.min.js`
-- Update script: `scripts/update-adblock-baseline.py`
-- Use: extended CSS selectors for cosmetic filtering
+- Build script: `scripts/update-extended-css.sh`
+- Use: extended CSS selectors for cosmetic filtering (`:contains`, `:upward`, `:remove-attr`, `:remove-class`, etc.)
 - License: GPL-3.0 (per the bundled file header)
 
 ---

@@ -21,7 +21,10 @@ final class SplitViewStore: ObservableObject {
     private let fileURL: URL?
     private let persistsToDisk: Bool
     private let fileManager = FileManager.default
-    @Published private(set) var groupsBySpace: [String: [SplitViewGroup]] = [:]
+    // Intentionally non-@Published: live divider drags update branch ratios at 60–120 Hz and
+    // structural listeners already observe `$revision` (bumped inside `commit`), avoiding per-frame
+    // SwiftUI broadcasts during drag.
+    private(set) var groupsBySpace: [String: [SplitViewGroup]] = [:]
     @Published private(set) var revision: UInt64 = 0
 
     static func ephemeral() -> SplitViewStore {

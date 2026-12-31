@@ -1,0 +1,87 @@
+diff --git a/injected/src/features/fingerprinting-canvas.js b/injected/src/features/fingerprinting-canvas.js
+index ce07931..3c6cf69 100644
+--- a/injected/src/features/fingerprinting-canvas.js
++++ b/injected/src/features/fingerprinting-canvas.js
+@@ -17,13 +17,46 @@ export default class FingerprintingCanvas extends ContentFeature {
+         const unsafeCanvases = new WeakSet();
+         const canvasContexts = new WeakMap();
+         const canvasCache = new WeakMap();
++        const cachedCanvasOrder = [];
++        const MAX_CACHED_CANVASES = 4;
++        const MAX_CANVAS_AREA = 262144;
+ 
+         /**
+-         * Clear cache as canvas has changed
++         * Clear cache as canvas has changed and immediately release GPU backing surface.
+          * @param {OffscreenCanvas | HTMLCanvasElement} canvas
+          */
+         function clearCache(canvas) {
++            const cached = canvasCache.get(canvas);
++            if (cached?.offScreenCanvas) {
++                try {
++                    cached.offScreenCanvas.width = 0;
++                    cached.offScreenCanvas.height = 0;
++                } catch {}
++            }
+             canvasCache.delete(canvas);
++            const idx = cachedCanvasOrder.indexOf(canvas);
++            if (idx !== -1) cachedCanvasOrder.splice(idx, 1);
++        }
++
++        function clearAllCanvasCaches() {
++            while (cachedCanvasOrder.length > 0) {
++                clearCache(cachedCanvasOrder[0]);
++            }
++        }
++
++        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
++            document.addEventListener('visibilitychange', () => {
++                if (document.hidden) clearAllCanvasCaches();
++            });
++        }
++        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
++            window.addEventListener('pagehide', clearAllCanvasCaches);
++        }
++
++        function isEligibleCanvasSize(canvas) {
++            const w = canvas?.width || 0;
++            const h = canvas?.height || 0;
++            return w >= 3 && h >= 3 && w * h <= MAX_CANVAS_AREA;
+         }
+ 
+         /**
+@@ -135,7 +168,7 @@ export default class FingerprintingCanvas extends ContentFeature {
+         const getImageDataProxy = new DDGProxy(this, CanvasRenderingContext2D.prototype, 'getImageData', {
+             apply(target, thisArg, args) {
+                 // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                if (!unsafeCanvases.has(thisArg.canvas)) {
++                if (!unsafeCanvases.has(thisArg.canvas) || !isEligibleCanvasSize(thisArg.canvas)) {
+                     return DDGReflect.apply(target, thisArg, args);
+                 }
+                 // Anything we do here should be caught and ignored silently
+@@ -163,9 +196,13 @@ export default class FingerprintingCanvas extends ContentFeature {
+             if (canvasCache.has(canvas)) {
+                 result = canvasCache.get(canvas);
+             } else {
++                while (cachedCanvasOrder.length >= MAX_CACHED_CANVASES) {
++                    clearCache(cachedCanvasOrder[0]);
++                }
+                 const ctx = canvasContexts.get(canvas);
+                 result = computeOffScreenCanvas(canvas, domainKey, sessionKey, getImageDataProxy, ctx);
+                 canvasCache.set(canvas, result);
++                cachedCanvasOrder.push(canvas);
+             }
+             return result;
+         }
+@@ -174,9 +211,9 @@ export default class FingerprintingCanvas extends ContentFeature {
+         for (const methodName of canvasMethods) {
+             const proxy = new DDGProxy(this, HTMLCanvasElement.prototype, methodName, {
+                 apply(target, thisArg, args) {
+-                    // Short circuit for low risk canvas calls
++                    // Short circuit for low risk or large app canvases
+                     // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    if (!unsafeCanvases.has(thisArg)) {
++                    if (!unsafeCanvases.has(thisArg) || !isEligibleCanvasSize(thisArg)) {
+                         return DDGReflect.apply(target, thisArg, args);
+                     }
+                     try {

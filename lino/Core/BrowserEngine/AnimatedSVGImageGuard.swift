@@ -36,7 +36,9 @@ final class AnimatedSVGImageGuard {
     private var inFlight: [String: Task<String?, Never>] = [:]
     private var hostToAnimatedURLs: [String: [String]] = [:]
     private var hostOrder: [String] = []
-    private var scopedSessions: [Int: URLSession] = [:]
+    private var monitoredHosts: Set<String> = []
+    private var monitoredHostOrder: [String] = []
+    private var scopedSessions: [String: URLSession] = [:]
 
     private let defaultSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -112,6 +114,60 @@ final class AnimatedSVGImageGuard {
         }
         return total
     }
+
+    /// Returns `true` if `host` is known to serve SVG `<img>` resources (or Discourse animated
+    /// avatars) and should attach `_WKResourceLoadDelegate` during navigation/scrolling.
+    func shouldMonitorHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased(), !host.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return monitoredHosts.contains(host) || (hostToAnimatedURLs[host]?.isEmpty == false)
+    }
+
+    /// Marks `host` for `_WKResourceLoadDelegate` monitoring across subsequent navigations/scrolls.
+    func markHostForMonitoring(_ host: String?) {
+        guard let host = host?.lowercased(), !host.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if monitoredHosts.insert(host).inserted {
+            monitoredHostOrder.append(host)
+            while monitoredHostOrder.count > Self.maxCachedHosts {
+                let evicted = monitoredHostOrder.removeFirst()
+                monitoredHosts.remove(evicted)
+            }
+        }
+    }
+
+    /// Lightweight one-shot `didFinish` probe (runs once per unmonitored page instead of paying
+    /// per-subresource `_WKResourceLoadDelegate` IPC on 100% of websites). Detects Discourse forums
+    /// and pages with `.svg` / avatar `<img>` candidates so `_WKResourceLoadDelegate` attaches only
+    /// on hosts that can serve animated `image/svg+xml` images.
+    static let pageProbeScript = """
+    (function(){
+      try {
+        var isDiscourse = !!document.querySelector('meta[name="generator" i][content*="Discourse" i]');
+        var imgs = document.images;
+        var limit = Math.min(imgs ? imgs.length : 0, 64);
+        var urls = [];
+        var seen = new Set();
+        var hasSvgHint = isDiscourse;
+        for (var i = 0; i < limit; i++) {
+          var src = imgs[i].currentSrc || imgs[i].src || '';
+          if (!src || (src.indexOf('http://') !== 0 && src.indexOf('https://') !== 0)) continue;
+          var low = src.toLowerCase();
+          var isHint = low.indexOf('.svg') !== -1 || low.indexOf('/user_avatar/') !== -1 || low.indexOf('avatar') !== -1;
+          if (isHint) hasSvgHint = true;
+          if ((isDiscourse || isHint) && !seen.has(src)) {
+            seen.add(src);
+            urls.push(src);
+            if (urls.length >= 24) break;
+          }
+        }
+        if (!hasSvgHint) return null;
+        return { monitor: true, urls: urls };
+      } catch (_) { return null; }
+    })();
+    """
 
     /// Returns any already-rasterized static PNG data URLs previously discovered on `host`.
     /// O(1) dictionary lookup — empty on 99.9% of sites.
@@ -193,8 +249,13 @@ final class AnimatedSVGImageGuard {
 
     private func makeSession(socks5Port: Int?) -> URLSession {
         guard let socks5Port else { return defaultSession }
+        let excludedDomains = SingBoxConfigBuilder.webKitExcludedDomains(
+            bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+            bypassRules: SettingsStore.shared.proxyBypassRules
+        )
+        let sessionKey = "\(socks5Port)|\(excludedDomains.joined(separator: ","))"
         lock.lock()
-        if let existing = scopedSessions[socks5Port] {
+        if let existing = scopedSessions[sessionKey] {
             lock.unlock()
             return existing
         }
@@ -209,17 +270,27 @@ final class AnimatedSVGImageGuard {
         config.httpMaximumConnectionsPerHost = 4
         if let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: socks5Port)) {
             let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-            config.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
+            var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
+            proxy.excludedDomains = excludedDomains
+            config.proxyConfigurations = [proxy]
         }
         let created = URLSession(configuration: config)
+        var evictedSessions: [URLSession] = []
         lock.lock()
-        if let existing = scopedSessions[socks5Port] {
+        if let existing = scopedSessions[sessionKey] {
             lock.unlock()
             created.finishTasksAndInvalidate()
             return existing
         }
-        scopedSessions[socks5Port] = created
+        if scopedSessions.count >= 8 {
+            evictedSessions = Array(scopedSessions.values)
+            scopedSessions.removeAll(keepingCapacity: true)
+        }
+        scopedSessions[sessionKey] = created
         lock.unlock()
+        for stale in evictedSessions {
+            stale.finishTasksAndInvalidate()
+        }
         return created
     }
 
@@ -231,6 +302,8 @@ final class AnimatedSVGImageGuard {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
+                  let mime = response.mimeType,
+                  mime.caseInsensitiveCompare("image/svg+xml") == .orderedSame,
                   !data.isEmpty,
                   data.count <= Self.maxSVGBytes
             else {
@@ -293,12 +366,17 @@ final class AnimatedSVGImageGuard {
         }
     }
 
+    const MAX_SVG_MAP = 256;
     const keys = Object.keys(replacements);
     if (keys.length === 0) return 0;
     for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
         const v = replacements[k];
         if (typeof k === 'string' && typeof v === 'string' && v.startsWith('data:image/')) {
+            if (!map.has(k) && map.size >= MAX_SVG_MAP) {
+                const oldest = map.keys().next().value;
+                if (oldest !== undefined) map.delete(oldest);
+            }
             map.set(k, v);
         }
     }
@@ -335,10 +413,14 @@ final class AnimatedSVGImageGuard {
     if (!window.__linoStaticSvgObserver && document.documentElement) {
         const pending = new Set();
         let flushTimer = null;
-        function flushPending() {
+        let idleHandle = 0;
+        function runFlush() {
             flushTimer = null;
-            pending.forEach((node) => {
-                if (!node || !node.isConnected) return;
+            idleHandle = 0;
+            let processed = 0;
+            for (const node of pending) {
+                pending.delete(node);
+                if (!node || !node.isConnected) continue;
                 if (node.tagName === 'IMG') {
                     replaceImg(node);
                 } else if (node.getElementsByTagName) {
@@ -347,8 +429,18 @@ final class AnimatedSVGImageGuard {
                         replaceImg(nested[i]);
                     }
                 }
-            });
-            pending.clear();
+                processed++;
+                if (processed >= 80) break;
+            }
+            if (pending.size > 0) scheduleFlush();
+        }
+        function scheduleFlush() {
+            if (flushTimer !== null || idleHandle !== 0) return;
+            if (typeof window.requestIdleCallback === 'function') {
+                idleHandle = window.requestIdleCallback(runFlush, { timeout: 120 });
+            } else {
+                flushTimer = setTimeout(runFlush, 80);
+            }
         }
         const observer = new MutationObserver((mutations) => {
             for (let i = 0; i < mutations.length; i++) {
@@ -360,12 +452,12 @@ final class AnimatedSVGImageGuard {
                 } else if (m.addedNodes && m.addedNodes.length > 0) {
                     for (let j = 0; j < m.addedNodes.length; j++) {
                         const n = m.addedNodes[j];
-                        if (n && n.nodeType === 1) pending.add(n);
+                        if (n && n.nodeType === 1 && pending.size < 256) pending.add(n);
                     }
                 }
             }
-            if (pending.size > 0 && flushTimer === null) {
-                flushTimer = setTimeout(flushPending, 50);
+            if (pending.size > 0) {
+                scheduleFlush();
             }
         });
         observer.observe(document.documentElement, {

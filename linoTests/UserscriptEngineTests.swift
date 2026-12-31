@@ -198,16 +198,30 @@ struct UserscriptEngineTests {
         #expect(directCfg?.connectionProxyDictionary?.isEmpty == true)
         #expect(directCfg?.httpShouldSetCookies == false)
 
-        // Proxy-bound Space with running SingBox port wires ProxyConfiguration.
+        // Proxy-bound Space with running SingBox port wires ProxyConfiguration and accepts excludedDomains.
         let customNodeBinding = SpaceProxyBinding.customNode(UUID())
         let proxiedCfg = try? UserscriptXHRService.makeSessionConfiguration(
             proxyBinding: customNodeBinding,
             localProxyPort: 17890,
             timeoutSeconds: 15,
-            anonymous: false
+            anonymous: false,
+            excludedDomains: ["localhost", "*.local"]
         ).get()
         #expect(proxiedCfg != nil)
         #expect(proxiedCfg?.proxyConfigurations.count == 1)
+
+        // Direct bypassSystemProxy without running SingBox port must fail closed (never leak through TUN/system proxy).
+        let directBypassFailClosed = UserscriptXHRService.makeSessionConfiguration(
+            proxyBinding: .direct(bypassSystemProxy: true),
+            localProxyPort: nil,
+            timeoutSeconds: 15,
+            anonymous: false
+        )
+        if case .failure(.proxyUnavailable) = directBypassFailClosed {
+            // Expected fail-closed behavior
+        } else {
+            Issue.record("Expected direct bypassSystemProxy without local port to fail closed")
+        }
 
         // Proxy-bound Space without running port fails closed (never silently falls back to direct).
         let failClosed = UserscriptXHRService.makeSessionConfiguration(

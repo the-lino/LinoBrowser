@@ -20,6 +20,9 @@ final class FaviconService: ObservableObject {
 
     private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
     private static let maxIconBytes = 2 * 1024 * 1024
+    private static let staleRefreshCooldown: TimeInterval = 30 * 60
+    private static let maxDiskFaviconFiles = 1500
+    private static let targetDiskFaviconFilesAfterPrune = 1200
 
     private let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -48,6 +51,7 @@ final class FaviconService: ObservableObject {
     private var scopedSessions: [String: URLSession] = [:]
     private var savedFaviconFilenames: Set<String>?
     private var savedFaviconModifiedAt: [String: Date] = [:]
+    private var staleRefreshRetryAfter: [String: Date] = [:]
     private var isLoadingSavedFilenames = false
 
     func getFavicon(for searchURL: String) -> NSImage? {
@@ -187,7 +191,12 @@ final class FaviconService: ObservableObject {
         let key = fileURL.path
         stateLock.lock()
         let cachedModified = savedFaviconModifiedAt[key]
+        let retryAfter = staleRefreshRetryAfter[key]
         stateLock.unlock()
+
+        if let retryAfter, now < retryAfter {
+            return false
+        }
 
         if let cachedModified {
             // Re-check disk only once the cached timestamp crosses the 24h TTL so hot-path
@@ -209,6 +218,16 @@ final class FaviconService: ObservableObject {
         savedFaviconModifiedAt[key] = modified
         stateLock.unlock()
         return now.timeIntervalSince(modified) > Self.diskCacheMaxAge
+    }
+
+    private func recordFailedRefreshCooldown(for fileURL: URL, now: Date = Date()) {
+        let key = fileURL.path
+        stateLock.lock()
+        if staleRefreshRetryAfter.count >= 512 {
+            staleRefreshRetryAfter.removeAll(keepingCapacity: true)
+        }
+        staleRefreshRetryAfter[key] = now.addingTimeInterval(Self.staleRefreshCooldown)
+        stateLock.unlock()
     }
 
     private func canonicalURL(for domain: String) -> URL? {
@@ -282,7 +301,13 @@ final class FaviconService: ObservableObject {
         if !isPrivate, socks5Port == nil {
             return (session, false)
         }
-        let key = "\(isPrivate)|\(socks5Port ?? 0)"
+        let excludedDomains: [String] = socks5Port != nil
+            ? SingBoxConfigBuilder.webKitExcludedDomains(
+                bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+                bypassRules: SettingsStore.shared.proxyBypassRules
+            )
+            : []
+        let key = "\(isPrivate)|\(socks5Port ?? 0)|\(excludedDomains.joined(separator: ","))"
         stateLock.lock()
         if let existing = scopedSessions[key] {
             stateLock.unlock()
@@ -296,17 +321,27 @@ final class FaviconService: ObservableObject {
         config.httpMaximumConnectionsPerHost = 4
         if let socks5Port, let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: socks5Port)) {
             let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-            config.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
+            var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
+            proxy.excludedDomains = excludedDomains
+            config.proxyConfigurations = [proxy]
         }
         let created = URLSession(configuration: config)
+        var evictedSessions: [URLSession] = []
         stateLock.lock()
         if let existing = scopedSessions[key] {
             stateLock.unlock()
             created.finishTasksAndInvalidate()
             return (existing, false)
         }
+        if scopedSessions.count >= 8 {
+            evictedSessions = Array(scopedSessions.values)
+            scopedSessions.removeAll(keepingCapacity: true)
+        }
         scopedSessions[key] = created
         stateLock.unlock()
+        for stale in evictedSessions {
+            stale.finishTasksAndInvalidate()
+        }
         return (created, false)
     }
 
@@ -371,7 +406,10 @@ final class FaviconService: ObservableObject {
         stateLock.unlock()
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            var names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            if names.count > Self.maxDiskFaviconFiles {
+                names = Self.pruneExcessDiskFavicons(names: names, in: dir)
+            }
             let set = Set(names)
             guard let self else { return }
             self.stateLock.lock()
@@ -383,6 +421,24 @@ final class FaviconService: ObservableObject {
             self.isLoadingSavedFilenames = false
             self.stateLock.unlock()
         }
+    }
+
+    private static func pruneExcessDiskFavicons(names: [String], in directory: URL) -> [String] {
+        let fm = FileManager.default
+        let entries: [(name: String, mtime: Date)] = names.map { name in
+            let url = directory.appendingPathComponent(name)
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return (name, mtime)
+        }
+        let sorted = entries.sorted { $0.mtime < $1.mtime }
+        let removeCount = max(0, sorted.count - targetDiskFaviconFilesAfterPrune)
+        var removed = Set<String>()
+        removed.reserveCapacity(removeCount)
+        for item in sorted.prefix(removeCount) {
+            try? fm.removeItem(at: directory.appendingPathComponent(item.name))
+            removed.insert(item.name)
+        }
+        return names.filter { !removed.contains($0) }
     }
 
     /// Disk-cache check backed by an asynchronously populated filename set, with a single-file fallback before warm-up completes.
@@ -425,14 +481,24 @@ final class FaviconService: ObservableObject {
             savedFaviconFilenames?.insert(filename)
         }
         if let path = fileURL?.path {
+            if savedFaviconModifiedAt.count >= 1024 {
+                savedFaviconModifiedAt.removeAll(keepingCapacity: true)
+            }
             savedFaviconModifiedAt[path] = modifiedAt
+            staleRefreshRetryAfter.removeValue(forKey: path)
         }
         stateLock.unlock()
     }
 
     private func storePayload(_ payload: FetchedPayload?, for key: String) {
         guard let payload else { return }
-        cache.setObject(payload.image, forKey: key as NSString)
+        let pixelCost: Int
+        if let rep = payload.image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            pixelCost = rep.pixelsWide * rep.pixelsHigh * 4
+        } else {
+            pixelCost = max(4096, Int(payload.image.size.width * payload.image.size.height * 4))
+        }
+        cache.setObject(payload.image, forKey: key as NSString, cost: max(4096, pixelCost))
         stateLock.lock()
         if sourceURLCache.count >= 512 {
             sourceURLCache.removeAll(keepingCapacity: false)
@@ -448,6 +514,7 @@ final class FaviconService: ObservableObject {
         colorCache.removeAll(keepingCapacity: false)
         sourceURLCache.removeAll(keepingCapacity: false)
         savedFaviconModifiedAt.removeAll(keepingCapacity: false)
+        staleRefreshRetryAfter.removeAll(keepingCapacity: false)
         stateLock.unlock()
     }
 
@@ -726,6 +793,9 @@ final class FaviconService: ObservableObject {
         )
         Task(priority: .utility) {
             guard let payload = await task.value else {
+                if !isPrivate {
+                    self.recordFailedRefreshCooldown(for: saveURL)
+                }
                 await MainActor.run { completion(nil, false) }
                 return
             }

@@ -586,6 +586,27 @@ final class BrowserContentPaneViewController: NSViewController {
         // avoiding tearing down and rebuilding NSHostingView graphs on every window launch.
     }
 
+    func teardownOnWindowClose() {
+        cancellables.removeAll()
+        if let monitor = mouseEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseEventMonitor = nil
+        }
+        hostWindow = nil
+        homeVisibility.isVisible = false
+        homeHostingView?.rootView = AnyView(EmptyView())
+        homeHostingView?.layoutSubtreeIfNeeded()
+        homeHostingView?.removeFromSuperview()
+        for slot in paneSlots {
+            slot.teardownOnWindowClose()
+        }
+        paneSlots.removeAll()
+        for divider in dividerViews {
+            divider.removeFromSuperview()
+        }
+        dividerViews.removeAll()
+    }
+
     func contentCardsContainerFrameInSelf() -> CGRect {
         computeFullCardFrame(in: view.bounds)
     }
@@ -668,6 +689,9 @@ final class BrowserContentPaneViewController: NSViewController {
             hostWindow: hostWindow,
             cornerRadius: currentCornerRadius
         )
+        if let currentCornerTint {
+            slot.applyCornerTint(currentCornerTint)
+        }
         slot.onTransientOverlayVisibilityDidChange = { [weak self] in
             self?.onTransientOverlayVisibilityDidChange?()
         }
@@ -1025,6 +1049,15 @@ final class BrowserContentPaneViewController: NSViewController {
         let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         for slot in activeSlots {
             slot.applyAppearanceColors(isDark: isDark)
+        }
+    }
+
+    private var currentCornerTint: NSColor?
+
+    func applyCornerTint(_ tint: NSColor) {
+        currentCornerTint = tint
+        for slot in activeSlots {
+            slot.applyCornerTint(tint)
         }
     }
 

@@ -18,7 +18,7 @@ final class AdBlockScriptletRuntime {
 
     private let lock = NSLock()
     private var scriptletsByName: [String: String]?
-    private var scriptletsVersion: String = "2.3.1"
+    private var scriptletsVersion: String = "3.0.2"
     private var cachedExtendedCSSSource: String?
     private static let simpleUpwardRegex = try! NSRegularExpression(pattern: #":upward\(([1-9]\d*)\)\s*$"#)
 
@@ -74,7 +74,7 @@ final class AdBlockScriptletRuntime {
             return nil
         }
 
-        let source = Self.applyExtendedCSSPerformancePatches(to: rawSource)
+        let source = rawSource
 
         lock.lock()
         cachedExtendedCSSSource = source
@@ -88,6 +88,10 @@ final class AdBlockScriptletRuntime {
     /// and hoists `toRegExp` compilation out of `trusted-replace-outbound-text`'s per-call hot path.
     static func applyScriptletPerformancePatches(to rawScriptlet: String) -> String {
         var patched = rawScriptlet
+        patched = patched.replacingOccurrences(
+            of: #"((function(){disconnect();try{t()}finally{connect()}}),20)"#,
+            with: #"((function(){var _s=window.__linoAbScrollUntil||0;if(_s&&performance.now()<_s)return;disconnect();try{t()}finally{connect()}}),600)"#
+        )
         patched = patched.replacingOccurrences(
             of: #"((function(){disconnect(),t(),connect()}),20)"#,
             with: #"((function(){var _s=window.__linoAbScrollUntil||0;if(_s&&performance.now()<_s)return;disconnect(),t(),connect()}),600)"#
@@ -139,76 +143,11 @@ final class AdBlockScriptletRuntime {
         return false
     }
 
-    /// Reduces main-thread overhead of `extended-css.min.js` on complex React/SPA timelines (e.g. X, Reddit, YouTube, Bilibili, Weibo):
-    /// 1. **Critical:** reuse a single `EventTracker` across MutationObserver callbacks (listener leak).
-    /// 2. Raises scan throttle, defers scans while scrolling/wheeling, and applies adaptive execution-time backoff on large DOMs.
-    /// 3. Dedupes `affectedElements.rules` pushes, prunes disconnected nodes in O(1) via `Set`, and disables per-node style MutationObservers (`jr`).
-    /// 4. Stops observing `id`/`class` attribute mutations; trims high-frequency EventTracker listeners.
+    /// `extended-css.min.js` is built directly from patched `@adguard/extended-css` v2.3.0 TypeScript source
+    /// via `scripts/update-extended-css.sh` + `scripts/patches/adguard-extended-css-2.3.0.patch` (no brittle
+    /// runtime string-patching of minified identifiers).
     static func applyExtendedCSSPerformancePatches(to rawSource: String) -> String {
-        var patched = rawSource
-        // Upstream leak: every mutation does `const r=new Mr; ... e.eventTracker=r` and never stops the previous
-        // tracker. Reuse one instance and disconnect the MutationObserver once a scan is scheduled so
-        // continuous infinite-scroll DOM churn stops firing MutationObserver until the scan finishes.
-        patched = patched.replacingOccurrences(
-            of: #"const r=new Mr;r.isIgnoredEventType()&&function(e){return!e.some((e=>"attributes"!==e.type))}(t)||(e.eventTracker=r,e.scheduler.run())"#,
-            with: #"if(!e.eventTracker)e.eventTracker=new Mr;e.eventTracker.isIgnoredEventType()&&function(e){return!e.some((e=>"attributes"!==e.type))}(t)||(Dr(e),e.scheduler.run())"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"e(Ir,"THROTTLE_DELAY_MS",150);"#,
-            with: #"e(Ir,"THROTTLE_DELAY_MS",1200);"#
-        )
-        // Defer full-DOM rescans while scrolling or hidden (resuming via one-shot visibilitychange so
-        // domMutationObserver disconnected by Dr(e) always re-attaches when a background tab becomes visible),
-        // yield to idle time, and apply adaptive backoff when a scan exceeds 12ms.
-        patched = patched.replacingOccurrences(
-            of: #"executeCallback(){this.lastRunTime=performance.now(),Ar(this.timerId)&&(clearTimeout(this.timerId),delete this.timerId),this.callback()}"#,
-            with: #"executeCallback(){var _self=this,_deferHidden=function(){Ar(_self.timerId)&&(clearTimeout(_self.timerId),delete _self.timerId);if(!_self._linoVisHooked){_self._linoVisHooked=!0;var _onVis=function(){if(!document.hidden){document.removeEventListener("visibilitychange",_onVis);_self._linoVisHooked=!1;_self.executeCallback()}};document.addEventListener("visibilitychange",_onVis)}};if(document.hidden){_deferHidden();return}var _now=performance.now(),_s=window.__linoAbScrollUntil||0,_cool=_self._linoNextAt||0,_wait=Math.max(_s,_cool);if(_wait&&_now<_wait){_self.timerId=window.setTimeout(_self.executeCallback,Math.max(120,_wait-_now));return}_self.lastRunTime=_now,Ar(_self.timerId)&&(clearTimeout(_self.timerId),delete _self.timerId);var _run=function(){if(document.hidden){_deferHidden();return}var _t0=performance.now();_self.callback();var _dt=performance.now()-_t0;if(_dt>12){_self._linoNextAt=performance.now()+Math.min(30000,Math.round(_dt*120))}};if(typeof window.requestIdleCallback==="function"){window.requestIdleCallback(function(_d){var _n2=performance.now(),_s2=window.__linoAbScrollUntil||0;if((_s2&&_n2<_s2)||(_d&&!_d.didTimeout&&_d.timeRemaining()<8)){_self.timerId=window.setTimeout(_self.executeCallback,Math.max(250,_s2-_n2));return}_run()},{timeout:6000})}else{_run()}}"#
-        )
-        // Replace O(N*M) `affectedElements.find(...)` with an O(1) WeakMap index and avoid `push.apply` stack overflow on huge matches.
-        patched = patched.replacingOccurrences(
-            of: #"if(n.forEach((r=>{let s=(o=e.affectedElements,n=r,o.find((e=>e.node===n)));var o,n;if(s)s.rules.push(t),_r(e,s);else{const o=r.style.cssText;s={node:r,rules:[t],originalStyle:o,protectionObserver:null},_r(e,s),e.affectedElements.push(s)}})),r&&s){"#,
-            with: #"const _am=e._linoAffectedMap||(e._linoAffectedMap=new WeakMap);if(n.forEach((r=>{let s=_am.get(r);if(s){if(-1===s.rules.indexOf(t))s.rules.push(t);_r(e,s);}else{const o=r.style.cssText;s={node:r,rules:[t],originalStyle:o,protectionObserver:null},_am.set(r,s),_r(e,s),e.affectedElements.push(s)}})),r&&s){"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"Array.prototype.push.apply(t,s),"#,
-            with: #"for(let _pi=0;_pi<s.length;_pi+=1)t.push(s[_pi]);"#
-        )
-        // Replace O(N^2) `t.includes(s.node)` with O(1) Set lookup, prune detached nodes, and keep `_linoAffectedMap` in sync on revert.
-        patched = patched.replacingOccurrences(
-            of: #"let r=e.affectedElements.length;for(;r;){const s=e.affectedElements[r-1];if(!s)break;t.includes(s.node)?"#,
-            with: #"const _ts=new Set(t);const _am2=e._linoAffectedMap;let r=e.affectedElements.length;for(;r;){const s=e.affectedElements[r-1];if(!s)break;if(!s.node||!s.node.isConnected){if(_am2&&s.node)_am2.delete(s.node);e.affectedElements.splice(r-1,1);r-=1;continue}_ts.has(s.node)?"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #":(Gr(s),e.affectedElements.splice(r-1,1))"#,
-            with: #":(Gr(s),_am2&&s.node&&_am2.delete(s.node),e.affectedElements.splice(r-1,1))"#
-        )
-        // Per-hidden-node style MutationObservers are extremely expensive on ad-heavy feeds.
-        patched = patched.replacingOccurrences(
-            of: #"s.protectionObserver||(s.protectionObserver=jr(s.node,s.rules))"#,
-            with: #"s.protectionObserver||(s.protectionObserver=null)"#
-        )
-        // Reuse a single domMutationObserver instance across scan cycles instead of allocating a new MutationObserver each time.
-        patched = patched.replacingOccurrences(
-            of: #"e.domMutationObserver=new vt.MutationObserver((t=>{"#,
-            with: #"e.domMutationObserver||(e.domMutationObserver=new vt.MutationObserver((t=>{"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"),e.domMutationObserver.observe(document,{childList:!0,subtree:!0,attributes:!0,attributeFilter:["id","class"]})"#,
-            with: #")),e.domMutationObserver.observe(document,{childList:!0,subtree:!0})"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"Cr=["keydown","keypress","keyup","auxclick","click","contextmenu","dblclick","mousedown","mouseenter","mouseleave","mousemove","mouseover","mouseout","mouseup","pointerlockchange","pointerlockerror","select","wheel"]"#,
-            with: #"Cr=["click","keydown"]"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"this.trackedEvents.forEach((e=>{document.documentElement.addEventListener(e,this.trackEvent,!0)}))"#,
-            with: #"this.trackedEvents.forEach((e=>{document.documentElement.addEventListener(e,this.trackEvent,{capture:!0,passive:!0})}))"#
-        )
-        patched = patched.replacingOccurrences(
-            of: #"this.trackedEvents.forEach((e=>{document.documentElement.removeEventListener(e,this.trackEvent,!0)}))"#,
-            with: #"this.trackedEvents.forEach((e=>{document.documentElement.removeEventListener(e,this.trackEvent,{capture:!0})}))"#
-        )
-        return patched
+        rawSource
     }
 
     /// Rewrites simple trailing `:upward(N)` selectors into native `:has()` so WebKit can hide ads

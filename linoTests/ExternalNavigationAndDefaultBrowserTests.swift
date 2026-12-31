@@ -220,6 +220,21 @@ struct ExternalNavigationAndDefaultBrowserTests {
             hasBodyContent: false
         ))
 
+        // Percent-encoding differences (CJK, %20, hex case) must NOT trigger a false reload
+        let encodedCJK = try #require(URL(string: "https://example.com/search?q=%E4%B8%AD%E6%96%87&a=1%202"))
+        #expect(!BrowserPage.shouldReloadAfterBackForwardCheck(
+            webViewURL: encodedCJK,
+            documentHref: "https://example.com/search?q=%e4%b8%ad%e6%96%87&a=1%202",
+            hasBodyContent: true
+        ))
+        // When a fresh document already committed for back/forward, user/SPA same-origin query/hash updates must NOT reload
+        #expect(!BrowserPage.shouldReloadAfterBackForwardCheck(
+            webViewURL: listURL,
+            documentHref: "https://example.com/list?filter=selected#opt",
+            hasBodyContent: true,
+            didCommitFreshDocument: true
+        ))
+
         // Stale document stuck on previous URL while WKWebView moved back -> MUST reload
         #expect(BrowserPage.shouldReloadAfterBackForwardCheck(
             webViewURL: listURL,
@@ -353,7 +368,7 @@ struct ExternalNavigationAndDefaultBrowserTests {
         openerTab.lastAccessedAt = Date().addingTimeInterval(-600)
 
         let openerWebView = try #require(openerTab.browserPage?.contentView as? WKWebView)
-        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
 
         let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
         let popupPage = BrowserPage(
@@ -390,10 +405,10 @@ struct ExternalNavigationAndDefaultBrowserTests {
         )
         #expect(!frozenTabIDs.contains(openerTab.id))
 
-        // Closing the popup restores focus, clears background host tracking, and re-enables .suspend.
+        // Closing the popup restores focus, clears background host tracking, and re-enables .throttle.
         tabManager.closeTab(tab: popupTab, shouldTrackForRestore: false)
         #expect(tabManager.activeTab?.id == openerTab.id)
-        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+        #expect(openerWebView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
         #expect(tabManager.activeOpenerContentViews(excluding: nil).isEmpty)
 
         openerTab.destroyWebView(preserveInteractionState: false)

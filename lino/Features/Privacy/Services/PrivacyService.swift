@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 enum CookiesPolicy: String, CaseIterable, Identifiable, Codable {
     case allowAll = "Allow all"
@@ -22,6 +23,14 @@ class PrivacyService {
                     continuation.resume()
                 }
         }
+    }
+
+    /// Clears website data, releases the cached Space profile, and removes the on-disk
+    /// `WKWebsiteDataStore` container for a permanently deleted Space.
+    @MainActor static func purgeDeletedSpaceWebsiteData(for containerId: UUID) async {
+        await clearAllWebsiteData(for: containerId)
+        BrowserEngine.shared.releaseProfile(identifier: containerId, isPrivate: false)
+        try? await WKWebsiteDataStore.remove(forIdentifier: containerId)
     }
 
     private static func profile(for container: TabContainer) -> BrowserEngineProfile {

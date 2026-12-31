@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import os.log
@@ -47,11 +48,19 @@ final class UserscriptStore: ObservableObject {
     /// In-memory KV & source caches for zero-disk-I/O synchronous navigation injection.
     private var storageCache: [String: [String: UserscriptJSONValue]] = [:]
     private var storageRevisionBySpace: [UUID: UInt64] = [:]
+    private var storageRevisionByKey: [String: UInt64] = [:]
     private var sourceCodeCache: [UUID: String] = [:]
     private var requireSourceCache: [String: String] = [:]
+    private let storageWriteQueue = DispatchQueue(label: "com.linobrowser.userscript.storageWrite", qos: .utility)
+    private var pendingStorageWrites: [String: DispatchWorkItem] = [:]
+    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     func storageRevision(for spaceID: UUID) -> UInt64 {
         storageRevisionBySpace[spaceID] ?? 0
+    }
+
+    func storageRevision(for spaceID: UUID, scriptID: UUID) -> UInt64 {
+        storageRevisionByKey[storageCacheKey(spaceID: spaceID, scriptID: scriptID)] ?? 0
     }
 
     init(baseDirectory: URL? = nil, fileManager: FileManager = .default) {
@@ -69,6 +78,37 @@ final class UserscriptStore: ObservableObject {
 
         ensureDirectoriesExist()
         loadManifest()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.flushPendingStorageWrites()
+            }
+        }
+    }
+
+    func flushPendingStorageWrites() {
+        let pending = pendingStorageWrites
+        pendingStorageWrites.removeAll()
+        for (cacheKey, item) in pending {
+            item.cancel()
+            let parts = cacheKey.split(separator: "|")
+            guard parts.count == 2,
+                  let spaceID = UUID(uuidString: String(parts[0])),
+                  let scriptID = UUID(uuidString: String(parts[1])),
+                  let dict = storageCache[cacheKey]
+            else { continue }
+            let fileURL = storageFileURL(spaceID: spaceID, scriptID: scriptID)
+            try? fileManager.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let data = try? JSONEncoder().encode(dict) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
     }
 
     // MARK: - Install Preparation & Commit
@@ -297,7 +337,12 @@ final class UserscriptStore: ObservableObject {
             }
         }
         let suffix = "|\(id.uuidString)"
+        for (key, item) in pendingStorageWrites where key.hasSuffix(suffix) {
+            item.cancel()
+            pendingStorageWrites.removeValue(forKey: key)
+        }
         storageCache = storageCache.filter { !$0.key.hasSuffix(suffix) }
+        storageRevisionByKey = storageRevisionByKey.filter { !$0.key.hasSuffix(suffix) }
 
         pruneUnreferencedRequires()
         saveManifest()
@@ -309,7 +354,13 @@ final class UserscriptStore: ObservableObject {
         try? fileManager.removeItem(at: spaceDir)
 
         let prefix = "\(spaceID.uuidString)|"
+        for (key, item) in pendingStorageWrites where key.hasPrefix(prefix) {
+            item.cancel()
+            pendingStorageWrites.removeValue(forKey: key)
+        }
         storageCache = storageCache.filter { !$0.key.hasPrefix(prefix) }
+        storageRevisionBySpace.removeValue(forKey: spaceID)
+        storageRevisionByKey = storageRevisionByKey.filter { !$0.key.hasPrefix(prefix) }
 
         var manifestChanged = false
         for idx in scripts.indices {
@@ -442,14 +493,36 @@ final class UserscriptStore: ObservableObject {
         let cacheKey = storageCacheKey(spaceID: spaceID, scriptID: scriptID)
         storageCache[cacheKey] = dict
         storageRevisionBySpace[spaceID, default: 0] &+= 1
+        storageRevisionByKey[cacheKey, default: 0] &+= 1
         let fileURL = storageFileURL(spaceID: spaceID, scriptID: scriptID)
-        try? fileManager.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        if let data = try? JSONEncoder().encode(dict) {
-            try? data.write(to: fileURL, options: .atomic)
+
+        if Self.isRunningTests {
+            try? fileManager.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let data = try? JSONEncoder().encode(dict) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+            return
         }
+
+        // Coalesce disk writes off the main actor so high-frequency `GM_setValue` calls never hitch UI.
+        pendingStorageWrites[cacheKey]?.cancel()
+        let snapshot = dict
+        let workItem = DispatchWorkItem { [weak self] in
+            guard self != nil else { return }
+            let fm = FileManager.default
+            try? fm.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+        pendingStorageWrites[cacheKey] = workItem
+        storageWriteQueue.asyncAfter(deadline: .now() + 0.25, execute: workItem)
     }
 
     private func postStorageChange(

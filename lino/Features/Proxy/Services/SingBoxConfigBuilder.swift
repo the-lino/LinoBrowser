@@ -75,9 +75,15 @@ enum SingBoxConfigBuilder {
         for raw in bypassRules {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.contains("/") else { continue }
-            let entry = trimmed.hasPrefix(".") ? "*\(trimmed)" : trimmed
-            if seen.insert(entry).inserted {
-                domains.append(entry)
+            if trimmed.hasPrefix(".") {
+                let entry = "*\(trimmed)"
+                if seen.insert(entry).inserted { domains.append(entry) }
+            } else if trimmed.hasPrefix("*.") || isIPv4(trimmed) || isIPv6(trimmed) {
+                if seen.insert(trimmed).inserted { domains.append(trimmed) }
+            } else {
+                if seen.insert(trimmed).inserted { domains.append(trimmed) }
+                let wildcard = "*.\(trimmed)"
+                if seen.insert(wildcard).inserted { domains.append(wildcard) }
             }
         }
         return domains
@@ -184,27 +190,41 @@ enum SingBoxConfigBuilder {
             outbounds.append(["type": "block", "tag": "block"])
         }
 
-        var remoteDNS: [String: Any] = [
-            "tag": "remote-dns",
-            "type": "https",
-            "server": "1.1.1.1"
-        ]
+        var dnsConfig: [String: Any]
         if defaultOutboundTag == "proxy" {
-            remoteDNS["detour"] = defaultOutboundTag
+            let remoteDNS: [String: Any] = [
+                "tag": "remote-dns",
+                "type": "https",
+                "server": "1.1.1.1",
+                "detour": defaultOutboundTag
+            ]
+            dnsConfig = [
+                "servers": [
+                    remoteDNS,
+                    [
+                        "tag": "local-dns",
+                        "type": "local"
+                    ]
+                ],
+                "final": "remote-dns",
+                "strategy": "prefer_ipv4",
+                "cache_capacity": 4096
+            ]
+        } else {
+            // Direct / block modes must resolve via local-dns instead of direct DoH to 1.1.1.1
+            // (which is blocked or heavily throttled on many corporate and mainland networks).
+            dnsConfig = [
+                "servers": [
+                    [
+                        "tag": "local-dns",
+                        "type": "local"
+                    ]
+                ],
+                "final": "local-dns",
+                "strategy": "prefer_ipv4",
+                "cache_capacity": 4096
+            ]
         }
-
-        var dnsConfig: [String: Any] = [
-            "servers": [
-                remoteDNS,
-                [
-                    "tag": "local-dns",
-                    "type": "local"
-                ]
-            ],
-            "final": "remote-dns",
-            "strategy": "prefer_ipv4",
-            "cache_capacity": 4096
-        ]
         var routeConfig: [String: Any] = [
             "final": defaultOutboundTag,
             "default_domain_resolver": "local-dns"

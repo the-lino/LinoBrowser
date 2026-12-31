@@ -31,7 +31,7 @@ struct BrowserPageConfiguration {
             allowsInspectableDebugging: SettingsStore.shared.webInspectorEnabled,
             allowsBackForwardNavigationGestures: true,
             mediaPlaybackRequiresUserAction: false,
-            scriptMessageNames: ["listener", "mediaEvent", "themeColor"],
+            scriptMessageNames: ["listener", "mediaEvent", "themeColor", "networkActivity"],
             userScripts: userScripts,
             privacySettings: privacySettings,
             environmentSettings: environmentSettings
@@ -55,6 +55,8 @@ final class BrowserEngine {
     private var profileCache: [ProfileKey: BrowserEngineProfile] = [:]
     private let processPoolLock = NSLock()
     private var timeZoneProcessPools: [ProcessPoolKey: WKProcessPool] = [:]
+    private var timeZoneProcessPoolOrder: [ProcessPoolKey] = []
+    private static let maxTimeZoneProcessPools = 6
     private var hasPrewarmed = false
 
     /// Shared across non-private Spaces so WebKit can coalesce GPU / content processes
@@ -93,10 +95,21 @@ final class BrowserEngine {
         processPoolLock.lock()
         defer { processPoolLock.unlock() }
         if let cached = timeZoneProcessPools[key] {
+            if let idx = timeZoneProcessPoolOrder.firstIndex(of: key) {
+                timeZoneProcessPoolOrder.remove(at: idx)
+            }
+            timeZoneProcessPoolOrder.append(key)
             return cached
         }
         if let created = Self.makeTimeZoneProcessPool(timeZone: normalizedTZ) {
+            if timeZoneProcessPools.count >= Self.maxTimeZoneProcessPools,
+               let evicted = timeZoneProcessPoolOrder.first
+            {
+                timeZoneProcessPoolOrder.removeFirst()
+                timeZoneProcessPools.removeValue(forKey: evicted)
+            }
             timeZoneProcessPools[key] = created
+            timeZoneProcessPoolOrder.append(key)
             return created
         }
         return isPrivate ? privateProcessPool : sharedProcessPool
@@ -175,6 +188,7 @@ final class BrowserEngine {
         profileCacheLock.unlock()
         processPoolLock.lock()
         timeZoneProcessPools.removeAll()
+        timeZoneProcessPoolOrder.removeAll()
         processPoolLock.unlock()
         hasPrewarmed = false
     }
@@ -193,12 +207,18 @@ final class BrowserEngine {
         return profile
     }
 
-    /// Releases the cached ephemeral data store when a private window/space closes.
-    func releasePrivateProfile(identifier: UUID) {
-        let key = ProfileKey(identifier: identifier, isPrivate: true)
+    /// Releases a cached Space profile (persistent or private) so its `WKWebsiteDataStore`
+    /// and observers do not remain pinned in memory after the Space or window closes.
+    func releaseProfile(identifier: UUID, isPrivate: Bool) {
+        let key = ProfileKey(identifier: identifier, isPrivate: isPrivate)
         profileCacheLock.lock()
         profileCache.removeValue(forKey: key)
         profileCacheLock.unlock()
+    }
+
+    /// Releases the cached ephemeral data store when a private window/space closes.
+    func releasePrivateProfile(identifier: UUID) {
+        releaseProfile(identifier: identifier, isPrivate: true)
     }
 
     /// Prewarms the active Space profile and agent script cache once after launch.

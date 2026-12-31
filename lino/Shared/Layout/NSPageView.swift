@@ -133,6 +133,21 @@ import SwiftUI
                 controller.updateSelectedIndex(targetIndex, animated: animated && !needsDataSourceReload)
             }
         }
+
+        public static func dismantleNSViewController(_ nsViewController: some NSViewController, coordinator: ()) {
+            guard let controller = nsViewController as? NSPageViewContainerController<T, V> else {
+                return
+            }
+            controller.delegate = nil
+            controller.invalidateControllerCache()
+            controller.pageObjects.removeAll()
+            controller.arrangedObjects = []
+            controller.idFromObject = nil
+            controller.idToObject = nil
+            controller.objectToView = nil
+            controller.onSelectedIndexChanged = nil
+            controller.onContentPrepared = nil
+        }
     }
 
     /// A NSView to exposure the ``onStartLiveResize`` and ``onEndLiveResize`` event.

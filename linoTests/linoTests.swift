@@ -3195,8 +3195,11 @@ struct LinoTests {
         #expect(lowPolicy.maxLiveNormalWebViews < balPolicy.maxLiveNormalWebViews)
         #expect(balPolicy.maxLiveNormalWebViews < maxPolicy.maxLiveNormalWebViews)
         #expect(balPolicy.maxLiveNormalWebViews >= 24)
-        #expect(balPolicy.backgroundSoftBudgetBytes >= 1400 * 1024 * 1024)
+        #expect(lowPolicy.backgroundSoftBudgetBytes < balPolicy.backgroundSoftBudgetBytes)
+        #expect(balPolicy.backgroundSoftBudgetBytes < maxPolicy.backgroundSoftBudgetBytes)
+        #expect(balPolicy.backgroundSoftBudgetBytes >= 900 * 1024 * 1024)
         #expect(balPolicy.backgroundHardCeilingBytes > balPolicy.backgroundSoftBudgetBytes)
+        #expect(balPolicy.swapCriticalCeilingBytes > balPolicy.swapSoftCeilingBytes)
 
         #expect(settings.addAlwaysActiveDomain("https://WWW.ChatGPT.com/c/123") == "chatgpt.com")
         #expect(settings.isAlwaysActiveDomain(for: URL(string: "https://chatgpt.com/")) == true)
@@ -3222,11 +3225,18 @@ struct LinoTests {
             compressorBytes: 0,
             swapUsedBytes: 0
         )
+        let criticalSwapSnap = SystemMemorySnapshot(
+            kernelPressure: .warning,
+            availableBytes: 500 * 1024 * 1024,
+            compressorBytes: 3 * 1024 * 1024 * 1024,
+            swapUsedBytes: 4200 * 1024 * 1024
+        )
         #expect(abundantSnap.pressureState(for: balPolicy) == .abundant)
         #expect(tightSnap.pressureState(for: balPolicy) == .tight)
         #expect(criticalSnap.pressureState(for: balPolicy) == .critical)
+        #expect(criticalSwapSnap.pressureState(for: balPolicy) == .critical)
 
-        // 3) Deep freeze eligibility & grace windows (3m normal, 15m pinned)
+        // 3) Deep freeze eligibility & grace windows (3m normal, 8m pinned on 8 GB)
         let now = Date()
         let activeTab = Lino.Tab(url: URL(string: "https://active.example.com")!, title: "Active", container: container, type: .normal, order: 0, isPrivate: true)
         let warmNormal = Lino.Tab(url: URL(string: "https://warm.example.com")!, title: "Warm", container: container, type: .normal, order: 1, isPrivate: true)
@@ -3247,8 +3257,8 @@ struct LinoTests {
         loadingNormal.lastAccessedAt = now.addingTimeInterval(-600)
         loadingNormal.isLoading = true
         whitelistedTab.lastAccessedAt = now.addingTimeInterval(-1800)
-        warmPinned.lastAccessedAt = now.addingTimeInterval(-600)    // 10m (< 15m pinned grace)
-        idlePinned.lastAccessedAt = now.addingTimeInterval(-1200)   // 20m (>= 15m pinned grace)
+        warmPinned.lastAccessedAt = now.addingTimeInterval(-300)    // 5m (< 8m 8GB pinned grace)
+        idlePinned.lastAccessedAt = now.addingTimeInterval(-600)    // 10m (>= 8m 8GB pinned grace)
 
         var frozenIDs: Set<UUID> = []
         let frozenCount = tabManager.freezeIdleBackgroundTabs(
@@ -3263,15 +3273,15 @@ struct LinoTests {
         #expect(frozenCount == 2)
         #expect(frozenIDs == Set([idleNormal.id, idlePinned.id]))
 
-        // 4) Under .abundant VM headroom, 1.8 GB total (above 1.4 GB soft budget, below 2.2 GB hard ceiling)
+        // 4) Under .abundant VM headroom, 1.3 GB total (above 900 MB soft budget, below 1.4 GB hard ceiling)
         //    causes ZERO evictions; under .tight VM headroom, idleNormal is evicted while whitelistedTab survives!
         idleNormal.lastAccessedAt = now.addingTimeInterval(-1500)
         warmNormal.lastAccessedAt = now.addingTimeInterval(-1500)
         let footprints: [UUID: UInt64] = [
             activeTab.id: 200 * 1024 * 1024,
-            whitelistedTab.id: 700 * 1024 * 1024,
-            idleNormal.id: 600 * 1024 * 1024,
-            warmNormal.id: 500 * 1024 * 1024
+            whitelistedTab.id: 500 * 1024 * 1024,
+            idleNormal.id: 450 * 1024 * 1024,
+            warmNormal.id: 350 * 1024 * 1024
         ]
         let evictedAbundant = tabManager.enforceBackgroundMemoryBudget(
             now: now,

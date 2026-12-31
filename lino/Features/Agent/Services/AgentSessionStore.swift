@@ -243,7 +243,7 @@ final class AgentSessionStore {
         }
 
         if let tabManager = AgentBrowserHostRegistry.shared.tabManager {
-            let liveTabIDs = Set(tabManager.fetchContainers().flatMap { $0.tabs.map(\.id) })
+            let liveTabIDs = Set(tabManager.containersForRead.flatMap { $0.tabs.map(\.id) })
             tabOwnerByTabID = tabOwnerByTabID.filter { liveTabIDs.contains($0.key) && sessions[$0.value] != nil }
             for session in sessions.values {
                 session.snapshots = session.snapshots.filter { key, _ in
@@ -263,7 +263,7 @@ final class AgentSessionStore {
 
     func syncActivityTracker() {
         let tabManager = AgentBrowserHostRegistry.shared.tabManager
-        let containers = tabManager?.fetchContainers() ?? []
+        let containers = tabManager?.containersForRead ?? []
         let snapshots = sessions.values.map { session in
             let container = session.spaceID.flatMap { id in containers.first(where: { $0.id == id }) }
             let tab = session.activeTabID.flatMap { tid in container?.tabs.first(where: { $0.id == tid }) }
@@ -304,7 +304,7 @@ final class AgentSessionStore {
 
     func listSpaces(tabManager: TabManager) -> [AgentSpaceSummary] {
         let activeID = tabManager.activeContainer?.id
-        return tabManager.fetchContainers().map { summarize($0, activeID: activeID) }
+        return tabManager.containersForRead.map { summarize($0, activeID: activeID) }
     }
 
     func summarize(_ container: TabContainer, activeID: UUID?) -> AgentSpaceSummary {
@@ -343,7 +343,7 @@ final class AgentSessionStore {
             return container
         }
 
-        let containers = tabManager.fetchContainers()
+        let containers = tabManager.containersForRead
         if let boundID = session.spaceID,
            let container = containers.first(where: { $0.id == boundID })
         {
@@ -370,7 +370,7 @@ final class AgentSessionStore {
 
     func findContainer(matching query: String, in tabManager: TabManager) throws -> TabContainer {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let containers = tabManager.fetchContainers()
+        let containers = tabManager.containersForRead
         if let uuid = UUID(uuidString: trimmed),
            let match = containers.first(where: { $0.id == uuid })
         {

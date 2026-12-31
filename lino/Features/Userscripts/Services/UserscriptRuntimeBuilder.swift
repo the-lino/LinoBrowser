@@ -34,11 +34,11 @@ enum UserscriptRuntimeBuilder {
         let enabled = store.enabledScripts(for: spaceID)
         guard !enabled.isEmpty else { return nil }
 
-        let srev = store.storageRevision(for: spaceID)
-        var fpParts: [String] = ["rev=\(store.revision)", "srev=\(srev)", "space=\(spaceID.uuidString)"]
+        var fpParts: [String] = ["rev=\(store.revision)", "space=\(spaceID.uuidString)"]
         var ids = Set<UUID>()
         for record in enabled where UserscriptURLMatcher.matches(metadata: record.metadata, url: targetURL) {
-            fpParts.append(record.id.uuidString)
+            let srev = store.storageRevision(for: spaceID, scriptID: record.id)
+            fpParts.append("\(record.id.uuidString):\(srev)")
             ids.insert(record.id)
         }
         guard !ids.isEmpty else { return nil }
@@ -71,11 +71,11 @@ enum UserscriptRuntimeBuilder {
         let matched = enabled.filter { UserscriptURLMatcher.matches(metadata: $0.metadata, url: targetURL) }
         guard !matched.isEmpty else { return nil }
 
-        let srev = store.storageRevision(for: spaceID)
-        var fpParts: [String] = ["rev=\(store.revision)", "srev=\(srev)", "space=\(spaceID.uuidString)"]
-        fpParts.reserveCapacity(matched.count + 3)
+        var fpParts: [String] = ["rev=\(store.revision)", "space=\(spaceID.uuidString)"]
+        fpParts.reserveCapacity(matched.count + 2)
         for record in matched {
-            fpParts.append(record.id.uuidString)
+            let srev = store.storageRevision(for: spaceID, scriptID: record.id)
+            fpParts.append("\(record.id.uuidString):\(srev)")
         }
         let fingerprint = fpParts.joined(separator: "|")
         let cacheKey = "\(ObjectIdentifier(store).hashValue)|\(ObjectIdentifier(world).hashValue)|\(fingerprint)"

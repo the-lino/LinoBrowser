@@ -148,6 +148,10 @@ final class ProxyEnhancementsTests: XCTestCase {
         )
         let directJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: directData) as? [String: Any])
         XCTAssertEqual((directJSON["route"] as? [String: Any])?["final"] as? String, "direct")
+        let directDNS = try XCTUnwrap(directJSON["dns"] as? [String: Any])
+        XCTAssertEqual(directDNS["final"] as? String, "local-dns")
+        let directDNSServers = try XCTUnwrap(directDNS["servers"] as? [[String: Any]])
+        XCTAssertFalse(directDNSServers.contains { ($0["tag"] as? String) == "remote-dns" })
 
         let customNode = ProxyNode(
             name: "MyS5",
@@ -178,10 +182,12 @@ final class ProxyEnhancementsTests: XCTestCase {
 
         let excluded = SingBoxConfigBuilder.webKitExcludedDomains(
             bypassLocalNetworks: true,
-            bypassRules: ["*.corp.internal", "192.168.50.0/24"]
+            bypassRules: ["*.corp.internal", "intranet.example", "192.168.50.0/24"]
         )
         XCTAssertTrue(excluded.contains("*.local"))
         XCTAssertTrue(excluded.contains("*.corp.internal"))
+        XCTAssertTrue(excluded.contains("intranet.example"))
+        XCTAssertTrue(excluded.contains("*.intranet.example"))
         XCTAssertFalse(excluded.contains("192.168.50.0/24"))
     }
 
@@ -260,5 +266,24 @@ final class ProxyEnhancementsTests: XCTestCase {
 
         XCTAssertEqual(migratedInactive.proxyBinding, .system)
         XCTAssertEqual(migratedActive.proxyBinding, .node(node))
+    }
+
+    func testBrowserEngineProfileSkipsRedundantProxyConfigurationReassignment() {
+        let spaceID = UUID()
+        let profile = BrowserEngineProfile(identifier: spaceID, isPrivate: true)
+        let settings = SpaceEnvironmentSettings(isIsolationEnabled: false, proxyBinding: .system)
+
+        let exp1 = expectation(description: "first apply")
+        profile.applyEnvironmentProxyAsync(settings, savedProxies: []) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2)
+        let countAfterFirst = profile.proxyConfigurationApplyCount
+        XCTAssertEqual(countAfterFirst, 1)
+
+        // Calling applyEnvironmentProxyAsync again with identical proxy state must be a no-op
+        // so active connections/streams in the shared WKWebsiteDataStore are never reset.
+        let exp2 = expectation(description: "second apply")
+        profile.applyEnvironmentProxyAsync(settings, savedProxies: []) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2)
+        XCTAssertEqual(profile.proxyConfigurationApplyCount, countAfterFirst)
     }
 }

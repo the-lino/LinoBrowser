@@ -18,10 +18,18 @@ struct HistoryMatch: Sendable, Hashable {
     let hasHanTitle: Bool
     let isRedirectOrJunk: Bool
     let isSearchResultsPage: Bool
-    let faviconURL: URL
-    let faviconLocalFile: URL?
+    private let faviconURLString: String
+    private let faviconLocalFilePath: String?
     let lastAccessedAt: Date
     let visitCount: Int
+
+    var faviconURL: URL {
+        URL(string: faviconURLString) ?? url
+    }
+
+    var faviconLocalFile: URL? {
+        faviconLocalFilePath.map { URL(fileURLWithPath: $0) }
+    }
 
     nonisolated init(
         id: UUID = UUID(),
@@ -58,8 +66,8 @@ struct HistoryMatch: Sendable, Hashable {
             path: lowerPath,
             searchableURL: lowerURL
         )
-        self.faviconURL = faviconURL
-        self.faviconLocalFile = faviconLocalFile
+        self.faviconURLString = faviconURL.absoluteString
+        self.faviconLocalFilePath = faviconLocalFile?.path
         self.lastAccessedAt = lastAccessedAt
         self.visitCount = visitCount
     }
@@ -90,8 +98,8 @@ struct HistoryMatch: Sendable, Hashable {
             path: lowerPath,
             searchableURL: lowerURL
         )
-        self.faviconURL = history.faviconURL
-        self.faviconLocalFile = history.faviconLocalFile
+        self.faviconURLString = history.faviconURL.absoluteString
+        self.faviconLocalFilePath = history.faviconLocalFile?.path
         self.lastAccessedAt = history.lastAccessedAt
         self.visitCount = history.visitCount
     }
@@ -101,12 +109,28 @@ struct HistoryMatch: Sendable, Hashable {
 @ModelActor
 actor HistoryStoreActor {
     private static let recentCacheLimit = 5000
+    private static let maxCachedSpaces = 4
+    private static let maxStoredHistoryAgeSeconds: TimeInterval = 180 * 24 * 60 * 60
+    private static let dbFallbackMinMatches = 8
+    private static let dbFallbackMinQueryLength = 3
     private static let backfillBatchSize = 250
     private static let coalescedSaveDelayNs: UInt64 = 800_000_000
     private var recentCacheByContainer: [UUID: (items: [HistoryMatch], mayHaveMoreInDB: Bool)] = [:]
+    private var recentCacheOrder: [UUID] = []
     private var hasCompletedLegacyBackfill = false
     private var hasUnsavedChanges = false
     private var coalescedSaveTask: Task<Void, Never>?
+
+    private func touchCachedSpace(_ containerID: UUID) {
+        if let idx = recentCacheOrder.firstIndex(of: containerID) {
+            recentCacheOrder.remove(at: idx)
+        }
+        recentCacheOrder.append(containerID)
+        while recentCacheOrder.count > Self.maxCachedSpaces {
+            let evicted = recentCacheOrder.removeFirst()
+            recentCacheByContainer.removeValue(forKey: evicted)
+        }
+    }
 
     func upsertVisit(
         title: String,
@@ -216,17 +240,22 @@ actor HistoryStoreActor {
 
     func invalidateCache(for containerID: UUID) {
         recentCacheByContainer[containerID] = (items: [], mayHaveMoreInDB: false)
+        touchCachedSpace(containerID)
     }
 
     /// Shift-left prewarm: populates the in-memory recent-history cache and Han pinyin index
     /// off the main actor before the user ever opens the Launcher or URL bar.
     func prewarmCache(for containerID: UUID, waitForPinyin: Bool = false) async {
-        guard recentCacheByContainer[containerID] == nil else { return }
+        if recentCacheByContainer[containerID] != nil {
+            touchCachedSpace(containerID)
+            return
+        }
         let loaded = fetchRecent(for: containerID, limit: Self.recentCacheLimit)
         recentCacheByContainer[containerID] = (
             items: loaded,
             mayHaveMoreInDB: loaded.count >= Self.recentCacheLimit
         )
+        touchCachedSpace(containerID)
         let titlesToWarm = loaded.compactMap { $0.hasHanTitle ? $0.title : nil }
         guard !titlesToWarm.isEmpty else { return }
         if waitForPinyin {
@@ -254,6 +283,7 @@ actor HistoryStoreActor {
                 items: loaded,
                 mayHaveMoreInDB: loaded.count >= Self.recentCacheLimit
             )
+            touchCachedSpace(containerID)
             let titlesToWarm = loaded.compactMap { $0.hasHanTitle ? $0.title : nil }
             if !titlesToWarm.isEmpty {
                 Task.detached(priority: .utility) {
@@ -267,6 +297,8 @@ actor HistoryStoreActor {
                     }
                 }
             }
+        } else {
+            touchCachedSpace(containerID)
         }
         guard let cached = recentCacheByContainer[containerID] else {
             return search(trimmedText, containerID: containerID, limit: limit)
@@ -279,8 +311,13 @@ actor HistoryStoreActor {
             cached.items,
             query: trimmedText
         )
-        if cached.mayHaveMoreInDB, candidates.count < limit {
-            let dbMatches = search(trimmedText, containerID: containerID, limit: max(limit * 3, 24))
+        // Only fall back to full-table SQLite `localizedStandardContains` scans when the 5,000-row
+        // hot cache has very few hits and the user typed a specific >=3-char query.
+        if cached.mayHaveMoreInDB,
+           trimmedText.count >= Self.dbFallbackMinQueryLength,
+           candidates.count < min(limit, Self.dbFallbackMinMatches)
+        {
+            let dbMatches = search(trimmedText, containerID: containerID, limit: min(max(limit, 16), 24))
             var seenIDs = Set(candidates.map(\.id))
             for item in dbMatches where seenIDs.insert(item.id).inserted {
                 candidates.append(item)
@@ -406,6 +443,29 @@ actor HistoryStoreActor {
         }
     }
 
+    /// Prunes ancient history entries older than `cutoffDate` in small batches so multi-year
+    /// installations never let `LinoData.sqlite` grow unboundedly.
+    func pruneOldHistory(before cutoffDate: Date, maxDeletions: Int = 1000) async {
+        flushPendingSaves()
+        var remaining = maxDeletions
+        while remaining > 0, !Task.isCancelled {
+            var descriptor = FetchDescriptor<History>(
+                predicate: #Predicate { $0.lastAccessedAt < cutoffDate },
+                sortBy: [SortDescriptor(\.lastAccessedAt, order: .forward)]
+            )
+            descriptor.fetchLimit = min(200, remaining)
+            guard let batch = try? modelContext.fetch(descriptor), !batch.isEmpty else {
+                return
+            }
+            for item in batch {
+                modelContext.delete(item)
+            }
+            try? modelContext.save()
+            remaining -= batch.count
+            await Task.yield()
+        }
+    }
+
     /// Purges SwiftData persistent history transactions older than `cutoffDate` so `ACHANGE`/`ATRANSACTION`
     /// never grow unboundedly on long-lived installations.
     @discardableResult
@@ -448,13 +508,19 @@ class HistoryManager: ObservableObject {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             self.maintenanceTask = Task.detached(priority: .background) { [storeActor] in
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                guard !Task.isCancelled else { return }
-                let now = Date()
-                let lastRun = UserDefaults.standard.double(forKey: Self.lastPersistentHistoryPurgeKey)
-                guard lastRun == 0 || now.timeIntervalSince1970 - lastRun >= 24 * 60 * 60 else { return }
-                let cutoff = now.addingTimeInterval(-24 * 60 * 60)
-                if await storeActor.purgePersistentHistory(before: cutoff) {
-                    UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastPersistentHistoryPurgeKey)
+                while !Task.isCancelled {
+                    let now = Date()
+                    let lastRun = UserDefaults.standard.double(forKey: Self.lastPersistentHistoryPurgeKey)
+                    if lastRun == 0 || now.timeIntervalSince1970 - lastRun >= 24 * 60 * 60 {
+                        let historyCutoff = now.addingTimeInterval(-180 * 24 * 60 * 60)
+                        await storeActor.pruneOldHistory(before: historyCutoff)
+                        let txCutoff = now.addingTimeInterval(-24 * 60 * 60)
+                        if await storeActor.purgePersistentHistory(before: txCutoff) {
+                            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastPersistentHistoryPurgeKey)
+                        }
+                    }
+                    // Keep purging every 24h during multi-day/week macOS uptime without quitting Lino.
+                    try? await Task.sleep(nanoseconds: 24 * 60 * 60 * 1_000_000_000)
                 }
             }
         }

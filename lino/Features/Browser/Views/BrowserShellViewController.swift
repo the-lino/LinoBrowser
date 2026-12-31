@@ -360,7 +360,10 @@ final class BrowserShellViewController: NSViewController {
         }
         view.addSubview(splitTabDropOverlayView)
 
-        // Always above SwiftUI hosts. hitTest claims only during file pointer-drags (cmux).
+        // File drops are handled natively on `LinoWKWebView` so no permanent transparent overlay
+        // CALayer sits above `WKWebView` during scrolling or hit-testing. Keep `fileDropOverlayView`
+        // hidden unless explicitly needed.
+        fileDropOverlayView.isHidden = true
         fileDropOverlayView.activeWebViewProvider = { [weak self] in
             guard let self else { return nil }
             let hasModal = (self.services.appState.showLauncher && self.services.tabManager.activeTab != nil)
@@ -617,7 +620,8 @@ final class BrowserShellViewController: NSViewController {
                 self.fileDropOverlayView.recoverIfIdle()
                 self.forceHideWindowOverlayIfIdle()
                 if let tab = newTab, !tab.isWebViewReady {
-                    DispatchQueue.main.async {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
                         tab.restoreTransientState(
                             historyManager: self.services.historyManager,
                             downloadManager: self.services.downloadManager,
@@ -704,8 +708,8 @@ final class BrowserShellViewController: NSViewController {
                 // Shift-left prewarm: warm Launcher history & Han pinyin caches off main actor
                 // shortly after first paint so the first Cmd+T / Cmd+L keystroke is instant.
                 let historyManager = services.historyManager
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    historyManager.prewarmCache(for: activeSpaceID)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak historyManager] in
+                    historyManager?.prewarmCache(for: activeSpaceID)
                 }
             }
         }
@@ -776,12 +780,52 @@ final class BrowserShellViewController: NSViewController {
             forName: NSWindow.willCloseNotification,
             object: window,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                self?.services.unregisterHandlers()
+                self?.teardownOnWindowClose(window)
             }
         }
         windowObservers.append(contentsOf: [enterObs, exitObs, didEnterObs, didExitObs, closeObs])
+    }
+
+    private func teardownOnWindowClose(_ closingWindow: NSWindow?) {
+        overlayHideWorkItem?.cancel()
+        overlayHideWorkItem = nil
+        floatingSidebarHideWorkItem?.cancel()
+        floatingSidebarHideWorkItem = nil
+        services.unregisterHandlers()
+        cancellables.removeAll()
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+        if let observerID = splitDragSessionObserverID {
+            SplitTabDragSession.shared.removeObserver(observerID)
+            splitDragSessionObserverID = nil
+        }
+        floatingSidebarHostingView?.removeFromSuperview()
+        floatingSidebarHostingView = nil
+        shieldInjectedTabIDs.removeAll()
+        services.window = nil
+        contentPaneVC.teardownOnWindowClose()
+        sidebarHostingController?.rootView = AnyView(EmptyView())
+        sidebarHostingController?.view.layoutSubtreeIfNeeded()
+        windowOverlayHostingView?.rootView = AnyView(EmptyView())
+        windowOverlayHostingView?.layoutSubtreeIfNeeded()
+        toastOverlayHostingView?.rootView = AnyView(EmptyView())
+        toastOverlayHostingView?.layoutSubtreeIfNeeded()
+
+        // `WindowFactory.makeMainWindow` sets `isReleasedWhenClosed = false`; detach the
+        // contentViewController on the next runloop turn after AppKit finishes closing the window
+        // so closed browser windows never retain their SwiftUI/AppKit trees or `WindowServicesHost`.
+        if let closingWindow {
+            DispatchQueue.main.async {
+                autoreleasepool {
+                    guard !closingWindow.isVisible else { return }
+                    closingWindow.contentViewController = nil
+                }
+            }
+        }
     }
 
     private func updateTrafficLightsIfNeeded(for window: NSWindow, isFullscreen: Bool) {
@@ -945,13 +989,15 @@ final class BrowserShellViewController: NSViewController {
         }
     }
 
-    /// Overlay stays visible always; clicks pass through via hitTest. No dual path with WKWebView.
+    /// Keep `fileDropOverlayView` hidden while idle (`LinoWKWebView` handles Finder file drops
+    /// natively with WebKit's async `.none`/`false` rewrite), avoiding a permanent transparent
+    /// overlay CALayer above `WKWebView` during scrolling.
     private func ensureFileDropOverlayReady() {
         if fileDropOverlayView.isDragging, NSEvent.pressedMouseButtons == 0 {
             fileDropOverlayView.recoverIfIdle()
         }
-        if fileDropOverlayView.isHidden {
-            fileDropOverlayView.isHidden = false
+        if !fileDropOverlayView.isHidden {
+            fileDropOverlayView.isHidden = true
         }
     }
 
@@ -1090,6 +1136,9 @@ final class BrowserShellViewController: NSViewController {
         guard let activeTab = services.tabManager.activeTab else { return }
         let tabID = activeTab.id
         if visible {
+            if shieldInjectedTabIDs.count >= 64 {
+                shieldInjectedTabIDs.removeAll(keepingCapacity: true)
+            }
             shieldInjectedTabIDs.insert(tabID)
             activeTab.evaluateJavaScript(Self.installShieldJanitorJS)
             let side = services.sidebarManager.sidebarPosition == .primary ? "left" : "right"
@@ -1175,6 +1224,7 @@ final class BrowserShellViewController: NSViewController {
         let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let tint = AppearanceManager.shared.theme(for: isDark ? .dark : .light).windowTintNSColor
         backgroundTintView.layer?.backgroundColor = tint.cgColor
+        contentPaneVC.applyCornerTint(tint)
     }
 
     private func layoutSubviews() {
@@ -1212,11 +1262,11 @@ final class BrowserShellViewController: NSViewController {
         }
         // Cover the web cards container only — never the sidebar — so chrome clicks cannot be eaten.
         let cardFrame = view.convert(contentPaneVC.contentCardsContainerFrameInSelf(), from: contentPaneVC.view)
-        if fileDropOverlayView.frame != cardFrame {
+        if !fileDropOverlayView.isHidden, fileDropOverlayView.frame != cardFrame {
             fileDropOverlayView.frame = cardFrame
         }
         layoutSplitTabDropOverlay(cardFrame: cardFrame)
-        // DnD Z-order: keep split-tab and file-drop overlays above every SwiftUI host (incl. FloatingSidebar).
+        // DnD Z-order: keep split-tab overlay above every SwiftUI host (incl. FloatingSidebar).
         if view.subviews.last !== fileDropOverlayView {
             view.addSubview(splitTabDropOverlayView, positioned: .above, relativeTo: toastOverlayHostingView)
             view.addSubview(fileDropOverlayView, positioned: .above, relativeTo: nil)

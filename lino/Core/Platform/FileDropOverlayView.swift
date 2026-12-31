@@ -23,7 +23,7 @@ final class FileDropOverlayView: NSView {
     /// Multi-pane fallback checking all currently visible Split View WKWebViews.
     var visibleWebViewsProvider: (() -> [WKWebView])?
 
-    private static let fileTypes: [NSPasteboard.PasteboardType] = [
+    static let fileTypes: [NSPasteboard.PasteboardType] = [
         .fileURL,
         NSPasteboard.PasteboardType("public.file-url"),
         NSPasteboard.PasteboardType("NSFilenamesPboardType"),

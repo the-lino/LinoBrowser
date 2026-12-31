@@ -238,6 +238,17 @@ class LauncherViewModel: ObservableObject {
         currentText = ""
     }
 
+    func detachDependencies() {
+        reset()
+        tabManager = nil
+        historyManager = nil
+        downloadManager = nil
+        appState = nil
+        privacyMode = nil
+        onSubmit = nil
+        onDismiss = nil
+    }
+
     func defaultSuggestions() -> [LauncherSuggestion] {
         guard let tabManager else { return [] }
         let containerId = tabManager.activeContainer?.id

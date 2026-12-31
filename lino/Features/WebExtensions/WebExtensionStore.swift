@@ -24,7 +24,7 @@ final class WebExtensionStore: ObservableObject {
     private let baseDirectory: URL
     private var recordsBySpace: [UUID: [WebExtensionRecord]] = [:]
     private let iconCache = NSCache<NSString, NSImage>()
-    private var manifestCapabilitiesCache: [String: (hasOptionsPage: Bool, hasPopup: Bool)] = [:]
+    private var manifestCapabilitiesCache: [String: (hasOptionsPage: Bool, hasPopup: Bool, requiresPageWebViewAttachment: Bool)] = [:]
 
     @Published private(set) var versionToken: Int = 0
 
@@ -112,7 +112,23 @@ final class WebExtensionStore: ObservableObject {
         manifestCapabilities(for: record).hasPopup
     }
 
-    private func manifestCapabilities(for record: WebExtensionRecord) -> (hasOptionsPage: Bool, hasPopup: Bool) {
+    func requiresPageWebViewAttachment(for record: WebExtensionRecord) -> Bool {
+        manifestCapabilities(for: record).requiresPageWebViewAttachment
+    }
+
+    private static let pageInteractingPermissions: Set<String> = [
+        "tabs", "activeTab", "scripting", "webRequest", "webRequestBlocking",
+        "webNavigation", "declarativeNetRequest", "declarativeNetRequestWithHostAccess",
+        "declarativeNetRequestFeedback", "cookies", "contextMenus", "menus",
+        "debugger", "pageCapture", "tabCapture", "history", "bookmarks",
+        "downloads", "sessions", "topSites", "browsingData", "privacy", "proxy",
+        "fontSettings", "contentSettings", "management", "nativeMessaging",
+        "webRequestAuthProvider", "sidePanel", "userScripts", "<all_urls>"
+    ]
+
+    private func manifestCapabilities(
+        for record: WebExtensionRecord
+    ) -> (hasOptionsPage: Bool, hasPopup: Bool, requiresPageWebViewAttachment: Bool) {
         let key = "\(record.spaceID.uuidString):\(record.id.uuidString)"
         lock.lock()
         if let cached = manifestCapabilitiesCache[key] {
@@ -125,6 +141,7 @@ final class WebExtensionStore: ObservableObject {
         let manifestURL = dir.appendingPathComponent("manifest.json")
         var hasOptions = false
         var hasPopup = false
+        var requiresPageAttachment = true
         if let data = try? Self.readJSONDataStrippingBOM(from: manifestURL),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         {
@@ -144,9 +161,35 @@ final class WebExtensionStore: ObservableObject {
             hasPopup = (defaultPopup?.isEmpty == false)
                 || (sidePanel?.isEmpty == false)
                 || (sidebarPanel?.isEmpty == false)
+
+            let hasContentScripts = !((json["content_scripts"] as? [Any])?.isEmpty ?? true)
+            let hasBackground = json["background"] != nil
+            let hasHostPerms = !((json["host_permissions"] as? [Any])?.isEmpty ?? true)
+                || !((json["optional_host_permissions"] as? [Any])?.isEmpty ?? true)
+            let hasCommands = !((json["commands"] as? [String: Any])?.isEmpty ?? true)
+            let hasDNR = json["declarative_net_request"] != nil
+            let hasWebAccessible = !((json["web_accessible_resources"] as? [Any])?.isEmpty ?? true)
+            let hasExternalConnect = json["externally_connectable"] != nil
+            let hasOverrides = json["chrome_url_overrides"] != nil || json["devtools_page"] != nil
+                || json["omnibox"] != nil || json["user_scripts"] != nil
+            let hasSidePanel = (sidePanel?.isEmpty == false) || (sidebarPanel?.isEmpty == false)
+            let declaredPerms = (json["permissions"] as? [String] ?? [])
+                + (json["optional_permissions"] as? [String] ?? [])
+            let hasPagePerm = declaredPerms.contains { perm in
+                Self.pageInteractingPermissions.contains(perm)
+                    || perm.contains("://")
+                    || perm == "<all_urls>"
+            }
+            requiresPageAttachment = hasContentScripts || hasBackground || hasHostPerms
+                || hasCommands || hasDNR || hasWebAccessible || hasExternalConnect
+                || hasOverrides || hasSidePanel || hasPagePerm
         }
 
-        let result = (hasOptionsPage: hasOptions, hasPopup: hasPopup)
+        let result = (
+            hasOptionsPage: hasOptions,
+            hasPopup: hasPopup,
+            requiresPageWebViewAttachment: requiresPageAttachment
+        )
         lock.lock()
         manifestCapabilitiesCache[key] = result
         lock.unlock()
@@ -173,6 +216,15 @@ final class WebExtensionStore: ObservableObject {
         return loadRecordsLocked(for: spaceID).contains { record in
             record.isEnabled && (!isPrivate || record.isAllowedInPrivateBrowsing)
         }
+    }
+
+    /// True only when at least one enabled extension in the Space declares content scripts,
+    /// background workers, host permissions, commands, or page/tab APIs that require attaching
+    /// `WKWebExtensionController` to page `WKWebView`s. Pure popup-only extensions skip per-tab
+    /// WebKit resource-load IPC overhead and still initialize lazily when opened from the toolbar.
+    func hasPageInteractingExtensions(for spaceID: UUID, isPrivate: Bool = false) -> Bool {
+        let enabled = enabledExtensions(for: spaceID, isPrivate: isPrivate)
+        return enabled.contains { requiresPageWebViewAttachment(for: $0) }
     }
 
     // MARK: - Local Resolution & Archive Unpacking

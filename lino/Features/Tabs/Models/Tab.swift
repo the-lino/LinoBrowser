@@ -38,6 +38,15 @@ final class TabPasswordOverlayState: ObservableObject {
     @Published var passwordTriggerOverlayState: PasswordAutofillOverlayState?
 }
 
+/// Holds truly `weak` transient references outside SwiftData's `@Model` macro expansion
+/// (which strips `weak` from `@Transient weak var` stored properties).
+private final class TabWeakRefs {
+    weak var openerTab: Tab?
+    weak var historyManager: HistoryManager?
+    weak var downloadManager: DownloadManager?
+    weak var tabManager: TabManager?
+}
+
 // MARK: - Tab
 
 @Model
@@ -64,15 +73,28 @@ class Tab: ObservableObject, Identifiable {
     }
 
     //    @Transient @Published var backgroundColor: Color = Color(.black)
+    @Transient private let weakRefs = TabWeakRefs()
     @Transient var isPlayingMedia: Bool = false
     @Transient var isPopupTab: Bool = false
-    @Transient weak var openerTab: Tab?
+    @Transient var openerTab: Tab? {
+        get { weakRefs.openerTab }
+        set { weakRefs.openerTab = newValue }
+    }
     @Transient var isLoading: Bool = false
     @Transient @Published var backgroundColor: Color = Color(nsColor: .windowBackgroundColor)
     @Transient private(set) var isDarkBackgroundColor: Bool = false
-    @Transient var historyManager: HistoryManager?
-    @Transient var downloadManager: DownloadManager?
-    @Transient var tabManager: TabManager?
+    @Transient var historyManager: HistoryManager? {
+        get { weakRefs.historyManager }
+        set { weakRefs.historyManager = newValue }
+    }
+    @Transient var downloadManager: DownloadManager? {
+        get { weakRefs.downloadManager }
+        set { weakRefs.downloadManager = newValue }
+    }
+    @Transient var tabManager: TabManager? {
+        get { weakRefs.tabManager }
+        set { weakRefs.tabManager = newValue }
+    }
     @Transient var browserPage: BrowserPage?
     @Transient var pageDelegate: TabBrowserPageDelegate?
     @Transient var isWebViewReady: Bool {
@@ -265,10 +287,13 @@ class Tab: ObservableObject, Identifiable {
             && preferredURL != lastRequestedFaviconURL
 
         // Fast path: same host with a known fresh local icon — skip SettingsStore & FileManager entirely.
-        if !domainChanged, !hasNewPreferredIcon, let localFile = faviconLocalFile,
-           !FaviconService.shared.isSavedFaviconStale(at: localFile)
-        {
-            return
+        var knownLocalFileStale: Bool?
+        if !domainChanged, !hasNewPreferredIcon, let localFile = faviconLocalFile {
+            let stale = FaviconService.shared.isSavedFaviconStale(at: localFile)
+            if !stale {
+                return
+            }
+            knownLocalFileStale = true
         }
 
         let effectivePrivate = isPrivate || container.isEphemeral
@@ -279,7 +304,16 @@ class Tab: ObservableObject, Identifiable {
         let filename = saveURL.lastPathComponent
         let isKnownOnDisk = !effectivePrivate
             && FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir)
-        let isStaleOnDisk = isKnownOnDisk && FaviconService.shared.isSavedFaviconStale(at: saveURL)
+        let isStaleOnDisk: Bool
+        if isKnownOnDisk {
+            if let knownLocalFileStale, saveURL == faviconLocalFile {
+                isStaleOnDisk = knownLocalFileStale
+            } else {
+                isStaleOnDisk = FaviconService.shared.isSavedFaviconStale(at: saveURL)
+            }
+        } else {
+            isStaleOnDisk = false
+        }
 
         if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon, !isStaleOnDisk {
             return
@@ -870,9 +904,12 @@ class Tab: ObservableObject, Identifiable {
         let privacySettings = SettingsStore.shared.privacySettings(for: container.id)
         let effectivePrivate = isPrivate || container.isEphemeral || envSettings.isEphemeral
 
-        // Recreate WebView whenever ephemeral/private storage mode or native process-pool timezone override changed.
+        // Recreate WebView whenever ephemeral/private storage mode changes, or when an explicit
+        // reload-triggering settings update changes the native process-pool timezone override.
+        // Passive background GeoIP / AdBlock refreshes (`reloadAfterApplying == false`) must never
+        // destroy a live WebView and wipe out in-progress page interactions.
         let desiredTimeZoneOverride = BrowserEngine.normalizedTimeZoneOverride(envSettings.effectiveTimezone)
-        if effectivePrivate != page.isPrivate || desiredTimeZoneOverride != page.processTimeZoneOverride {
+        if effectivePrivate != page.isPrivate || (reloadAfterApplying && desiredTimeZoneOverride != page.processTimeZoneOverride) {
             self.isPrivate = effectivePrivate
             destroyWebView()
             restoreTransientState(
@@ -891,7 +928,8 @@ class Tab: ObservableObject, Identifiable {
         let privacyScripts = envSettings.isIsolationEnabled
             ? []
             : BrowserPrivacyService.privacyScripts(for: privacySettings)
-        let nativeTZ = BrowserEngine.shared.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
+        let nativeTZ = desiredTimeZoneOverride == page.processTimeZoneOverride
+            && BrowserEngine.shared.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
         let userScripts = LinoBrowserScripts.userScripts()
             + privacyScripts
             + BrowserEnvironmentScriptBuilder.userScripts(

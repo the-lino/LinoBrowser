@@ -29,8 +29,8 @@ class DownloadManager: ObservableObject {
     private var taskDownloads: [UUID: Download] = [:]
     private var taskDestinationURLs: [UUID: URL] = [:]
     private var progressTimers: [UUID: Timer] = [:]
-    private var lastProgressPersistDate: Date = .distantPast
     private var hasLoadedInitialDownloads = false
+    private static let maxStoredDownloads = 500
     /// In-flight "Downloading…" toast ids, keyed by download id, so completion/failure
     /// can replace them instead of stacking a second toast for the same file.
     private var downloadToastIDs: [UUID: String] = [:]
@@ -46,6 +46,27 @@ class DownloadManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             self?.loadInitialDownloadsIfNeeded()
         }
+    }
+
+    deinit {
+        for timer in progressTimers.values {
+            timer.invalidate()
+        }
+    }
+
+    func shutdown() {
+        for timer in progressTimers.values {
+            timer.invalidate()
+        }
+        progressTimers.removeAll()
+        for task in managedTasks.values {
+            task.clearHandlers()
+        }
+        managedTasks.removeAll()
+        activeDownloadTasks.removeAll()
+        taskDownloads.removeAll()
+        taskDestinationURLs.removeAll()
+        downloadToastIDs.removeAll()
     }
 
     private func loadInitialDownloadsIfNeeded() {
@@ -75,8 +96,28 @@ class DownloadManager: ObservableObject {
             self.recentDownloads = downloads
             self.activeDownloads = downloads.filter { $0.status == .downloading }
             recomputeAggregateProgress()
+            if reconcileStaleActive {
+                pruneOverflowDownloadsIfNeeded()
+            }
         } catch {
             // Failed to load downloads
+        }
+    }
+
+    private func pruneOverflowDownloadsIfNeeded() {
+        var overflowDescriptor = FetchDescriptor<Download>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        overflowDescriptor.fetchOffset = Self.maxStoredDownloads
+        overflowDescriptor.fetchLimit = 200
+        guard let overflow = try? modelContext.fetch(overflowDescriptor), !overflow.isEmpty else { return }
+        var deletedAny = false
+        for item in overflow where item.status != .downloading {
+            modelContext.delete(item)
+            deletedAny = true
+        }
+        if deletedAny {
+            try? modelContext.save()
         }
     }
 
@@ -145,13 +186,9 @@ class DownloadManager: ObservableObject {
     func updateDownloadProgress(_ download: Download, downloadedBytes: Int64, totalBytes: Int64) {
         download.updateProgress(downloadedBytes: downloadedBytes, totalBytes: totalBytes)
         recomputeAggregateProgress()
-
-        // Throttle SwiftData SQLite flushes to every 2 seconds instead of 10 Hz
-        let now = Date()
-        if now.timeIntervalSince(lastProgressPersistDate) >= 2.0 {
-            lastProgressPersistDate = now
-            try? modelContext.save()
-        }
+        // Progress bytes stay in memory until terminal state (`completeDownload`/`failDownload`/
+        // `cancelDownload`), avoiding synchronous SQLite WAL flushes on the shared main ModelContext
+        // every 2s while browsing.
     }
 
     func completeDownload(_ download: Download, destinationURL: URL) {
@@ -322,9 +359,15 @@ class DownloadManager: ObservableObject {
     }
 
     func clearCompletedDownloads() {
-        let completedDownloads = recentDownloads.filter { $0.status == .completed }
-        for download in completedDownloads {
-            modelContext.delete(download)
+        let allDescriptor = FetchDescriptor<Download>()
+        if let all = try? modelContext.fetch(allDescriptor) {
+            for download in all where download.status == .completed {
+                modelContext.delete(download)
+            }
+        } else {
+            for download in recentDownloads where download.status == .completed {
+                modelContext.delete(download)
+            }
         }
 
         try? modelContext.save()
@@ -332,11 +375,15 @@ class DownloadManager: ObservableObject {
     }
 
     func clearNonActiveDownloads() {
-        let nonActive = recentDownloads.filter {
-            $0.status == .completed || $0.status == .failed || $0.status == .cancelled
-        }
-        for download in nonActive {
-            modelContext.delete(download)
+        let allDescriptor = FetchDescriptor<Download>()
+        if let all = try? modelContext.fetch(allDescriptor) {
+            for download in all where download.status == .completed || download.status == .failed || download.status == .cancelled {
+                modelContext.delete(download)
+            }
+        } else {
+            for download in recentDownloads where download.status == .completed || download.status == .failed || download.status == .cancelled {
+                modelContext.delete(download)
+            }
         }
 
         try? modelContext.save()

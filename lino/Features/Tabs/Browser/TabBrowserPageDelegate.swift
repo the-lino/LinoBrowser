@@ -373,7 +373,9 @@ final class TabBrowserPageDelegate: BrowserPageDelegate {
 
     @MainActor
     func handleWebContentProcessTermination(for tab: Tab, now: Date = Date()) {
-        guard tab.tabManager?.activeTab?.id == tab.id else {
+        let isVisible = (tab.tabManager?.visibleTabIDs.contains(tab.id) ?? false)
+            || (tab.tabManager?.activeTab?.id == tab.id)
+        guard isVisible else {
             rapidProcessTerminationCount = 0
             lastProcessTerminationAt = nil
             tab.destroyWebView(preserveInteractionState: true)

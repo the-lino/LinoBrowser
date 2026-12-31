@@ -12,8 +12,8 @@ private final class TabSwitcherSnapshotBox {
     init(_ snapshot: TabSnapshot) { self.snapshot = snapshot }
 }
 
-private enum TabSwitcherSnapshotCache {
-    static let shared: NSCache<NSUUID, TabSwitcherSnapshotBox> = {
+enum TabSwitcherSnapshotCache {
+    private static let shared: NSCache<NSUUID, TabSwitcherSnapshotBox> = {
         let cache = NSCache<NSUUID, TabSwitcherSnapshotBox>()
         cache.countLimit = 12
         return cache
@@ -27,6 +27,10 @@ private enum TabSwitcherSnapshotCache {
 
     static func store(_ snapshot: TabSnapshot, for tabID: UUID) {
         shared.setObject(TabSwitcherSnapshotBox(snapshot), forKey: tabID as NSUUID)
+    }
+
+    static func clear() {
+        shared.removeAllObjects()
     }
 }
 
@@ -324,10 +328,10 @@ struct FloatingTabSwitcher: View {
             let currentURL = tab.currentPageURL?.absoluteString ?? ""
             if let existing = tabSnapshots[tab] ?? TabSwitcherSnapshotCache.snapshot(for: tab.id) {
                 seeded[tab] = existing
-                if existing.url != currentURL || (now - existing.capturedAt) > TabSwitcherSnapshotCache.freshTTL {
+                if !tab.isFrozen, existing.url != currentURL || (now - existing.capturedAt) > TabSwitcherSnapshotCache.freshTTL {
                     staleTabs.append((tab, currentURL))
                 }
-            } else {
+            } else if !tab.isFrozen {
                 staleTabs.append((tab, currentURL))
             }
         }

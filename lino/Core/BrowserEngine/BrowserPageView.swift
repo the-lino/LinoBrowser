@@ -5,6 +5,15 @@ final class BrowserPageHostView: NSView {
     private(set) weak var hostedContentView: NSView?
     private weak var hostedPage: BrowserPage?
     private var mountedPagesByViewID: [ObjectIdentifier: WeakBrowserPage] = [:]
+    /// Bounded MRU stack of recently used background views kept attached (`isHidden = true`,
+    /// `receivesPointerEvents = false`) following `the-ora/browser`'s `WarmTabs` pattern.
+    /// Defaults to `0` (immediate detach) unless configured by `BrowserPaneSlot`.
+    var maxWarmAttachedViews: Int = 0 {
+        didSet {
+            pruneWarmViewsIfNeeded()
+        }
+    }
+    private var warmMRUViews: [NSView] = []
     private var appliedCornerRadius: CGFloat = 0
     private var appliedMaskedCorners: CACornerMask = [
         .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner
@@ -56,25 +65,39 @@ final class BrowserPageHostView: NSView {
     }
 
     func host(page newPage: BrowserPage?, keepPreviousCompositing: Bool = false) {
+        let wasAlreadyAttachedWarm = newPage.map { $0.contentView.superview === self } ?? false
         if let newPage {
             newPage.resumePageIfNeeded()
+            newPage.receivesPointerEvents = true
             mountedPagesByViewID[ObjectIdentifier(newPage.contentView)] = WeakBrowserPage(newPage)
             if let currentIsDarkAppearance {
                 newPage.applyUnderPageBackgroundColor(isDark: currentIsDarkAppearance)
             }
         }
         let previousPage = hostedPage
+        let willKeepPreviousWarm = !keepPreviousCompositing
+            && maxWarmAttachedViews > 0
+            && newPage != nil
+            && previousPage != nil
+            && previousPage !== newPage
         if let previousPage, previousPage !== newPage, !keepPreviousCompositing {
-            previousPage.captureScrollStateBeforeHide()
+            previousPage.receivesPointerEvents = false
+            if !willKeepPreviousWarm {
+                previousPage.captureScrollStateBeforeHide()
+            }
         }
         host(contentView: newPage?.contentView, keepPreviousCompositing: keepPreviousCompositing)
         if let previousPage, previousPage !== newPage, !keepPreviousCompositing {
             previousPage.setHidden(true)
-            mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousPage.contentView))
+            if previousPage.contentView.superview !== self {
+                mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousPage.contentView))
+            }
         }
         if let newPage {
             newPage.setHidden(false)
-            newPage.restoreScrollStateAfterShow()
+            if !wasAlreadyAttachedWarm {
+                newPage.restoreScrollStateAfterShow()
+            }
         }
         hostedPage = newPage
         pruneDeadPages()
@@ -93,13 +116,19 @@ final class BrowserPageHostView: NSView {
         if let previousContentView, previousContentView !== newContentView {
             previousContentView.isHidden = true
             if !keepPreviousCompositing {
-                // Detach inactive WKWebViews from the NSWindow hierarchy so WebKit's
-                // `inactiveSchedulingPolicy = .suspend` can freeze JS/layout, mark GPU layers
-                // volatile, and avoid broadcasting window activity-state IPC to hidden tabs.
-                if previousContentView.superview === self {
-                    previousContentView.removeFromSuperview()
+                if newContentView != nil, maxWarmAttachedViews > 0, previousContentView.superview === self {
+                    // Keep recently used views attached (hidden, zero pointer events) so switching
+                    // between active working tabs avoids `viewDidMoveToWindow` IPC stalls and
+                    // preserves inner SPA scroll containers natively.
+                    warmMRUViews.removeAll { $0 === previousContentView }
+                    warmMRUViews.append(previousContentView)
+                } else {
+                    if previousContentView.superview === self {
+                        previousContentView.removeFromSuperview()
+                    }
+                    warmMRUViews.removeAll { $0 === previousContentView }
+                    mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousContentView))
                 }
-                mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousContentView))
             }
         }
 
@@ -109,6 +138,7 @@ final class BrowserPageHostView: NSView {
                     subview.isHidden = true
                     subview.removeFromSuperview()
                 }
+                warmMRUViews.removeAll()
                 mountedPagesByViewID.removeAll()
             }
             hostedContentView = nil
@@ -117,6 +147,7 @@ final class BrowserPageHostView: NSView {
             return
         }
 
+        warmMRUViews.removeAll { $0 === newContentView }
         configure(contentView: newContentView)
 
         if let previousHost = newContentView.superview as? BrowserPageHostView,
@@ -131,6 +162,10 @@ final class BrowserPageHostView: NSView {
             frameChanged = true
         }
 
+        // Set visible state BEFORE addSubview so WKWebView.viewDidMoveToWindow() delivers a single
+        // ActivityState transition instead of a hidden-attach + unhide double synchronous IPC stall.
+        newContentView.isHidden = false
+
         if newContentView.superview !== self {
             if newContentView.superview != nil {
                 newContentView.removeFromSuperview()
@@ -139,14 +174,19 @@ final class BrowserPageHostView: NSView {
         }
 
         if !keepPreviousCompositing {
+            pruneWarmViewsIfNeeded()
+            let retainedWarmIDs = Set(warmMRUViews.map { ObjectIdentifier($0) })
             for subview in subviews where subview !== newContentView {
-                subview.isHidden = true
-                subview.removeFromSuperview()
-                mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(subview))
+                if retainedWarmIDs.contains(ObjectIdentifier(subview)) {
+                    subview.isHidden = true
+                } else {
+                    subview.isHidden = true
+                    subview.removeFromSuperview()
+                    mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(subview))
+                }
             }
         }
 
-        newContentView.isHidden = false
         hostedContentView = newContentView
 
         if frameChanged {
@@ -154,7 +194,7 @@ final class BrowserPageHostView: NSView {
             newContentView.needsLayout = true
         }
 
-        if shouldRestoreFirstResponder {
+        if shouldRestoreFirstResponder, window?.firstResponder !== newContentView {
             window?.makeFirstResponder(newContentView)
         }
     }
@@ -162,12 +202,43 @@ final class BrowserPageHostView: NSView {
     func detach(contentView: NSView) {
         let id = ObjectIdentifier(contentView)
         mountedPagesByViewID.removeValue(forKey: id)
+        warmMRUViews.removeAll { $0 === contentView }
         if hostedContentView === contentView {
             hostedContentView = nil
             hostedPage = nil
         }
         if contentView.superview === self {
+            contentView.isHidden = true
             contentView.removeFromSuperview()
+        }
+    }
+
+    func detachAllWarmBackgroundViews() {
+        let toDetach = warmMRUViews
+        warmMRUViews.removeAll()
+        for view in toDetach where view !== hostedContentView {
+            let id = ObjectIdentifier(view)
+            mountedPagesByViewID[id]?.value?.captureScrollStateBeforeHide()
+            mountedPagesByViewID.removeValue(forKey: id)
+            view.isHidden = true
+            if view.superview === self {
+                view.removeFromSuperview()
+            }
+        }
+    }
+
+    private func pruneWarmViewsIfNeeded() {
+        let limit = max(0, maxWarmAttachedViews)
+        while warmMRUViews.count > limit {
+            let evicted = warmMRUViews.removeFirst()
+            guard evicted !== hostedContentView else { continue }
+            let id = ObjectIdentifier(evicted)
+            mountedPagesByViewID[id]?.value?.captureScrollStateBeforeHide()
+            mountedPagesByViewID.removeValue(forKey: id)
+            evicted.isHidden = true
+            if evicted.superview === self {
+                evicted.removeFromSuperview()
+            }
         }
     }
 
@@ -195,6 +266,7 @@ final class BrowserPageHostView: NSView {
     private func releaseHostedContentView(_ contentView: NSView) {
         let id = ObjectIdentifier(contentView)
         mountedPagesByViewID.removeValue(forKey: id)
+        warmMRUViews.removeAll { $0 === contentView }
         if contentView.superview === self {
             contentView.removeFromSuperview()
         }
@@ -253,9 +325,12 @@ final class BackgroundMediaHostView: NSView {
         }
 
         for contentView in contentViews {
-            // Never steal a view currently hosted by an active BrowserPageHostView
-            if contentView.superview is BrowserPageHostView {
-                continue
+            // Never steal the active visible view from a BrowserPageHostView; warm-hidden siblings can move cleanly.
+            if let host = contentView.superview as? BrowserPageHostView {
+                if host.hostedContentView === contentView {
+                    continue
+                }
+                host.detach(contentView: contentView)
             }
             contentView.wantsLayer = true
             contentView.autoresizingMask = []

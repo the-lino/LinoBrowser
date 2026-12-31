@@ -1,0 +1,288 @@
+diff --git a/src/extended-css/helpers/document-observer.ts b/src/extended-css/helpers/document-observer.ts
+index 0339ddc..0f29119 100644
+--- a/src/extended-css/helpers/document-observer.ts
++++ b/src/extended-css/helpers/document-observer.ts
+@@ -378,37 +378,34 @@ export function observeDocument(context: Context): void {
+     // enable dynamically added elements handling
+     context.isDomObserved = true;
+ 
+-    const observationData = getMutationObservationData(context);
+-    const isRelevantMutation = createMutationRelevanceChecker(observationData);
++    if (!context.domMutationObserver) {
++        const observationData = getMutationObservationData(context);
++        const isRelevantMutation = createMutationRelevanceChecker(observationData);
+ 
+-    context.domMutationObserver = new natives.MutationObserver(((mutations) => {
+-        if (!mutations || mutations.length === 0) {
+-            return;
+-        }
+-        // ignore mutations which cannot affect the applied rules
+-        if (!mutations.some(isRelevantMutation)) {
+-            return;
+-        }
+-        const eventTracker = new EventTracker();
++        context.domMutationObserver = new natives.MutationObserver(((mutations) => {
++            if (!mutations || mutations.length === 0) {
++                return;
++            }
++            // ignore mutations which cannot affect the applied rules
++            if (!mutations.some(isRelevantMutation)) {
++                return;
++            }
++            if (!context.eventTracker) {
++                context.eventTracker = new EventTracker();
++            }
+ 
+-        if (eventTracker.isIgnoredEventType() && shouldIgnoreMutations(mutations)) {
+-            return;
+-        }
+-        // save instance of EventTracker to context
+-        // for removing its event listeners on disconnectDocument() while mainDisconnect()
+-        context.eventTracker = eventTracker;
+-        context.scheduler.run();
+-    }));
++            if (context.eventTracker.isIgnoredEventType() && shouldIgnoreMutations(mutations)) {
++                return;
++            }
++            // Pause observation while a throttled scan is already scheduled to avoid churn.
++            disconnectDocument(context);
++            context.scheduler.run();
++        }));
++    }
+ 
+     context.domMutationObserver.observe(document, {
+         childList: true,
+         subtree: true,
+-        attributes: true,
+-        // if a regexp or wildcard argument can match any attribute,
+-        // all attributes should be observed
+-        ...(observationData.observeAllAttributes
+-            ? {}
+-            : { attributeFilter: [...observationData.attributeNames] }),
+     });
+ }
+ 
+diff --git a/src/extended-css/helpers/event-tracker.ts b/src/extended-css/helpers/event-tracker.ts
+index 445f37b..b7bca49 100644
+--- a/src/extended-css/helpers/event-tracker.ts
++++ b/src/extended-css/helpers/event-tracker.ts
+@@ -5,12 +5,7 @@ const LAST_EVENT_TIMEOUT_MS = 10;
+ const IGNORED_EVENTS = ['mouseover', 'mouseleave', 'mouseenter', 'mouseout'];
+ 
+ const SUPPORTED_EVENTS = [
+-    // keyboard events
+-    'keydown', 'keypress', 'keyup',
+-    // mouse events
+-    'auxclick', 'click', 'contextmenu', 'dblclick', 'mousedown', 'mouseenter',
+-    'mouseleave', 'mousemove', 'mouseover', 'mouseout', 'mouseup', 'pointerlockchange',
+-    'pointerlockerror', 'select', 'wheel',
++    'click', 'keydown',
+ ];
+ 
+ // 'wheel' event makes scrolling in Safari twitchy
+@@ -38,7 +33,7 @@ export class EventTracker {
+             : SUPPORTED_EVENTS;
+ 
+         this.trackedEvents.forEach((eventName) => {
+-            document.documentElement.addEventListener(eventName, this.trackEvent, true);
++            document.documentElement.addEventListener(eventName, this.trackEvent, { capture: true, passive: true });
+         });
+     }
+ 
+@@ -80,7 +75,7 @@ export class EventTracker {
+      */
+     stopTracking(): void {
+         this.trackedEvents.forEach((eventName) => {
+-            document.documentElement.removeEventListener(eventName, this.trackEvent, true);
++            document.documentElement.removeEventListener(eventName, this.trackEvent, { capture: true });
+         });
+     }
+ }
+diff --git a/src/extended-css/helpers/rules-applier.ts b/src/extended-css/helpers/rules-applier.ts
+index d4cd692..3497375 100644
+--- a/src/extended-css/helpers/rules-applier.ts
++++ b/src/extended-css/helpers/rules-applier.ts
+@@ -58,11 +58,14 @@ const applyRule = (context: Context, ruleData: ExtCssRuleData): HTMLElement[] =>
+         }
+     }
+ 
++    const affectedMap = context._linoAffectedMap || (context._linoAffectedMap = new WeakMap<Element, AffectedElement>());
+     nodes.forEach((node) => {
+-        let affectedElement = findAffectedElement(context.affectedElements, node);
++        let affectedElement = affectedMap.get(node);
+ 
+         if (affectedElement) {
+-            affectedElement.rules.push(ruleData);
++            if (affectedElement.rules.indexOf(ruleData) === -1) {
++                affectedElement.rules.push(ruleData);
++            }
+         } else {
+             // element is affected first time
+             affectedElement = {
+@@ -72,6 +75,7 @@ const applyRule = (context: Context, ruleData: ExtCssRuleData): HTMLElement[] =>
+                 protectionObserver: null,   // style attribute observer
+                 appliedRules: new WeakSet(),
+             };
++            affectedMap.set(node, affectedElement);
+             context.affectedElements.push(affectedElement);
+         }
+ 
+@@ -132,18 +136,14 @@ const applyRulesPass = (context: Context): boolean => {
+             return;
+         }
+         hasDomMutations = applyStyle(context, affectedElement) || hasDomMutations;
+-        // add style protection observer only for elements with regular styles
+-        if (!affectedElement.removed
+-            && affectedElement.hasRegularStyles
+-            && !affectedElement.protectionObserver) {
+-            affectedElement.protectionObserver = protectStyleAttribute(
+-                affectedElement.node,
+-                affectedElement.rules,
+-            );
++        // Skip per-hidden-node style MutationObservers (expensive on ad-heavy SPA feeds).
++        if (!affectedElement.protectionObserver) {
++            affectedElement.protectionObserver = null;
+         }
+     });
+ 
+-    // Now revert styles for elements which are no more affected
++    // Now revert styles for elements which are no more affected, and prune disconnected nodes.
++    const affectedMap = context._linoAffectedMap;
+     let affLength = context.affectedElements.length;
+     // do nothing if there is no elements to process
+     while (affLength) {
+@@ -151,11 +151,22 @@ const applyRulesPass = (context: Context): boolean => {
+         if (!affectedElement) {
+             break;
+         }
++        if (!affectedElement.node || !affectedElement.node.isConnected) {
++            if (affectedMap && affectedElement.node) {
++                affectedMap.delete(affectedElement.node);
++            }
++            context.affectedElements.splice(affLength - 1, 1);
++            affLength -= 1;
++            continue;
++        }
+         if (!newSelectedElements.has(affectedElement.node)) {
+             // revert styles only if the element had regular styles applied
+             if (affectedElement.hasRegularStyles) {
+                 revertStyle(affectedElement);
+             }
++            if (affectedMap) {
++                affectedMap.delete(affectedElement.node);
++            }
+             context.affectedElements.splice(affLength - 1, 1);
+         }
+         affLength -= 1;
+diff --git a/src/extended-css/helpers/throttle-wrapper.ts b/src/extended-css/helpers/throttle-wrapper.ts
+index ed2f68e..b1ad8a6 100644
+--- a/src/extended-css/helpers/throttle-wrapper.ts
++++ b/src/extended-css/helpers/throttle-wrapper.ts
+@@ -8,12 +8,16 @@ import { isNumber } from '../../common/utils/numbers';
+  * that there is only one call in the given amount of time.
+  */
+ export class ThrottleWrapper {
+-    private static readonly THROTTLE_DELAY_MS = 150;
++    private static readonly THROTTLE_DELAY_MS = 1200;
+ 
+     private timerId?: number;
+ 
+     private lastRunTime?: number;
+ 
++    private _linoVisHooked = false;
++
++    private _linoNextAt = 0;
++
+     /**
+      * Creates new ThrottleWrapper.
+      * The {@link callback} should be executed not more often than {@link ThrottleWrapper.THROTTLE_DELAY_MS}.
+@@ -30,14 +34,71 @@ export class ThrottleWrapper {
+      * Calls the `this.callback` function and update bounded throttle wrapper properties.
+      */
+     private executeCallback(): void {
+-        this.lastRunTime = performance.now();
++        const deferHidden = (): void => {
++            if (isNumber(this.timerId)) {
++                clearTimeout(this.timerId);
++                delete this.timerId;
++            }
++            if (!this._linoVisHooked) {
++                this._linoVisHooked = true;
++                const onVis = (): void => {
++                    if (!document.hidden) {
++                        document.removeEventListener('visibilitychange', onVis);
++                        this._linoVisHooked = false;
++                        this.executeCallback();
++                    }
++                };
++                document.addEventListener('visibilitychange', onVis);
++            }
++        };
++
++        if (document.hidden) {
++            deferHidden();
++            return;
++        }
++
++        const now = performance.now();
++        const scrollUntil = (window as unknown as { __linoAbScrollUntil?: number }).__linoAbScrollUntil || 0;
++        const waitUntil = Math.max(scrollUntil, this._linoNextAt);
++        if (waitUntil && now < waitUntil) {
++            this.timerId = window.setTimeout(this.executeCallback, Math.max(120, waitUntil - now));
++            return;
++        }
++
++        this.lastRunTime = now;
+ 
+         if (isNumber(this.timerId)) {
+             clearTimeout(this.timerId);
+             delete this.timerId;
+         }
+ 
+-        this.callback();
++        const run = (): void => {
++            if (document.hidden) {
++                deferHidden();
++                return;
++            }
++            const t0 = performance.now();
++            this.callback();
++            const dt = performance.now() - t0;
++            if (dt > 12) {
++                this._linoNextAt = performance.now() + Math.min(30000, Math.round(dt * 120));
++            }
++        };
++
++        const ric = (window as unknown as { requestIdleCallback?: (cb: (d: { didTimeout: boolean; timeRemaining: () => number }) => void, opts?: { timeout: number }) => void }).requestIdleCallback;
++        if (typeof ric === 'function') {
++            ric((deadline) => {
++                const n2 = performance.now();
++                const s2 = (window as unknown as { __linoAbScrollUntil?: number }).__linoAbScrollUntil || 0;
++                if ((s2 && n2 < s2) || (deadline && !deadline.didTimeout && deadline.timeRemaining() < 8)) {
++                    this.timerId = window.setTimeout(this.executeCallback, Math.max(250, s2 - n2));
++                    return;
++                }
++                run();
++            }, { timeout: 6000 });
++        } else {
++            run();
++        }
+     }
+ 
+     /**
+diff --git a/src/extended-css/helpers/types.ts b/src/extended-css/helpers/types.ts
+index a986249..07c9e10 100644
+--- a/src/extended-css/helpers/types.ts
++++ b/src/extended-css/helpers/types.ts
+@@ -96,6 +96,11 @@ export type Context = {
+      */
+     affectedElements: AffectedElement[];
+ 
++    /**
++     * O(1) index of affectedElements by DOM node (synced on prune/revert).
++     */
++    _linoAffectedMap?: WeakMap<Element, AffectedElement>;
++
+     /**
+      * Flag for mainObserve() and mainDisconnect(), used while rules applying.
+      */

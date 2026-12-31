@@ -218,7 +218,7 @@ struct LauncherView: View {
                     NSEvent.removeMonitor(monitor)
                     mouseMonitor = nil
                 }
-                viewModel.reset()
+                viewModel.detachDependencies()
                 input = ""
                 match = nil
                 isTextFieldFocused = false

@@ -135,7 +135,7 @@ struct BrowserPageHostViewTests {
         defer { page.teardown() }
 
         let webView = try #require(page.contentView as? WKWebView)
-        #expect(webView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+        #expect(webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
 
         host.host(page: page)
         webView.loadHTMLString("<!doctype html><html><body><script>window.__linoState = 42;</script>ok</body></html>", baseURL: URL(string: "https://example.com"))
@@ -589,6 +589,66 @@ struct BrowserPageHostViewTests {
             }
         }
         #expect(preserved == 456)
+    }
+
+    /// Runs before `mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks` switches
+    /// the XCTest host to `.regular` NSApp activation policy (whose outer XCTest autorelease pool
+    /// does not drain between `Task.sleep` turns the way `NSApp.run()` does in production).
+    @Test func closingWindowReleasesTabManagerAndBreaksTabRetainCycle() async throws {
+        final class WeakRefs {
+            weak var shell: BrowserShellViewController?
+            weak var services: WindowServicesHost?
+            weak var tabManager: TabManager?
+            weak var downloadManager: DownloadManager?
+            weak var historyManager: HistoryManager?
+        }
+        let refs = WeakRefs()
+
+        // Create the window in a synchronous helper so Swift Debug (-Onone) async frames
+        // do not keep temporary strong references across `await Task.sleep`.
+        func makeTestWindow() -> NSWindow {
+            let services = WindowServicesHost(isPrivate: true)
+            let shell = BrowserShellViewController(services: services)
+            refs.shell = shell
+            refs.services = services
+            refs.tabManager = services.tabManager
+            refs.downloadManager = services.downloadManager
+            refs.historyManager = services.historyManager
+
+            let win = WindowFactory.makeMainWindow(
+                contentViewController: shell,
+                size: CGSize(width: 800, height: 600),
+                minSize: NSSize(width: 500, height: 360)
+            )
+            _ = services.tabManager.openTab(
+                url: URL(string: "about:blank")!,
+                historyManager: services.historyManager,
+                downloadManager: services.downloadManager,
+                focusAfterOpening: true,
+                isPrivate: true
+            )
+            return win
+        }
+
+        var window: NSWindow? = autoreleasepool { makeTestWindow() }
+        try await Task.sleep(nanoseconds: 120_000_000)
+        autoreleasepool { window?.close() }
+        // Wait for next runloop turn where `teardownOnWindowClose` detaches `contentViewController`.
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(autoreleasepool { window?.contentViewController == nil })
+        autoreleasepool { window = nil }
+        for _ in 0..<20 {
+            if refs.shell == nil && refs.services == nil && refs.tabManager == nil && refs.downloadManager == nil && refs.historyManager == nil {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        #expect(refs.shell == nil)
+        #expect(refs.services == nil)
+        #expect(refs.tabManager == nil)
+        #expect(refs.downloadManager == nil)
+        #expect(refs.historyManager == nil)
     }
 
     @Test func mainWindowEnablesMouseMovedWithoutRootHostingWrapperAndRoutesClicks() async throws {
@@ -2457,6 +2517,417 @@ struct BrowserPageHostViewTests {
         #expect(beforeTitle != afterTitle)
     }
 
+    // MARK: - Long-Session Endurance & Browsing Smoothness Guardrails
+
+    @Test func hostSetsVisibleBeforeAddSubviewSoViewDidMoveToWindowSeesSingleVisibleState() {
+        let host = makeHost()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        let view = TrackingContentView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.isHidden = true
+
+        host.host(contentView: view)
+
+        #expect(view.superview === host)
+        #expect(view.isHidden == false)
+        #expect(view.wasHiddenDuringMoveToWindow == false)
+    }
+
+    @Test func splitViewLiveDragEmitsZeroObjectWillChangeBroadcasts() {
+        let store = SplitViewStore.ephemeral()
+        let spaceID = UUID()
+        let tabA = UUID()
+        let tabB = UUID()
+        guard let group = store.createSplit(tabIDs: [tabA, tabB], in: spaceID, preset: .horizontal),
+              case let .branch(branchID, _, _, _, _) = group.root
+        else {
+            Issue.record("Failed to create split group")
+            return
+        }
+
+        var liveBroadcasts = 0
+        let sub = store.objectWillChange.sink { _ in liveBroadcasts += 1 }
+        defer { sub.cancel() }
+
+        for i in 1...40 {
+            let ratio = 0.25 + CGFloat(i) * 0.01
+            store.updateBranchRatio(ratio, branchID: branchID, for: group.id, spaceID: spaceID, persist: false)
+        }
+        #expect(liveBroadcasts == 0)
+
+        let revBefore = store.revision
+        store.updateBranchRatio(0.6, branchID: branchID, for: group.id, spaceID: spaceID, persist: true)
+        #expect(store.revision == revBefore + 1)
+    }
+
+    @Test func periodicInteractionStatePruningAgesOldAndCapsAggregateBytes() throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+        let tabManager = TabManager(
+            modelContainer: container,
+            modelContext: context,
+            mediaController: MediaController(),
+            startBackgroundMaintenance: false
+        )
+        tabManager.suppressesWebViewCreation = true
+        defer { tabManager.shutdown() }
+        let space = try #require(tabManager.activeContainer)
+        let now = Date()
+
+        let agedTab = Lino.Tab(url: URL(string: "https://aged.example.com")!, title: "Aged", container: space, type: .normal, order: 1, tabManager: tabManager, isPrivate: true)
+        agedTab.lastAccessedAt = now.addingTimeInterval(-7 * 60 * 60)
+        agedTab.savedInteractionState = Data(repeating: 0xAA, count: 100 * 1024)
+
+        let recentHeavy1 = Lino.Tab(url: URL(string: "https://h1.example.com")!, title: "H1", container: space, type: .normal, order: 2, tabManager: tabManager, isPrivate: true)
+        recentHeavy1.lastAccessedAt = now.addingTimeInterval(-10 * 60)
+        recentHeavy1.savedInteractionState = Data(repeating: 0xBB, count: 500 * 1024)
+
+        let recentHeavy2 = Lino.Tab(url: URL(string: "https://h2.example.com")!, title: "H2", container: space, type: .normal, order: 3, tabManager: tabManager, isPrivate: true)
+        recentHeavy2.lastAccessedAt = now.addingTimeInterval(-2 * 60)
+        recentHeavy2.savedInteractionState = Data(repeating: 0xCC, count: 500 * 1024)
+
+        for t in [agedTab, recentHeavy1, recentHeavy2] {
+            context.insert(t)
+            space.tabs.append(t)
+        }
+
+        tabManager.pruneStaleInteractionStates(in: [space], now: now, maxAge: 6 * 60 * 60, maxTotalBytes: 600 * 1024)
+
+        #expect(agedTab.savedInteractionState == nil)
+        #expect(recentHeavy1.savedInteractionState == nil)
+        #expect(recentHeavy2.savedInteractionState != nil)
+    }
+
+    @Test func releaseProfileEvictsPersistentSpaceProfileFromCache() {
+        let spaceID = UUID()
+        let first = BrowserEngine.shared.makeProfile(identifier: spaceID, isPrivate: false)
+        let same = BrowserEngine.shared.makeProfile(identifier: spaceID, isPrivate: false)
+        #expect(first === same)
+
+        BrowserEngine.shared.releaseProfile(identifier: spaceID, isPrivate: false)
+        let second = BrowserEngine.shared.makeProfile(identifier: spaceID, isPrivate: false)
+        #expect(first !== second)
+        BrowserEngine.shared.releaseProfile(identifier: spaceID, isPrivate: false)
+    }
+
+    @Test func downloadManagerClearCompletedDeletesAllDatabaseRowsBeyondRecent50() throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+        let dm = DownloadManager(modelContainer: container, modelContext: context)
+        defer { dm.shutdown() }
+
+        for i in 0..<65 {
+            let d = Download(
+                originalURL: URL(string: "https://example.com/file-\(i).bin")!,
+                fileName: "file-\(i).bin",
+                fileSize: 1024
+            )
+            d.markCompleted(destinationURL: URL(fileURLWithPath: "/tmp/file-\(i).bin"))
+            context.insert(d)
+        }
+        try context.save()
+
+        dm.clearCompletedDownloads()
+        let remaining = try context.fetch(FetchDescriptor<Download>())
+        #expect(remaining.isEmpty)
+    }
+
+    @Test func userscriptXHRAbortAlwaysInvokesReplyHandler() async throws {
+        let reqID = "abort-test-\(UUID().uuidString)"
+        let pageID = ObjectIdentifier(NSObject())
+        let reply: [String: Any] = await withCheckedContinuation { cont in
+            let req = UserscriptXHRRequest(
+                requestID: reqID,
+                method: "GET",
+                urlString: "https://10.255.255.1/hang",
+                headers: [:],
+                bodyData: nil,
+                responseType: "text",
+                timeoutMs: 15_000,
+                anonymous: true
+            )
+            UserscriptXHRService.shared.send(req, spaceID: UUID(), pageID: pageID) { payload in
+                cont.resume(returning: payload)
+            }
+            UserscriptXHRService.shared.abort(requestID: reqID)
+        }
+        #expect((reply["status"] as? Int) == 0)
+        #expect((reply["error"] as? String)?.isEmpty == false)
+    }
+
+    @Test func scrollGuardAndNetworkActivityScriptsIncludeTimeBudgetAndHiddenWeakRefReap() {
+        let combined = LinoBrowserScripts.userScripts().map(\.source).joined(separator: "\n")
+        #expect(combined.contains("MAX_SCAN_MS = 6"))
+        #expect(combined.contains("MAX_NODES = 6000"))
+        #expect(combined.contains("document.hidden && lastActive"))
+        #expect(combined.contains("MAX_CHECK_MS = 8"))
+        #expect(combined.contains("definitelyUnmatchedByFastToken"))
+    }
+
+    @Test func idleBackgroundSchedulingDemotesToSuspendAndRestoresOnVisible() async throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+        let media = MediaController()
+        let tm = TabManager(modelContainer: container, modelContext: context, mediaController: media, isPrivateWindow: true)
+        defer { tm.shutdown() }
+        let hm = HistoryManager(modelContainer: container, modelContext: context)
+        let dm = DownloadManager(modelContainer: container, modelContext: context)
+        defer { dm.shutdown() }
+
+        let space = TabContainer(name: "Test", emoji: "🧪")
+        context.insert(space)
+        tm.activeContainer = space
+
+        let activeTab = try #require(tm.openTab(url: URL(string: "about:blank")!, historyManager: hm, downloadManager: dm, isPrivate: true))
+        let bgTab = try #require(tm.openTab(url: URL(string: "about:blank")!, historyManager: hm, downloadManager: dm, isPrivate: true))
+        tm.activeTab = activeTab
+
+        let bgWebView = try #require(bgTab.browserPage?.contentView as? WKWebView)
+        bgWebView.loadHTMLString("<!doctype html><html><body>idle</body></html>", baseURL: URL(string: "https://bg.example.com"))
+        for _ in 0..<40 where bgWebView.isLoading {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        bgTab.isLoading = false
+        bgTab.lastAccessedAt = Date().addingTimeInterval(-120)
+        #expect(bgWebView.isLoading == false)
+        #expect(bgWebView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+
+        let demoted = tm.demoteIdleBackgroundScheduling(now: Date(), minIdleSeconds: 90, containers: [space])
+        #expect(demoted == 1)
+        #expect(bgWebView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+
+        // Becoming visible restores .throttle immediately.
+        bgTab.browserPage?.setHidden(false)
+        #expect(bgWebView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+
+        // Popup opener with background suspension disabled stays .none and is never demoted.
+        bgTab.browserPage?.setBackgroundSuspensionDisabled(true)
+        #expect(tm.demoteIdleBackgroundScheduling(now: Date(), minIdleSeconds: 0, containers: [space]) == 0)
+        #expect(bgWebView.configuration.preferences.inactiveSchedulingPolicy == .none)
+    }
+
+    @Test func warningMemoryPressureReclaimsMultipleHeavyTabsPastRunawayToMeet8GBBudget() throws {
+        let schema = Schema([TabContainer.self, Lino.Tab.self, Folder.self, History.self, Download.self])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = ModelContext(container)
+        let media = MediaController()
+        let tm = TabManager(modelContainer: container, modelContext: context, mediaController: media, isPrivateWindow: true)
+        defer { tm.shutdown() }
+
+        let space = TabContainer(name: "Test8GB", emoji: "💻")
+        context.insert(space)
+        tm.activeContainer = space
+        let policy8GB = TabMemoryPolicy.resolve(physicalMemoryGB: 8, mode: .balanced)
+        let now = Date()
+
+        let active = Lino.Tab(url: URL(string: "https://gemini.example.com")!, title: "Active", container: space, type: .normal, order: 0, isPrivate: true)
+        let t1 = Lino.Tab(url: URL(string: "https://flow.example.com")!, title: "Runaway", container: space, type: .normal, order: 1, isPrivate: true)
+        let t2 = Lino.Tab(url: URL(string: "https://linux.example.com")!, title: "Heavy1", container: space, type: .normal, order: 2, isPrivate: true)
+        let t3 = Lino.Tab(url: URL(string: "https://math.example.com")!, title: "Heavy2", container: space, type: .normal, order: 3, isPrivate: true)
+        let t4 = Lino.Tab(url: URL(string: "https://light.example.com")!, title: "Light", container: space, type: .normal, order: 4, isPrivate: true)
+
+        for tab in [active, t1, t2, t3, t4] {
+            tab.isWebViewReady = true
+            tab.lastAccessedAt = now.addingTimeInterval(-360)
+            context.insert(tab)
+            space.tabs.append(tab)
+        }
+        tm.activeTab = active
+
+        // 700 + 580 + 540 + 150 = 1970 MB background (> 900 MB 8 GB soft budget).
+        // Old bug: .warning evicted ONLY t1 (700 MB) and early-returned leaving 1270 MB alive!
+        let footprints: [UUID: UInt64] = [
+            active.id: 600 * 1024 * 1024,
+            t1.id: 700 * 1024 * 1024,
+            t2.id: 580 * 1024 * 1024,
+            t3.id: 540 * 1024 * 1024,
+            t4.id: 150 * 1024 * 1024
+        ]
+        tm.handleMemoryPressure(
+            level: .warning,
+            now: now,
+            containers: [space],
+            policy: policy8GB,
+            footprintProvider: { footprints[$0.id] },
+            pidProvider: { _ in nil }
+        )
+
+        // t1 (700 MB) + t2 (580 MB) must BOTH be evicted so remaining background (690 MB) <= 900 MB soft budget.
+        #expect(t1.isWebViewReady == false)
+        #expect(t2.isWebViewReady == false)
+        #expect(t4.isWebViewReady == true)
+    }
+
+    @Test func reloadBeforeReadyClearsPendingInteractionStateAndEnqueuesReload() {
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: .linoDefault(userScripts: [], privacySettings: SpacePrivacySettings()),
+            delegate: nil
+        )
+        defer { page.teardown() }
+
+        let fakeState = Data([1, 2, 3])
+        page.interactionState = fakeState
+        #expect((page.interactionState as? Data) == fakeState)
+
+        page.reload()
+        // Reload before ready must drop stale pendingInteractionState instead of silently ignoring reload.
+        #expect((page.interactionState as? Data) != fakeState)
+    }
+
+    @Test func warmTabStackKeepsRecentViewsAttachedWithoutReparentingAndIsolatesPointerEvents() {
+        let host = makeHost()
+        host.maxWarmAttachedViews = 2
+        let v1 = TrackingContentView()
+        let v2 = TrackingContentView()
+        let v3 = TrackingContentView()
+        let v4 = TrackingContentView()
+
+        host.host(contentView: v1)
+        host.host(contentView: v2)
+        host.host(contentView: v3)
+
+        // v1 & v2 stay warm-attached (hidden, zero removeFromSuperview calls).
+        #expect(v1.superview === host)
+        #expect(v1.isHidden == true)
+        #expect(v1.removeFromSuperviewCalls == 0)
+        #expect(v2.superview === host)
+        #expect(v2.isHidden == true)
+        #expect(v2.removeFromSuperviewCalls == 0)
+        #expect(v3.superview === host)
+        #expect(v3.isHidden == false)
+
+        // Switching back to warm v1 must NOT trigger any superview transitions.
+        let v1TransitionsBefore = v1.superviewTransitions
+        host.host(contentView: v1)
+        #expect(v1.isHidden == false)
+        #expect(v1.superviewTransitions == v1TransitionsBefore)
+        #expect(v1.removeFromSuperviewCalls == 0)
+
+        // Adding v4 exceeds maxWarmAttachedViews=2 -> evicts oldest warm view (v2).
+        host.host(contentView: v4)
+        #expect(v2.superview == nil)
+        #expect(v2.removeFromSuperviewCalls == 1)
+        #expect(v3.superview === host)
+        #expect(v1.superview === host)
+        #expect(v4.superview === host)
+
+        // Explicit memory-pressure flush detaches all warm background views while keeping active v4.
+        host.detachAllWarmBackgroundViews()
+        #expect(host.subviews.count == 1)
+        #expect(host.hostedContentView === v4)
+        #expect(v1.superview == nil)
+        #expect(v3.superview == nil)
+    }
+
+    @Test func resourceLoadDelegateStaysDetachedOnPlainPagesAndPrivacyAvoidsSyncWindowFrameIPC() {
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: .linoDefault(userScripts: [], privacySettings: SpacePrivacySettings()),
+            delegate: nil,
+            initialURL: URL(string: "https://plain-no-svg.example.com/")
+        )
+        defer { page.teardown() }
+
+        let webView = page.contentView as? WKWebView
+        let getterSel = NSSelectorFromString("_resourceLoadDelegate")
+        if let webView, let method = class_getInstanceMethod(type(of: webView), getterSel) {
+            typealias GetterFn = @convention(c) (AnyObject, Selector) -> AnyObject?
+            let fn = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
+            #expect(fn(webView, getterSel) == nil)
+        }
+
+        // LinoWKWebView handles Finder file drags directly with .fileURL registered.
+        #expect(webView?.registeredDraggedTypes.contains(.fileURL) == true)
+
+        // Pointer isolation (Ora BrowserWebView pattern): hidden warm pages ignore hitTest.
+        page.receivesPointerEvents = false
+        #expect(webView?.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        page.receivesPointerEvents = true
+
+        // Privacy script must use window.innerWidth/innerHeight (never outerWidth/outerHeight sync IPC)
+        // and bound offscreen canvas GPU surfaces (4-entry FIFO, hidden/pagehide clear, 262144px ceiling).
+        let privacyJS = BrowserPrivacyService.fingerprintingProtectionScriptSource()
+        #expect(!privacyJS.contains("window.outerWidth"))
+        #expect(!privacyJS.contains("window.outerHeight"))
+        #expect(privacyJS.contains("window.innerWidth"))
+        #expect(privacyJS.contains("262144"))
+        #expect(privacyJS.contains("visibilitychange"))
+        #expect(privacyJS.contains("pagehide"))
+        #expect(privacyJS.contains("offScreenCanvas.width=0"))
+
+        // StyleGuard must install head insertion hooks lazily only after parking a style.
+        let navJS = LinoBrowserScripts.userScripts().first { $0.name == "lino-navigation" }?.source ?? ""
+        #expect(navJS.contains("installInsertHooksIfNeeded"))
+
+        // BrowserEnvironmentScriptBuilder must compact comments/indentation once per profile.
+        let isolatedSettings = SpaceEnvironmentSettings(isIsolationEnabled: true)
+        let envJS = BrowserEnvironmentScriptBuilder.buildScriptSource(for: isolatedSettings)
+        #expect(!envJS.isEmpty)
+        #expect(envJS.utf8.count < 60_000, "Compacted environment script should avoid ~94KB unminified payload bloat")
+        #expect(!envJS.contains("\n    // "), "Pure comment lines must be stripped from compacted environment script")
+    }
+
+    @Test @MainActor func paneCardKeepsMasksToBoundsDisabledOverWebViewWithNonInteractiveCornerSpandrels() {
+        let services = WindowServicesHost(isPrivate: true)
+        defer { services.unregisterHandlers() }
+        let slot = BrowserPaneSlot(services: services, hostWindow: nil, cornerRadius: 13)
+        slot.applyAppearanceColors(isDark: false)
+        slot.updateCorners(radius: 13, roundTopCorners: true)
+        slot.layout(cardFrame: NSRect(x: 0, y: 0, width: 800, height: 600))
+
+        #expect(slot.cardClipView.layer?.masksToBounds == false)
+        #expect(slot.cardClipView.layer?.cornerRadius == 0)
+        #expect(slot.cardClipView.layer?.backgroundColor == nil)
+        #expect(slot.pageHostView.layer?.masksToBounds == false)
+
+        // Corner spandrels must be non-interactive (pass clicks through to WebView/controls)
+        // and mirror the card drop shadow so there is no rectangular seam at the corner box edge.
+        let spandrelViews = slot.cardClipView.subviews.filter { String(describing: type(of: $0)).contains("CornerSpandrel") }
+        #expect(spandrelViews.count == 4)
+        for spandrel in spandrelViews {
+            #expect(spandrel.hitTest(NSPoint(x: 2, y: 2)) == nil)
+            #expect(spandrel.layer?.mask != nil)
+        }
+
+        // Long-session teardown: closing a warm-attached background page detaches it from BrowserPageHostView
+        // so torn-down WKWebViews are never retained in `warmMRUViews`.
+        let host = slot.pageHostView
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(userScripts: [], privacySettings: SpacePrivacySettings())
+        let pageA = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        let pageB = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        host.host(page: pageA)
+        host.host(page: pageB)
+        #expect(pageA.contentView.superview === host)
+        #expect(pageA.contentView.isHidden == true)
+
+        pageA.teardown()
+        #expect(pageA.contentView.superview == nil)
+        #expect(!host.subviews.contains(pageA.contentView))
+
+        // Window teardown must detach remaining warm/hosted views and clear corner masks cleanly.
+        slot.teardownOnWindowClose()
+        #expect(host.subviews.isEmpty)
+        for spandrel in spandrelViews {
+            #expect(spandrel.layer?.mask == nil)
+        }
+        pageB.teardown()
+    }
+
     private func makeHost() -> BrowserPageHostView {
         BrowserPageHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     }
@@ -2465,6 +2936,7 @@ struct BrowserPageHostViewTests {
 private final class TrackingContentView: NSView {
     var superviewTransitions = 0
     var removeFromSuperviewCalls = 0
+    var wasHiddenDuringMoveToWindow: Bool?
 
     override func removeFromSuperview() {
         removeFromSuperviewCalls += 1
@@ -2474,5 +2946,12 @@ private final class TrackingContentView: NSView {
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         superviewTransitions += 1
         super.viewWillMove(toSuperview: newSuperview)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            wasHiddenDuringMoveToWindow = isHidden
+        }
     }
 }

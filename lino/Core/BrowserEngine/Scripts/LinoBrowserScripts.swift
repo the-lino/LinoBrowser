@@ -43,6 +43,136 @@ enum LinoBrowserScripts {
                 })
             });
         } catch (error) {}
+
+        // Lightweight main-frame-only tracker for open WebSocket / EventSource connections so
+        // Deep Freeze (`_suspendPage:`) never snipes live chat/AI/realtime tabs. Zero iframe tax.
+        try {
+            const proto = location.protocol;
+            if (window !== window.top || (proto !== 'http:' && proto !== 'https:')) {
+                return;
+            }
+            const host = (location.hostname || '').toLowerCase();
+            const path = (location.pathname || '').toLowerCase();
+            if (/(?:^|\\.)(?:challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|captcha-delivery\\.com|awswaf\\.com)$/.test(host)
+                || (host === 'www.google.com' && path.indexOf('/recaptcha/') === 0)) {
+                return;
+            }
+            const liveSockets = new Set();
+            const liveSources = new Set();
+            let lastActive = false;
+
+            function syncActive() {
+                let active = false;
+                for (const ref of liveSockets) {
+                    const ws = ref.deref();
+                    if (!ws || ws.readyState >= 2) {
+                        liveSockets.delete(ref);
+                    } else {
+                        active = true;
+                    }
+                }
+                for (const ref of liveSources) {
+                    const es = ref.deref();
+                    if (!es || es.readyState === 2) {
+                        liveSources.delete(ref);
+                    } else {
+                        active = true;
+                    }
+                }
+                if (active !== lastActive) {
+                    lastActive = active;
+                    window.__linoBridge && window.__linoBridge.postMessage('networkActivity', { active: active });
+                }
+            }
+
+            if (typeof window.WebSocket === 'function' && typeof WeakRef === 'function') {
+                const OrigWS = window.WebSocket;
+                const WSProxy = new Proxy(OrigWS, {
+                    construct(target, args, newTarget) {
+                        const ws = Reflect.construct(target, args, newTarget === WSProxy ? target : newTarget);
+                        try {
+                            const ref = new WeakRef(ws);
+                            liveSockets.add(ref);
+                            ws.addEventListener('close', function () {
+                                liveSockets.delete(ref);
+                                syncActive();
+                            }, { once: true });
+                            syncActive();
+                        } catch (_) {}
+                        return ws;
+                    }
+                });
+                try {
+                    Object.defineProperty(window, 'WebSocket', {
+                        value: WSProxy,
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                } catch (_) {}
+            }
+
+            if (typeof window.EventSource === 'function' && typeof WeakRef === 'function') {
+                const OrigES = window.EventSource;
+                const origESClose = OrigES.prototype && OrigES.prototype.close;
+                if (typeof origESClose === 'function') {
+                    try {
+                        Object.defineProperty(OrigES.prototype, 'close', {
+                            value: function () {
+                                const ret = origESClose.apply(this, arguments);
+                                try { syncActive(); } catch (_) {}
+                                return ret;
+                            },
+                            writable: true,
+                            enumerable: true,
+                            configurable: true
+                        });
+                    } catch (_) {}
+                }
+                const ESProxy = new Proxy(OrigES, {
+                    construct(target, args, newTarget) {
+                        const es = Reflect.construct(target, args, newTarget === ESProxy ? target : newTarget);
+                        try {
+                            const ref = new WeakRef(es);
+                            liveSources.add(ref);
+                            es.addEventListener('error', function () {
+                                if (es.readyState === 2) {
+                                    liveSources.delete(ref);
+                                    syncActive();
+                                }
+                            });
+                            syncActive();
+                        } catch (_) {}
+                        return es;
+                    }
+                });
+                try {
+                    Object.defineProperty(window, 'EventSource', {
+                        value: ESProxy,
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                } catch (_) {}
+            }
+
+            window.addEventListener('pagehide', function () {
+                liveSockets.clear();
+                liveSources.clear();
+                if (lastActive) {
+                    lastActive = false;
+                    window.__linoBridge && window.__linoBridge.postMessage('networkActivity', { active: false });
+                }
+            });
+
+            // Reap GC'd WebSocket/EventSource WeakRefs when tab goes hidden so dropped sockets
+            // that never fired `close` cannot pin `hasActiveRealtimeConnections` true forever.
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden && lastActive) {
+                    try { syncActive(); } catch (_) {}
+                }
+            });
+        } catch (error) {}
     })();
     """
 
@@ -696,11 +826,14 @@ enum LinoBrowserScripts {
             'LINEARGRADIENT', 'RADIALGRADIENT', 'SPAN', 'A', 'B', 'I', 'U', 'S', 'EM',
             'STRONG', 'SMALL', 'SUB', 'SUP', 'MARK', 'ABBR', 'TIME', 'CODE', 'KBD', 'VAR',
             'SAMP', 'LABEL', 'INPUT', 'BUTTON', 'OPTION', 'OPTGROUP', 'SOURCE', 'TRACK',
-            'WBR', 'COL', 'COLGROUP', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DT', 'DD'
+            'WBR', 'COL', 'COLGROUP', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DT', 'DD',
+            'LI', 'TD', 'TH', 'TR', 'THEAD', 'TBODY', 'TFOOT', 'VIDEO', 'AUDIO', 'CANVAS',
+            'IFRAME', 'FIGURE', 'FIGCAPTION', 'BLOCKQUOTE', 'HEADER', 'FOOTER'
         ]);
         const MIN_OFFSET = 20;
         const MAX_CONTAINERS = 16;
-        const MAX_NODES = 60000;
+        const MAX_NODES = 6000;
+        const MAX_SCAN_MS = 6;
         const MAX_SHADOW_DEPTH = 8;
 
         let captured = null;
@@ -737,9 +870,14 @@ enum LinoBrowserScripts {
         function collectScrolledContainers() {
             const root = document.scrollingElement || document.documentElement || document.body;
             const items = [];
+            const seen = new Set();
             let visited = 0;
+            const scanStart = performance.now();
+            let timedOut = false;
 
             function record(el, isRoot) {
+                if (!el || seen.has(el)) return;
+                seen.add(el);
                 const top = el.scrollTop;
                 const left = el.scrollLeft;
                 if (Math.abs(top) <= MIN_OFFSET && Math.abs(left) <= MIN_OFFSET) return;
@@ -757,18 +895,34 @@ enum LinoBrowserScripts {
                 record(root, true);
             }
 
+            // Re-check previously captured containers in O(k) before walking the DOM so deep SPAs
+            // never lose known scroll containers even when the time/node cap triggers.
+            if (captured && captured.href === location.href && captured.items) {
+                for (let i = 0; i < captured.items.length; i++) {
+                    const prev = unwrapRef(captured.items[i].ref);
+                    if (prev && prev.isConnected) {
+                        record(prev, !!captured.items[i].isRoot);
+                    }
+                }
+            }
+
             function scanRoot(nodeRoot, depth) {
-                if (!nodeRoot || depth > MAX_SHADOW_DEPTH || visited >= MAX_NODES) return;
+                if (!nodeRoot || depth > MAX_SHADOW_DEPTH || visited >= MAX_NODES || timedOut) return;
                 const list = nodeRoot.getElementsByTagName
                     ? nodeRoot.getElementsByTagName('*')
                     : nodeRoot.querySelectorAll('*');
                 for (let i = 0; i < list.length && visited < MAX_NODES; i++) {
+                    if ((visited & 127) === 127 && (performance.now() - scanStart) >= MAX_SCAN_MS) {
+                        timedOut = true;
+                        break;
+                    }
                     visited += 1;
                     const el = list[i];
                     if (el.shadowRoot) {
                         scanRoot(el.shadowRoot, depth + 1);
+                        if (timedOut) break;
                     }
-                    if (el === root || SKIP_TAGS.has(el.tagName)) continue;
+                    if (el === root || !el.firstChild || SKIP_TAGS.has(el.tagName)) continue;
                     record(el, false);
                 }
             }
@@ -936,10 +1090,57 @@ enum LinoBrowserScripts {
 
                 const parked = new Map();
                 const detachedPool = document.createDocumentFragment();
-                const MAX_PARKED = 32;
+                const rejectedStyles = typeof WeakSet === 'function' ? new WeakSet() : null;
+                const MAX_PARKED = 12;
                 const MIN_DOM_NODES = 2500;
-                const MAX_CSS_LEN = 65536;
-                const MAX_RULES = 200;
+                const MAX_CSS_LEN = 16384;
+                const MAX_RULES = 40;
+                const MAX_CHECK_MS = 8;
+                let domLargeEnough = false;
+                let lastDomCountCheckAt = 0;
+
+                function isDomLargeEnough() {
+                    const now = performance.now();
+                    if (domLargeEnough && lastDomCountCheckAt && (now - lastDomCountCheckAt) < 5000) {
+                        return true;
+                    }
+                    lastDomCountCheckAt = now;
+                    domLargeEnough = document.getElementsByTagName('*').length >= MIN_DOM_NODES;
+                    return domLargeEnough;
+                }
+
+                // O(1) / fast-path check for top-level #id or .class requirements outside () / []
+                // so unused scoped component rules skip full-DOM querySelector scans.
+                function definitelyUnmatchedByFastToken(sel) {
+                    let depth = 0;
+                    let quote = '';
+                    for (let i = 0; i < sel.length; i++) {
+                        const ch = sel[i];
+                        if (quote) {
+                            if (ch === '\\\\') { i++; continue; }
+                            if (ch === quote) quote = '';
+                            continue;
+                        }
+                        if (ch === '"' || ch === "'") { quote = ch; continue; }
+                        if (ch === '(' || ch === '[') { depth++; continue; }
+                        if (ch === ')' || ch === ']') { depth = Math.max(0, depth - 1); continue; }
+                        if (depth !== 0) continue;
+                        if (ch === '#' || ch === '.') {
+                            let j = i + 1;
+                            while (j < sel.length && /[a-zA-Z0-9_-]/.test(sel[j])) j++;
+                            if (j > i + 1 && (j === sel.length || (sel[j] !== '\\\\' && sel.charCodeAt(j) < 128))) {
+                                const token = sel.slice(i + 1, j);
+                                if (ch === '#') {
+                                    if (document.getElementById(token) === null) return true;
+                                } else {
+                                    if (document.getElementsByClassName(token).length === 0) return true;
+                                }
+                            }
+                            i = j - 1;
+                        }
+                    }
+                    return false;
+                }
 
                 function splitTopLevelSelectors(raw) {
                     const parts = [];
@@ -997,7 +1198,7 @@ enum LinoBrowserScripts {
                         || /^[a-z][a-z0-9]*-[a-z0-9-]+$/i.test(right);
                 }
 
-                function canParkStyle(el) {
+                function canParkStyle(el, deadline) {
                     if (!el || el.nodeType !== 1 || el.tagName !== 'STYLE') return false;
                     if (el.parentNode !== head) return false;
                     if (el.id || el.disabled || el.hasAttribute('data-vite-dev-id')) return false;
@@ -1005,7 +1206,7 @@ enum LinoBrowserScripts {
                     if (media && media !== 'all' && media !== 'screen') return false;
                     const css = el.textContent || '';
                     if (!css || css.length > MAX_CSS_LEN) return false;
-                    if (document.getElementsByTagName('*').length < MIN_DOM_NODES) return false;
+                    if (!isDomLargeEnough()) return false;
                     const sheet = el.sheet;
                     if (!sheet) return false;
                     let rules;
@@ -1016,9 +1217,11 @@ enum LinoBrowserScripts {
                     }
                     if (!rules || rules.length === 0 || rules.length > MAX_RULES) return false;
 
+                    const checkDeadline = deadline || (performance.now() + MAX_CHECK_MS);
                     let styleRuleCount = 0;
                     function checkRules(list) {
                         for (let i = 0; i < list.length; i++) {
+                            if (performance.now() > checkDeadline) return false;
                             const r = list[i];
                             const t = r.type;
                             if (t === 1) {
@@ -1027,8 +1230,10 @@ enum LinoBrowserScripts {
                                 if (!rawSel) return false;
                                 const parts = splitTopLevelSelectors(rawSel);
                                 for (let j = 0; j < parts.length; j++) {
+                                    if (performance.now() > checkDeadline) return false;
                                     const cleaned = stripPseudoForMatch(parts[j]);
                                     if (!cleaned || !hasScopedRightmostSubject(cleaned)) return false;
+                                    if (definitelyUnmatchedByFastToken(cleaned)) continue;
                                     try {
                                         if (document.querySelector(cleaned) !== null) return false;
                                     } catch (_) {
@@ -1049,7 +1254,12 @@ enum LinoBrowserScripts {
                 }
 
                 function tryPark(el) {
-                    if (!canParkStyle(el)) return false;
+                    if (rejectedStyles && rejectedStyles.has(el)) return false;
+                    const deadline = performance.now() + MAX_CHECK_MS;
+                    if (!canParkStyle(el, deadline)) {
+                        if (rejectedStyles && el && el.nodeType === 1) rejectedStyles.add(el);
+                        return false;
+                    }
                     const css = el.textContent;
                     const existing = parked.get(css);
                     if (existing && existing.parentNode === head && existing.textContent === css) {
@@ -1064,13 +1274,15 @@ enum LinoBrowserScripts {
                     if (existing) parked.delete(css);
                     if (parked.size >= MAX_PARKED) {
                         let evicted = false;
+                        const evictDeadline = performance.now() + MAX_CHECK_MS;
                         for (const [oldKey, oldEl] of parked) {
                             if (!oldEl || oldEl.parentNode !== head || oldEl.textContent !== oldKey) {
                                 parked.delete(oldKey);
                                 evicted = true;
                                 break;
                             }
-                            if (canParkStyle(oldEl)) {
+                            if (performance.now() > evictDeadline) break;
+                            if (canParkStyle(oldEl, evictDeadline)) {
                                 parked.delete(oldKey);
                                 origHeadRemoveChild.call(head, oldEl);
                                 evicted = true;
@@ -1080,7 +1292,32 @@ enum LinoBrowserScripts {
                         if (!evicted) return false;
                     }
                     parked.set(css, el);
+                    installInsertHooksIfNeeded();
                     return true;
+                }
+
+                let insertHooksInstalled = false;
+                function installInsertHooksIfNeeded() {
+                    if (insertHooksInstalled) return;
+                    insertHooksInstalled = true;
+                    head.appendChild = function (child) {
+                        if (parked.size > 0 && tryReuseParked(child)) return child;
+                        return origHeadAppendChild.call(this, child);
+                    };
+                    head.insertBefore = function (child, ref) {
+                        if (parked.size > 0 && tryReuseParked(child)) return child;
+                        return origHeadInsertBefore.call(this, child, ref);
+                    };
+                    if (typeof origHeadAppend === 'function') {
+                        head.append = function (...nodes) {
+                            if (parked.size === 0) return origHeadAppend.apply(this, nodes);
+                            const forward = [];
+                            for (let i = 0; i < nodes.length; i++) {
+                                if (!tryReuseParked(nodes[i])) forward.push(nodes[i]);
+                            }
+                            if (forward.length > 0) return origHeadAppend.apply(this, forward);
+                        };
+                    }
                 }
 
                 function tryReuseParked(child) {
@@ -1114,23 +1351,6 @@ enum LinoBrowserScripts {
                     if (tryPark(child)) return child;
                     return origHeadRemoveChild.call(this, child);
                 };
-                head.appendChild = function (child) {
-                    if (tryReuseParked(child)) return child;
-                    return origHeadAppendChild.call(this, child);
-                };
-                head.insertBefore = function (child, ref) {
-                    if (tryReuseParked(child)) return child;
-                    return origHeadInsertBefore.call(this, child, ref);
-                };
-                if (typeof origHeadAppend === 'function') {
-                    head.append = function (...nodes) {
-                        const forward = [];
-                        for (let i = 0; i < nodes.length; i++) {
-                            if (!tryReuseParked(nodes[i])) forward.push(nodes[i]);
-                        }
-                        if (forward.length > 0) return origHeadAppend.apply(this, forward);
-                    };
-                }
             } catch (_) {}
         })();
     })();

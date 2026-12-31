@@ -40,6 +40,151 @@ final class TransientOverlayVisibilityState: ObservableObject {
     @Published var isVisible: Bool = false
 }
 
+/// Tiny non-interactive vibrancy corner spandrel (`~21x21 pt` for r=13) using Apple's exact
+/// `.continuous` squircle path so `cardClipView` can keep `masksToBounds = false` over `WKWebView`
+/// (preserving WindowServer hardware overlay promotion) with zero visual difference.
+///
+/// Mirrors the exact 3-layer stack behind the card (`backgroundEffectView` → `backgroundTintView`
+/// → `cardShadowView`) inside the outer corner triangle so there is no shadow seam at the box edge.
+@MainActor
+private final class CornerSpandrelNSView: NSView {
+    enum Corner {
+        case bottomLeft, bottomRight, topLeft, topRight
+    }
+
+    private let corner: Corner
+    private let effectView = NSVisualEffectView()
+    private let overlayView = NSView()
+    private let shadowLayer = CALayer()
+    private let maskLayer = CAShapeLayer()
+    private var appliedRadius: CGFloat = -1
+
+    init(corner: Corner) {
+        self.corner = corner
+        super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        layer?.masksToBounds = false
+
+        effectView.material = .underWindowBackground
+        effectView.blendingMode = .behindWindow
+        effectView.state = .followsWindowActiveState
+        effectView.wantsLayer = true
+        effectView.layerContentsRedrawPolicy = .never
+        addSubview(effectView)
+
+        overlayView.wantsLayer = true
+        overlayView.layerContentsRedrawPolicy = .never
+        overlayView.layer?.masksToBounds = true
+        overlayView.layer?.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        addSubview(overlayView)
+
+        shadowLayer.backgroundColor = nil
+        shadowLayer.masksToBounds = false
+        shadowLayer.shadowColor = NSColor.black.cgColor
+        shadowLayer.shadowOpacity = 0.15
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -2)
+        shadowLayer.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "shadowPath": NSNull(),
+            "shadowRadius": NSNull(),
+        ]
+        overlayView.layer?.addSublayer(shadowLayer)
+
+        maskLayer.fillRule = .evenOdd
+        maskLayer.fillColor = NSColor.black.cgColor
+        maskLayer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.mask = maskLayer
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func resetCursorRects() {}
+
+    static func boxSide(for radius: CGFloat) -> CGFloat {
+        // Apple's continuous squircle extends ~1.528*r from the corner along each edge.
+        ceil(radius * 1.6)
+    }
+
+    func updateTint(_ color: NSColor) {
+        overlayView.layer?.backgroundColor = color.cgColor
+    }
+
+    func update(radius: CGFloat) {
+        guard radius > 0 else {
+            if appliedRadius != 0 {
+                appliedRadius = 0
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                shadowLayer.shadowPath = nil
+                maskLayer.path = nil
+                CATransaction.commit()
+            }
+            return
+        }
+        let side = Self.boxSide(for: radius)
+        let box = CGRect(x: 0, y: 0, width: side, height: side)
+        if effectView.frame != box {
+            effectView.frame = box
+        }
+        if overlayView.frame != box {
+            overlayView.frame = box
+        }
+        guard appliedRadius != radius else { return }
+        appliedRadius = radius
+
+        // Keep opposite edges >= 8*radius away so the Gaussian drop-shadow blur at this corner
+        // matches `CardShadowNSView`'s full-card shadow pixel-for-pixel.
+        let fullSide = max(side * 4, radius * 8)
+        let fullOrigin: CGPoint
+        switch corner {
+        case .bottomLeft:
+            fullOrigin = CGPoint(x: 0, y: 0)
+        case .bottomRight:
+            fullOrigin = CGPoint(x: side - fullSide, y: 0)
+        case .topLeft:
+            fullOrigin = CGPoint(x: 0, y: side - fullSide)
+        case .topRight:
+            fullOrigin = CGPoint(x: side - fullSide, y: side - fullSide)
+        }
+        let fullRect = CGRect(origin: fullOrigin, size: CGSize(width: fullSide, height: fullSide))
+        let roundedPath = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .path(in: fullRect)
+            .cgPath
+        let spandrel = CGMutablePath()
+        spandrel.addRect(box)
+        spandrel.addPath(roundedPath)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowLayer.frame = fullRect
+        shadowLayer.shadowRadius = radius
+        shadowLayer.shadowPath = CGPath(
+            roundedRect: CGRect(origin: .zero, size: fullRect.size),
+            cornerWidth: radius,
+            cornerHeight: radius,
+            transform: nil
+        )
+        maskLayer.frame = box
+        maskLayer.path = spandrel
+        CATransaction.commit()
+    }
+
+    func teardown() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowLayer.shadowPath = nil
+        maskLayer.path = nil
+        layer?.mask = nil
+        CATransaction.commit()
+    }
+}
+
 /// Pure AppKit floating browser card hosting one `WKWebView` (`BrowserPageHostView`) alongside
 /// its own isolated `URLBar`, `LinkPreviewPillNSView`, `AgentEdgeGlowNSView`, `AgentCursorOverlay`,
 /// and `WebTransientOverlayView` (Find / StatusPage / Password Autofill).
@@ -55,6 +200,10 @@ final class BrowserPaneSlot {
     let pageHostView = BrowserPageHostView(frame: .zero)
     let linkPreviewView = LinkPreviewPillNSView(frame: .zero)
     let agentEdgeGlowView = AgentEdgeGlowNSView(frame: .zero)
+    private let bottomLeftCornerView = CornerSpandrelNSView(corner: .bottomLeft)
+    private let bottomRightCornerView = CornerSpandrelNSView(corner: .bottomRight)
+    private let topLeftCornerView = CornerSpandrelNSView(corner: .topLeft)
+    private let topRightCornerView = CornerSpandrelNSView(corner: .topRight)
     private let focusBorderLayer = CALayer()
 
     private(set) var urlBarHostingView: NSHostingView<AnyView>!
@@ -81,7 +230,7 @@ final class BrowserPaneSlot {
     private func setupHierarchy(hostWindow: NSWindow?, cornerRadius: CGFloat) {
         cardClipView.wantsLayer = true
         cardClipView.layerContentsRedrawPolicy = .never
-        cardClipView.layer?.cornerCurve = .continuous
+        cardClipView.layer?.masksToBounds = false
 
         webViewportView.wantsLayer = true
         webViewportView.layerContentsRedrawPolicy = .never
@@ -118,6 +267,7 @@ final class BrowserPaneSlot {
         agentCursorHostingView.safeAreaRegions = []
         agentCursorHostingView.isHidden = true
 
+        pageHostView.maxWarmAttachedViews = ProcessInfo.processInfo.physicalMemory <= 8 * 1024 * 1024 * 1024 ? 2 : 3
         webViewportView.addSubview(pageHostView)
         webViewportView.addSubview(linkPreviewView)
         webViewportView.addSubview(agentEdgeGlowView)
@@ -125,6 +275,10 @@ final class BrowserPaneSlot {
         webViewportView.addSubview(transientOverlayHostingView)
 
         cardClipView.addSubview(webViewportView)
+        cardClipView.addSubview(bottomLeftCornerView)
+        cardClipView.addSubview(bottomRightCornerView)
+        cardClipView.addSubview(topLeftCornerView)
+        cardClipView.addSubview(topRightCornerView)
         cardClipView.addSubview(urlBarHostingView)
 
         focusBorderLayer.cornerCurve = .continuous
@@ -333,7 +487,30 @@ final class BrowserPaneSlot {
             agentCursorHostingView.isHidden = false
         } else {
             agentCursorHostingView.isHidden = true
+            if lastAgentCursorTabID != nil {
+                lastAgentCursorTabID = nil
+                agentCursorHostingView.rootView = AnyView(EmptyView())
+            }
         }
+    }
+
+    func teardownOnWindowClose() {
+        tabCancellables.removeAll()
+        observedTab = nil
+        slotState.tab = nil
+        pageHostView.detachAllWarmBackgroundViews()
+        pageHostView.host(page: nil)
+        bottomLeftCornerView.teardown()
+        bottomRightCornerView.teardown()
+        topLeftCornerView.teardown()
+        topRightCornerView.teardown()
+        urlBarHostingView?.rootView = AnyView(EmptyView())
+        urlBarHostingView?.layoutSubtreeIfNeeded()
+        transientOverlayHostingView?.rootView = AnyView(EmptyView())
+        transientOverlayHostingView?.layoutSubtreeIfNeeded()
+        agentCursorHostingView?.rootView = AnyView(EmptyView())
+        agentCursorHostingView?.layoutSubtreeIfNeeded()
+        cardClipView.removeFromSuperview()
     }
 
     // MARK: - Appearance, Corners & Layout
@@ -342,10 +519,20 @@ final class BrowserPaneSlot {
         let bgColor = isDark
             ? NSColor(srgbRed: 15.0 / 255.0, green: 14.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)
             : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        cardClipView.layer?.backgroundColor = bgColor.cgColor
+        // Keep cardClipView transparent so its unclipped corners never poke out behind urlBarHostingView's rounded top corners.
+        cardClipView.layer?.backgroundColor = nil
         webViewportView.layer?.backgroundColor = bgColor.cgColor
         pageHostView.updateAppearance(isDark: isDark)
+        let tint = AppearanceManager.shared.theme(for: isDark ? .dark : .light).windowTintNSColor
+        applyCornerTint(tint)
         updateFocusBorderAppearance()
+    }
+
+    func applyCornerTint(_ tint: NSColor) {
+        bottomLeftCornerView.updateTint(tint)
+        bottomRightCornerView.updateTint(tint)
+        topLeftCornerView.updateTint(tint)
+        topRightCornerView.updateTint(tint)
     }
 
     func updateCorners(radius: CGFloat, roundTopCorners: Bool) {
@@ -353,16 +540,78 @@ final class BrowserPaneSlot {
         pageHostView.updateCornerMask(radius: 0, roundTopCorners: roundTopCorners)
         agentEdgeGlowView.updateCornerMask(radius: radius, roundTopCorners: roundTopCorners)
 
+        // Keep `cardClipView.layer.masksToBounds = false` so CoreAnimation/WindowServer never forces
+        // an offscreen clip pass over `WKWebView` during scrolling. Four tiny corner spandrels
+        // (only bottom 2 when URLBar is visible) preserve the exact 13pt continuous rounded corners.
         if let clipLayer = cardClipView.layer {
-            let shouldMask = radius > 0
-            if clipLayer.cornerRadius != radius || clipLayer.masksToBounds != shouldMask {
+            if clipLayer.cornerRadius != 0 || clipLayer.masksToBounds != false || focusBorderLayer.cornerRadius != radius {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                clipLayer.cornerRadius = radius
-                clipLayer.masksToBounds = shouldMask
+                clipLayer.cornerRadius = 0
+                clipLayer.masksToBounds = false
                 focusBorderLayer.cornerRadius = radius
                 CATransaction.commit()
             }
+        }
+        syncCornerSpandrelsAndURLBarMask(cardBounds: cardClipView.bounds)
+    }
+
+    private func syncCornerSpandrelsAndURLBarMask(cardBounds: NSRect) {
+        let radius = currentCornerRadius
+        let showToolbar = !urlBarHostingView.isHidden
+        let isEditingBar = showToolbar && urlBarHostingView.frame.height > urlBarHeight + 1
+
+        if let urlLayer = urlBarHostingView.layer {
+            let shouldMaskBar = radius > 0
+            let topCorners: CACornerMask = urlLayer.isGeometryFlipped
+                ? [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            let allCorners: CACornerMask = [
+                .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner
+            ]
+            let targetCorners = isEditingBar ? allCorners : topCorners
+            if urlLayer.cornerRadius != radius
+                || urlLayer.masksToBounds != shouldMaskBar
+                || urlLayer.maskedCorners != targetCorners
+            {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                urlLayer.cornerCurve = .continuous
+                urlLayer.cornerRadius = radius
+                urlLayer.maskedCorners = targetCorners
+                urlLayer.masksToBounds = shouldMaskBar
+                CATransaction.commit()
+            }
+        }
+
+        let showBottom = slotState.tab != nil && radius > 0 && cardBounds.width > 0 && cardBounds.height > 0
+        let showTop = showBottom && !showToolbar
+        bottomLeftCornerView.isHidden = !showBottom
+        bottomRightCornerView.isHidden = !showBottom
+        topLeftCornerView.isHidden = !showTop
+        topRightCornerView.isHidden = !showTop
+        guard showBottom else { return }
+
+        let side = CornerSpandrelNSView.boxSide(for: radius)
+        let blFrame = NSRect(x: 0, y: 0, width: side, height: side)
+        let brFrame = NSRect(x: max(0, cardBounds.width - side), y: 0, width: side, height: side)
+        if bottomLeftCornerView.frame != blFrame { bottomLeftCornerView.frame = blFrame }
+        if bottomRightCornerView.frame != brFrame { bottomRightCornerView.frame = brFrame }
+        bottomLeftCornerView.update(radius: radius)
+        bottomRightCornerView.update(radius: radius)
+
+        if showTop {
+            let tlFrame = NSRect(x: 0, y: max(0, cardBounds.height - side), width: side, height: side)
+            let trFrame = NSRect(
+                x: max(0, cardBounds.width - side),
+                y: max(0, cardBounds.height - side),
+                width: side,
+                height: side
+            )
+            if topLeftCornerView.frame != tlFrame { topLeftCornerView.frame = tlFrame }
+            if topRightCornerView.frame != trFrame { topRightCornerView.frame = trFrame }
+            topLeftCornerView.update(radius: radius)
+            topRightCornerView.update(radius: radius)
         }
     }
 
@@ -437,6 +686,8 @@ final class BrowserPaneSlot {
                 linkPreviewView.frame = previewFrame
             }
         }
+
+        syncCornerSpandrelsAndURLBarMask(cardBounds: cardBounds)
 
         if focusBorderLayer.frame != cardBounds {
             CATransaction.begin()

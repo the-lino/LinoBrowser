@@ -769,4 +769,47 @@ struct WebExtensionsTests {
         #expect(secondReady.contains(#""device":"2""#))
         #expect(secondReady.contains(#""safariApi":"false""#))
     }
+
+    @Test @MainActor func popupOnlyExtensionSkipsPageWebViewControllerAttachment() async throws {
+        guard #available(macOS 15.4, *) else { return }
+
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storeDir = root.appendingPathComponent("store", isDirectory: true)
+        let popupExtDir = root.appendingPathComponent("popup-only", isDirectory: true)
+        try FileManager.default.createDirectory(at: popupExtDir, withIntermediateDirectories: true)
+        try """
+        {
+          "manifest_version": 3,
+          "name": "Popup Only Game",
+          "version": "1.0.0",
+          "action": { "default_popup": "index.html" },
+          "permissions": ["storage", "unlimitedStorage"]
+        }
+        """.write(to: popupExtDir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "<!doctype html><html><body>ok</body></html>"
+            .write(to: popupExtDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+
+        let store = WebExtensionStore(baseDirectory: storeDir)
+        let manager = WebExtensionManager(store: store)
+        let spaceID = UUID()
+
+        let cand = try store.prepareInstallCandidate(from: popupExtDir, spaceID: spaceID)
+        let record = try store.commitInstall(candidate: cand)
+        store.setEnabled(true, for: record.id, in: spaceID)
+        store.setAllowInPrivateBrowsing(true, for: record.id, in: spaceID)
+
+        #expect(store.hasEnabledExtensions(for: spaceID, isPrivate: true) == true)
+        #expect(store.requiresPageWebViewAttachment(for: record) == false)
+        #expect(store.hasPageInteractingExtensions(for: spaceID, isPrivate: true) == false)
+        // Page WebViews must NOT attach WKWebExtensionController for popup-only extensions (zero subresource IPC tax).
+        #expect(manager.existingOrNeededController(for: spaceID, isPrivate: true) == nil)
+        // Explicit controller(for:) (used by openPopup/openOptionsPage) still initializes and loads the extension.
+        let explicit = manager.controller(for: spaceID, isPrivate: true)
+        await manager.syncExtensions(for: spaceID, isPrivate: true)
+        #expect(explicit.extensionContexts.count == 1)
+        // Even after popup initialized the controller, new page WebViews still skip attachment.
+        #expect(manager.existingOrNeededController(for: spaceID, isPrivate: true) == nil)
+    }
 }

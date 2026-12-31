@@ -40,6 +40,9 @@ final class UserscriptXHRService {
 
     private let lock = NSLock()
     private var activeTasks: [String: (pageID: ObjectIdentifier, task: Task<Void, Never>)] = [:]
+    private var pooledSessions: [String: URLSession] = [:]
+    private var pooledSessionOrder: [String] = []
+    private static let maxPooledSessions = 8
 
     /// Pure validation helper (tested directly in shift-left unit tests).
     static func validateTargetURL(_ urlString: String) -> Swift.Result<URL, UserscriptXHRError> {
@@ -63,7 +66,8 @@ final class UserscriptXHRService {
         proxyBinding: SpaceProxyBinding,
         localProxyPort: Int?,
         timeoutSeconds: TimeInterval,
-        anonymous: Bool
+        anonymous: Bool,
+        excludedDomains: [String] = []
     ) -> Swift.Result<URLSessionConfiguration, UserscriptXHRError> {
         let config = URLSessionConfiguration.ephemeral
         let clampedTimeout = timeoutSeconds > 0 ? min(max(timeoutSeconds, 1), 120) : 30
@@ -77,14 +81,22 @@ final class UserscriptXHRService {
             break
         case .direct(let bypassSystemProxy):
             if bypassSystemProxy {
-                if let port = localProxyPort,
-                   let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port))
-                {
-                    let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-                    config.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
-                } else {
-                    config.connectionProxyDictionary = [:]
+                guard let port = localProxyPort,
+                      let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port))
+                else {
+                    return .failure(.proxyUnavailable("SingBox direct bypass proxy is not running for this Space"))
                 }
+                let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+                var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
+                proxy.excludedDomains = excludedDomains
+                config.proxyConfigurations = [proxy]
+            } else if let port = localProxyPort,
+                      let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port))
+            {
+                let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+                var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
+                proxy.excludedDomains = excludedDomains
+                config.proxyConfigurations = [proxy]
             } else {
                 config.connectionProxyDictionary = [:]
             }
@@ -95,7 +107,9 @@ final class UserscriptXHRService {
                 return .failure(.proxyUnavailable("SingBox proxy is not running for this Space"))
             }
             let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-            config.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
+            var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
+            proxy.excludedDomains = excludedDomains
+            config.proxyConfigurations = [proxy]
         }
 
         return .success(config)
@@ -121,10 +135,10 @@ final class UserscriptXHRService {
         let task = Task { [weak self] in
             defer { self?.removeActiveTask(requestID: request.requestID) }
             let result = await self?.execute(request: request, url: validatedURL, spaceID: spaceID)
-                ?? ["error": "Cancelled", "status": 0]
-            if Task.isCancelled { return }
+                ?? ["error": "Aborted", "status": 0]
+            let finalResult = Task.isCancelled ? ["error": "Aborted", "status": 0] : result
             await MainActor.run {
-                completion(result)
+                completion(finalResult)
             }
         }
 
@@ -152,6 +166,29 @@ final class UserscriptXHRService {
         lock.lock()
         activeTasks.removeValue(forKey: requestID)
         lock.unlock()
+    }
+
+    private func pooledSession(forKey key: String, configuration: URLSessionConfiguration) -> URLSession {
+        lock.lock()
+        if let existing = pooledSessions[key] {
+            if let idx = pooledSessionOrder.firstIndex(of: key) {
+                pooledSessionOrder.remove(at: idx)
+            }
+            pooledSessionOrder.append(key)
+            lock.unlock()
+            return existing
+        }
+        let created = URLSession(configuration: configuration)
+        var evicted: URLSession?
+        if pooledSessions.count >= Self.maxPooledSessions, let oldestKey = pooledSessionOrder.first {
+            pooledSessionOrder.removeFirst()
+            evicted = pooledSessions.removeValue(forKey: oldestKey)
+        }
+        pooledSessions[key] = created
+        pooledSessionOrder.append(key)
+        lock.unlock()
+        evicted?.finishTasksAndInvalidate()
+        return created
     }
 
     private func execute(
@@ -184,12 +221,17 @@ final class UserscriptXHRService {
         }
 
         let timeoutSeconds = request.timeoutMs > 0 ? request.timeoutMs / 1000.0 : 30.0
+        let excludedDomains = SingBoxConfigBuilder.webKitExcludedDomains(
+            bypassLocalNetworks: bypassLocal,
+            bypassRules: bypassRules
+        )
         let config: URLSessionConfiguration
         switch Self.makeSessionConfiguration(
             proxyBinding: binding,
             localProxyPort: localProxyPort,
             timeoutSeconds: timeoutSeconds,
-            anonymous: request.anonymous
+            anonymous: request.anonymous,
+            excludedDomains: excludedDomains
         ) {
         case .success(let built):
             config = built
@@ -197,10 +239,11 @@ final class UserscriptXHRService {
             return ["error": err.localizedDescription, "status": 0]
         }
 
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
+        let sessionKey = "\(binding)|\(localProxyPort ?? 0)|\(request.anonymous)|\(excludedDomains.joined(separator: ","))"
+        let session = pooledSession(forKey: sessionKey, configuration: config)
 
         var urlRequest = URLRequest(url: url)
+        urlRequest.timeoutInterval = min(max(timeoutSeconds, 1), 120)
         urlRequest.httpMethod = request.method.isEmpty ? "GET" : request.method
         if let body = request.bodyData, urlRequest.httpMethod != "GET", urlRequest.httpMethod != "HEAD" {
             urlRequest.httpBody = body

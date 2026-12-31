@@ -515,6 +515,194 @@ struct NavigationRecoveryTests {
         #expect(!tab.isLoading)
         #expect(!tab.navigationState.isLoading)
     }
+
+    @Test func freezeRefusesWhileStreamOrEventSourceActiveAndAllowsAfterClose() async throws {
+        let server = try RecoveryHTTPServer()
+        defer { server.stop() }
+        let host = BrowserPageHostView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: .linoDefault(
+                userScripts: LinoBrowserScripts.userScripts(),
+                privacySettings: SpacePrivacySettings()
+            ),
+            delegate: nil
+        )
+        defer { page.teardown() }
+
+        host.host(page: page)
+        page.load(URLRequest(url: server.url("/a")))
+        try await waitUntil { page.currentURL == server.url("/a") && !page.isLoading }
+
+        // Detach (background tab) and open an active streaming fetch + EventSource.
+        let webView = try #require(page.contentView as? WKWebView)
+        _ = try await webView.evaluateJavaScript("""
+            window.__ac = new AbortController();
+            fetch('/sse', { signal: window.__ac.signal }).then(r => r.body.getReader().read()).catch(() => {});
+            window.__es = new EventSource('/sse');
+            true;
+        """)
+        try await waitUntil { page.hasNetworkRequestsInProgress && page.hasActiveRealtimeConnections }
+
+        host.host(page: nil)
+        #expect(page.hasActiveNetworkActivity)
+        #expect(page.freezePageIfEligible() == false)
+        #expect(page.freezeState == .active)
+
+        // Closing the stream & EventSource clears active network flags and permits deep freeze.
+        _ = try await webView.evaluateJavaScript("window.__ac.abort(); window.__es.close(); true;")
+        try await waitUntil { !page.hasNetworkRequestsInProgress && !page.hasActiveRealtimeConnections }
+        #expect(!page.hasActiveNetworkActivity)
+
+        let frozen: Bool = await withCheckedContinuation { cont in
+            let started = page.freezePageIfEligible { ok in cont.resume(returning: ok) }
+            if !started { cont.resume(returning: false) }
+        }
+        #expect(frozen == true)
+        #expect(page.freezeState == .frozen)
+    }
+
+    @Test func passiveGeoIPRefreshDoesNotDestroyLiveWebView() async throws {
+        let server = try RecoveryHTTPServer()
+        defer { server.stop() }
+        let services = WindowServicesHost(isPrivate: true)
+        let tab = try #require(services.tabManager.openTab(
+            url: server.url("/a"),
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            isPrivate: true
+        ))
+        let originalPage = try #require(tab.browserPage)
+        defer { tab.destroyWebView(preserveInteractionState: false) }
+        try await waitUntil { originalPage.currentURL == server.url("/a") && !originalPage.isLoading }
+
+        let containerID = tab.container.id
+        let previousEnv = SettingsStore.shared.environmentSettings(for: containerID)
+        defer { SettingsStore.shared.setEnvironmentSettings(previousEnv, for: containerID) }
+
+        // Simulate passive background GeoIP resolving a new timezone (`reloadAfterApplying: false`).
+        var updatedEnv = previousEnv
+        updatedEnv.isIsolationEnabled = true
+        updatedEnv.timezoneMode = .followProxy
+        updatedEnv.resolvedProxyTimezone = "America/New_York"
+        SettingsStore.shared.setEnvironmentSettings(updatedEnv, for: containerID)
+
+        tab.refreshBrowserPageForPrivacySettings(reloadAfterApplying: false)
+
+        // The live BrowserPage must remain intact without being destroyed or reloaded.
+        #expect(tab.browserPage === originalPage)
+    }
+
+    @Test func visibleUnfocusedSplitPaneReloadsInsteadOfDestroyingOnProcessTermination() async throws {
+        let server = try RecoveryHTTPServer()
+        defer { server.stop() }
+        let services = WindowServicesHost(isPrivate: true)
+        let tabA = try #require(services.tabManager.openTab(
+            url: server.url("/a"),
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusAfterOpening: true,
+            isPrivate: true
+        ))
+        let tabB = try #require(services.tabManager.openURLInSplitView(
+            server.url("/b"),
+            alongside: tabA,
+            axis: .horizontal,
+            historyManager: services.historyManager,
+            downloadManager: services.downloadManager,
+            focusNewPane: true
+        ))
+        defer {
+            tabA.destroyWebView(preserveInteractionState: false)
+            tabB.destroyWebView(preserveInteractionState: false)
+        }
+        try await waitUntil { tabA.browserPage?.currentURL == server.url("/a") && tabA.browserPage?.isLoading == false }
+        #expect(services.tabManager.activeTab?.id == tabB.id)
+        #expect(services.tabManager.visibleTabIDs.contains(tabA.id))
+
+        let originalPageA = try #require(tabA.browserPage)
+        tabA.pageDelegate?.handleWebContentProcessTermination(for: tabA)
+
+        // Unfocused visible split pane must stay alive and reload rather than calling destroyWebView().
+        #expect(tabA.isWebViewReady)
+        #expect(tabA.browserPage === originalPageA)
+    }
+
+    @Test func backgroundTabWithThrottlePreservesStreamingFetchAndWebSocketAcrossDetach() async throws {
+        let server = try RecoveryHTTPServer()
+        defer { server.stop() }
+        let host = BrowserPageHostView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let page = BrowserPage(
+            profile: profile,
+            configuration: .linoDefault(
+                userScripts: LinoBrowserScripts.userScripts(),
+                privacySettings: SpacePrivacySettings()
+            ),
+            delegate: nil
+        )
+        defer { page.teardown() }
+
+        host.host(page: page)
+        page.load(URLRequest(url: server.url("/a")))
+        try await waitUntil { page.currentURL == server.url("/a") && !page.isLoading }
+
+        let webView = try #require(page.contentView as? WKWebView)
+        _ = try await webView.evaluateJavaScript("""
+            window.__chunks = 0;
+            window.__done = false;
+            window.__err = null;
+            fetch('/stream5').then(async r => {
+                const reader = r.body.getReader();
+                while (true) {
+                    const { done } = await reader.read();
+                    if (done) break;
+                    window.__chunks++;
+                }
+                window.__done = true;
+            }).catch(e => { window.__err = String(e); });
+            true;
+        """)
+
+        // Immediately switch away (detach WKWebView from window) while stream is in progress.
+        host.host(page: nil)
+        try await Task.sleep(for: .milliseconds(1200))
+
+        // Switch back and confirm the stream finished cleanly in the background with zero errors.
+        host.host(page: page)
+        try await waitUntil {
+            !page.hasNetworkRequestsInProgress
+        }
+        let done = try await webView.evaluateJavaScript("window.__done") as? Bool
+        let err = try await webView.evaluateJavaScript("window.__err") as? String
+        let chunks = try await webView.evaluateJavaScript("window.__chunks") as? Int
+        #expect(done == true)
+        #expect(err == nil)
+        #expect((chunks ?? 0) >= 1)
+    }
 }
 
 private enum RecoveryTestError: Error { case timedOut(file: String, line: Int) }
@@ -579,6 +767,18 @@ private final class RecoveryHTTPServer: @unchecked Sendable {
                 return self.retrySucceeds
             }
             if path == "/hold" { return }
+            if path == "/sse" {
+                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\ndata: ping\n\n"
+                connection.send(content: Data(hdr.utf8), completion: .contentProcessed { _ in })
+                return
+            }
+            if path == "/stream5" {
+                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
+                connection.send(content: Data(hdr.utf8), completion: .contentProcessed { [weak self] _ in
+                    self?.sendStreamChunks(connection, remaining: 5)
+                })
+                return
+            }
             if path == "/retry", !succeeds { connection.cancel(); return }
             let body = "<html><head><title>Recovered</title></head><body>OK</body></html>"
             let response = path == "/redirect"
@@ -586,5 +786,19 @@ private final class RecoveryHTTPServer: @unchecked Sendable {
                 : "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+
+    private func sendStreamChunks(_ connection: NWConnection, remaining: Int) {
+        guard remaining > 0 else {
+            connection.cancel()
+            return
+        }
+        let chunk = "data: part-\(remaining)\n\n"
+        connection.send(content: Data(chunk.utf8), completion: .contentProcessed { [weak self] err in
+            guard err == nil else { connection.cancel(); return }
+            self?.queue.asyncAfter(deadline: .now() + 0.15) {
+                self?.sendStreamChunks(connection, remaining: remaining - 1)
+            }
+        })
     }
 }

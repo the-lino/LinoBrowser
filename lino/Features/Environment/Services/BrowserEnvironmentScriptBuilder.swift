@@ -283,7 +283,8 @@ enum BrowserEnvironmentScriptBuilder {
         """)
 
         // Worker-only: the blob bootstrap moves the base URL to blob:, so resolve against the real script URL.
-        sections.append("""
+        if hasWorkerObservableChanges {
+            sections.append("""
                 if (realURL) {
                     const real = new win.URL(realURL);
                     const isHttpBase = real.protocol === 'http:' || real.protocol === 'https:';
@@ -325,7 +326,8 @@ enum BrowserEnvironmentScriptBuilder {
                         patchMethod(win.WorkerLocation.prototype, 'toString', () => function() { return real.href; });
                     }
                 }
-        """)
+            """)
+        }
 
         if hasPreset {
             sections.append("""
@@ -910,27 +912,43 @@ enum BrowserEnvironmentScriptBuilder {
                             const w = canvas.width || 0;
                             const h = canvas.height || 0;
                             if (w < 3 || h < 3 || w * h > 262144) return canvas;
+                            let clone = null;
                             try {
-                                const clone = origCreateElement.call(win.document, 'canvas');
+                                clone = origCreateElement.call(win.document, 'canvas');
                                 clone.width = w;
                                 clone.height = h;
                                 const ctx = clone.getContext('2d');
-                                if (!ctx) return canvas;
+                                if (!ctx) { clone.width = 0; clone.height = 0; return canvas; }
                                 ctx.drawImage(canvas, 0, 0);
                                 const img = orig2dGetImageData.call(ctx, 0, 0, w, h);
                                 if (farbleCanvasData(img.data, w, h)) {
                                     ctx.putImageData(img, 0, 0);
                                     return clone;
                                 }
-                            } catch (_) {}
+                                clone.width = 0;
+                                clone.height = 0;
+                            } catch (_) {
+                                if (clone) { try { clone.width = 0; clone.height = 0; } catch (_) {} }
+                            }
                             return canvas;
                         };
                         const canvasProto = win.HTMLCanvasElement.prototype;
                         patchMethod(canvasProto, 'toDataURL', (orig) => function() {
-                            return orig.apply(cloneAndFarbleCanvas(this), arguments);
+                            const target = cloneAndFarbleCanvas(this);
+                            try { return orig.apply(target, arguments); }
+                            finally { if (target && target !== this) { target.width = 0; target.height = 0; } }
                         });
-                        patchMethod(canvasProto, 'toBlob', (orig) => function() {
-                            return orig.apply(cloneAndFarbleCanvas(this), arguments);
+                        patchMethod(canvasProto, 'toBlob', (orig) => function(cb) {
+                            const target = cloneAndFarbleCanvas(this);
+                            if (target && target !== this && typeof cb === 'function') {
+                                const args = Array.prototype.slice.call(arguments);
+                                args[0] = function() {
+                                    try { target.width = 0; target.height = 0; } catch (_) {}
+                                    return cb.apply(this, arguments);
+                                };
+                                return orig.apply(target, args);
+                            }
+                            return orig.apply(target, arguments);
                         });
                     }
 
@@ -942,21 +960,47 @@ enum BrowserEnvironmentScriptBuilder {
                             const w = canvas.width || 0;
                             const h = canvas.height || 0;
                             if (w < 3 || h < 3 || w * h > 262144) return canvas;
+                            let clone = null;
                             try {
-                                const clone = new win.OffscreenCanvas(w, h);
+                                clone = new win.OffscreenCanvas(w, h);
+                                clone.width = w;
+                                clone.height = h;
                                 const ctx = clone.getContext('2d');
-                                if (!ctx) return canvas;
+                                if (!ctx) { clone.width = 0; clone.height = 0; return canvas; }
                                 ctx.drawImage(canvas, 0, 0);
                                 const img = origOffGetImageData.call(ctx, 0, 0, w, h);
                                 if (farbleCanvasData(img.data, w, h)) {
                                     ctx.putImageData(img, 0, 0);
                                     return clone;
                                 }
-                            } catch (_) {}
+                                clone.width = 0;
+                                clone.height = 0;
+                            } catch (_) {
+                                if (clone) { try { clone.width = 0; clone.height = 0; } catch (_) {} }
+                            }
                             return canvas;
                         };
                         patchMethod(win.OffscreenCanvas.prototype, 'convertToBlob', (orig) => function() {
-                            return orig.apply(cloneAndFarbleOffscreen(this), arguments);
+                            const target = cloneAndFarbleOffscreen(this);
+                            const release = () => {
+                                if (target && target !== this) {
+                                    try { target.width = 0; target.height = 0; } catch (_) {}
+                                }
+                            };
+                            try {
+                                const res = orig.apply(target, arguments);
+                                if (res && typeof res.then === 'function') {
+                                    return res.then(
+                                        (val) => { release(); return val; },
+                                        (err) => { release(); throw err; }
+                                    );
+                                }
+                                release();
+                                return res;
+                            } catch (err) {
+                                release();
+                                throw err;
+                            }
                         });
                     }
 
@@ -1050,15 +1094,15 @@ enum BrowserEnvironmentScriptBuilder {
                         });
                     });
                     if (win.CSSStyleDeclaration && win.CSSStyleDeclaration.prototype) {
-                        let lastFontIn = '';
-                        let lastFontOut = '';
+                        const fontCache = new Map();
                         patchAccessor(win.CSSStyleDeclaration.prototype, 'fontFamily', null, (set) => function(v) {
                             if (v != null) {
                                 const str = typeof v === 'string' ? v : String(v);
-                                if (str === lastFontIn) return set.call(this, lastFontOut);
+                                const cached = fontCache.get(str);
+                                if (cached !== undefined) return set.call(this, cached);
                                 const out = sanitizeFontList(str);
-                                lastFontIn = str;
-                                lastFontOut = out;
+                                if (fontCache.size >= 64) fontCache.clear();
+                                fontCache.set(str, out);
                                 return set.call(this, out);
                             }
                             return set.call(this, v);
@@ -1616,6 +1660,93 @@ enum BrowserEnvironmentScriptBuilder {
             install(window, undefined, true);
         })();
         """)
-        return sections.joined(separator: "\n")
+        return compactJavaScriptSource(sections.joined(separator: "\n"))
+    }
+
+    /// Strips pure-comment lines and redundant leading/trailing indentation from generated JS
+    /// while preserving template literals verbatim and keeping `\n` boundaries for ASI safety.
+    /// Runs once per cached Space profile to slash per-iframe WKUserScript parse/IPC payload.
+    private static func compactJavaScriptSource(_ source: String) -> String {
+        var out = String()
+        out.reserveCapacity(source.utf8.count / 2)
+
+        var inSingleQuote = false
+        var inDoubleQuote = false
+        var inTemplate = false
+        var inBlockComment = false
+        var escaped = false
+
+        for rawLine in source.split(separator: "\n", omittingEmptySubsequences: false) {
+            if inTemplate {
+                out.append(contentsOf: rawLine)
+                out.append("\n")
+            } else {
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    continue
+                }
+                if !inSingleQuote && !inDoubleQuote && !inBlockComment && trimmed.hasPrefix("//") {
+                    continue
+                }
+                if !inSingleQuote && !inDoubleQuote && !inBlockComment
+                    && trimmed.hasPrefix("/*") && trimmed.hasSuffix("*/") && trimmed.count >= 4 {
+                    continue
+                }
+                out.append(trimmed)
+                out.append("\n")
+            }
+
+            // Track multiline template-literal / block-comment state across line boundaries.
+            let bytes = Array(rawLine.utf8)
+            var i = 0
+            while i < bytes.count {
+                let b = bytes[i]
+                if inBlockComment {
+                    if b == 0x2A && i + 1 < bytes.count && bytes[i + 1] == 0x2F { // */
+                        inBlockComment = false
+                        i += 2
+                        continue
+                    }
+                    i += 1
+                    continue
+                }
+                if inSingleQuote {
+                    if escaped { escaped = false }
+                    else if b == 0x5C { escaped = true }
+                    else if b == 0x27 { inSingleQuote = false }
+                    i += 1
+                    continue
+                }
+                if inDoubleQuote {
+                    if escaped { escaped = false }
+                    else if b == 0x5C { escaped = true }
+                    else if b == 0x22 { inDoubleQuote = false }
+                    i += 1
+                    continue
+                }
+                if inTemplate {
+                    if escaped { escaped = false }
+                    else if b == 0x5C { escaped = true }
+                    else if b == 0x60 { inTemplate = false }
+                    i += 1
+                    continue
+                }
+                if b == 0x2F && i + 1 < bytes.count {
+                    if bytes[i + 1] == 0x2F { break } // //
+                    if bytes[i + 1] == 0x2A { inBlockComment = true; i += 2; continue } // /*
+                }
+                if b == 0x27 { inSingleQuote = true }
+                else if b == 0x22 { inDoubleQuote = true }
+                else if b == 0x60 { inTemplate = true }
+                i += 1
+            }
+            // Single/double-quoted JS strings cannot span unescaped lines.
+            if !escaped {
+                inSingleQuote = false
+                inDoubleQuote = false
+            }
+            escaped = false
+        }
+        return out
     }
 }

@@ -119,6 +119,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
                 self.withFilterEngine {
                     _ = self.webExtensionUnlocked(for: mask)
                 }
+                self.pruneStaleRuleLists(keeping: self.storage.loadMetadata())
             }
         }
     }
@@ -145,28 +146,52 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         }
         guard shouldStart else { return }
 
+        let priorMetadata = storage.loadMetadata()
+        let priorMasks: [AdBlockCategoryMask] = priorMetadata.maskHashes.keys.compactMap { key in
+            guard key.hasPrefix("mask-"), let raw = Int(key.dropFirst(5)) else { return nil }
+            let mask = AdBlockCategoryMask(rawValue: raw)
+            return mask.isEmpty ? nil : mask
+        }
+        let targetMasks = Array(Set(priorMasks.isEmpty ? [.default] : priorMasks))
+
         let outcome = await updater.performUpdate(force: force)
+        var latestMetadata = outcome.metadata
 
         if !outcome.changedBuckets.isEmpty {
             clearCachedRuleLists()
             storage.clearFilterEngines()
             clearCachedWebExtensions()
 
-            for bucket in outcome.changedBuckets {
-                let identifier = outcome.metadata.ruleListIdentifier(for: bucket)
+            // Recompile merged single-DFA masks directly instead of per-bucket lists so 24h auto-updates
+            // never silently fall back from 1 merged DFA to 3–4 separate DFAs until restart.
+            var fallbackBuckets: Set<AdBlockBucket> = []
+            for mask in targetMasks {
+                if let (json, updatedMeta) = updater.ensureCombinedMaskCompiledIfNeeded(mask) {
+                    latestMetadata = updatedMeta
+                    let maskID = updatedMeta.ruleListIdentifier(forMask: mask)
+                    await compileAndCacheRuleList(identifier: maskID, json: json)
+                } else {
+                    fallbackBuckets.formUnion(mask.buckets)
+                }
+            }
+            for bucket in fallbackBuckets {
+                let identifier = latestMetadata.ruleListIdentifier(for: bucket)
                 if let json = storage.loadCompiledJSON(for: bucket) {
                     await compileAndCacheRuleList(identifier: identifier, json: json)
                 }
             }
-            _ = webExtension(for: .default)
-            pruneStaleRuleLists(keeping: outcome.metadata)
+            for mask in targetMasks {
+                _ = webExtension(for: mask)
+            }
+            pruneStaleRuleLists(keeping: latestMetadata)
         }
 
+        let finalMetadata = latestMetadata
         await MainActor.run {
-            self.lastUpdated = outcome.metadata.lastUpdated
-            self.bucketSafariRuleCounts = Self.mapCounts(outcome.metadata.bucketSafariRuleCounts)
-            self.bucketAdvancedRuleCounts = Self.mapCounts(outcome.metadata.bucketAdvancedRuleCounts)
-            self.maskSafariRuleCounts = outcome.metadata.maskSafariRuleCounts
+            self.lastUpdated = finalMetadata.lastUpdated
+            self.bucketSafariRuleCounts = Self.mapCounts(finalMetadata.bucketSafariRuleCounts)
+            self.bucketAdvancedRuleCounts = Self.mapCounts(finalMetadata.bucketAdvancedRuleCounts)
+            self.maskSafariRuleCounts = finalMetadata.maskSafariRuleCounts
             self.lastUpdateError = outcome.errorMessage
             self.isUpdating = false
             if !outcome.changedBuckets.isEmpty {
@@ -683,12 +708,70 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         return webExt
     }
 
+    /// Removes abandoned WebKit `WKContentRuleListStore` `mkstemp` files (`ContentRuleListXXXXXX`)
+    /// left behind when the app exited mid-compilation. Never touches active `-`-delimited lists.
+    @discardableResult
+    nonisolated static func cleanupOrphanedContentRuleListTempFiles(
+        in directory: URL,
+        minAgeSeconds: TimeInterval = 10 * 60,
+        now: Date = Date()
+    ) -> Int {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        let prefix = "ContentRuleList"
+        var removed = 0
+        for fileURL in urls {
+            let name = fileURL.lastPathComponent
+            guard name.hasPrefix(prefix) else { continue }
+            let suffix = name.dropFirst(prefix.count)
+            // WebKit temp files have an exact 6-char alphanumeric mkstemp suffix and no leading '-'.
+            guard suffix.count == 6,
+                  suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+            else { continue }
+            let values = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
+            guard values?.isRegularFile == true else { continue }
+            if let mtime = values?.contentModificationDate,
+               now.timeIntervalSince(mtime) < minAgeSeconds
+            {
+                continue
+            }
+            if (try? fm.removeItem(at: fileURL)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
     func pruneStaleRuleLists(keeping metadata: AdBlockMetadata, completion: (() -> Void)? = nil) {
-        var validIDs = Set(AdBlockBucket.allCases.map { metadata.ruleListIdentifier(for: $0) })
+        var validIDs = Set<String>()
+        var coveredBuckets = Set<AdBlockBucket>()
         for (storageKey, hash) in metadata.maskHashes {
             validIDs.insert("com.linobrowser.adblock.v\(AdBlockMetadata.currentCompilerVersion).\(storageKey).\(hash)")
+            if storageKey.hasPrefix("mask-"), let raw = Int(storageKey.dropFirst(5)) {
+                coveredBuckets.formUnion(AdBlockCategoryMask(rawValue: raw).buckets)
+            }
+        }
+        // Only retain per-bucket compiled rule lists for buckets not already covered by an active merged mask.
+        for bucket in AdBlockBucket.allCases where !coveredBuckets.contains(bucket) {
+            validIDs.insert(metadata.ruleListIdentifier(for: bucket))
         }
         let store = ruleListStore
+        let shouldSweepDefaultTempFiles = (store === WKContentRuleListStore.default())
+        if shouldSweepDefaultTempFiles, let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+            let dir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/WebKit", isDirectory: true)
+                .appendingPathComponent(bundleID, isDirectory: true)
+                .appendingPathComponent("ContentRuleLists", isDirectory: true)
+            DispatchQueue.global(qos: .utility).async {
+                _ = Self.cleanupOrphanedContentRuleListTempFiles(in: dir)
+            }
+        }
         DispatchQueue.main.async {
             store.getAvailableContentRuleListIdentifiers { identifiers in
                 let stale = (identifiers ?? []).filter {

@@ -464,7 +464,8 @@ final class WindowServicesHost: ObservableObject {
             keyModifierListener.removeKeyDownHandler(id)
         }
         keyHandlerIDs.removeAll()
-        tabManager.teardownAllLiveWebViews()
+        keyModifierListener.stop()
+        downloadManager.shutdown()
         if privacyMode.isPrivate {
             for container in tabManager.fetchContainers() {
                 BrowserEngine.shared.releasePrivateProfile(identifier: container.id)
@@ -473,6 +474,7 @@ final class WindowServicesHost: ObservableObject {
                 }
             }
         }
+        tabManager.shutdown()
     }
 
     func wrapWithEnvironment<Content: View>(

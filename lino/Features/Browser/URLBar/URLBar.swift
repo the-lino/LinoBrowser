@@ -600,7 +600,7 @@ private struct URLBarInlineEditor: View {
         }
         isLauncherFocused = false
         mouseHasMoved = false
-        launcherViewModel.reset()
+        launcherViewModel.detachDependencies()
     }
 
     private func onLauncherSubmit(_ newInput: String? = nil) {

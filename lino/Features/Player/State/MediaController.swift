@@ -55,6 +55,14 @@ final class MediaController: ObservableObject {
         layoutState.floatingWidth = 280
     }
 
+    /// Releases cached PiP video frame bitmaps for tabs that are not actively playing video.
+    func clearIdleVideoFrames() {
+        let activeVideoIDs = Set(sessions.filter { $0.isPlaying && $0.hasVideo }.map(\.tabID))
+        for tabID in Array(videoFrameStore.frames.keys) where !activeVideoIDs.contains(tabID) {
+            videoFrameStore.frames.removeValue(forKey: tabID)
+        }
+    }
+
     /// Populates a single synthetic media session for isolated onboarding UI previews.
     func setPreviewSession(_ session: Session?) {
         if let session {
@@ -82,6 +90,7 @@ final class MediaController: ObservableObject {
     private var videoCaptureTimer: Timer?
     /// Tabs whose canvas capture failed (CORS/DRM) — skip the always-failing path and snapshot slowly.
     private var snapshotFallbackTabIDs: Set<UUID> = []
+    private var lastSnapshotCaptureAt: [UUID: CFAbsoluteTime] = [:]
     private var activeVideoCaptureTabIDs: Set<UUID> = []
     private var inFlightCaptures: Set<UUID> = []
 
@@ -281,6 +290,7 @@ final class MediaController: ObservableObject {
         activeVideoCaptureTabIDs.remove(tabID)
         inFlightCaptures.remove(tabID)
         snapshotFallbackTabIDs.remove(tabID)
+        lastSnapshotCaptureAt.removeValue(forKey: tabID)
         if activeVideoCaptureTabIDs.isEmpty {
             videoCaptureTimer?.invalidate()
             videoCaptureTimer = nil
@@ -330,6 +340,12 @@ final class MediaController: ObservableObject {
         inFlightCaptures.insert(tabID)
 
         if snapshotFallbackTabIDs.contains(tabID) {
+            let now = CFAbsoluteTimeGetCurrent()
+            if let lastAt = lastSnapshotCaptureAt[tabID], now - lastAt < 2.0 {
+                inFlightCaptures.remove(tabID)
+                return
+            }
+            lastSnapshotCaptureAt[tabID] = now
             captureVideoFrameViaSnapshot(for: tabID, page: page)
             return
         }
