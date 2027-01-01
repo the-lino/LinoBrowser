@@ -1,7 +1,7 @@
 <div align="center">
   <img width="128" height="128" src="assets/icon.png" alt="Lino Browser logo">
   <h1>Lino Browser</h1>
-  <p><strong>A fast, native WebKit fingerprint browser for macOS — split view, extensions, and a built-in AI Agent.</strong></p>
+  <p><strong>A fast, native Mac fingerprint browser built on WebKit.</strong></p>
 
   <p>
     <a href="https://thelino.org">Website</a>
@@ -24,18 +24,18 @@
   </p>
 </div>
 
-Lino Browser is built natively for macOS with SwiftUI, AppKit, and WebKit — no Chromium or Electron overhead — aiming for a calm, low-friction browsing experience.
+Lino is built natively for macOS in Swift and WebKit—no Chromium, no Electron, no account.
 
-## Highlights
+## What's inside
 
-- **Native Fingerprint Browser** — Built-in fingerprint browser capabilities with sidebar tabs, favorites, and collapsible pinned folders
-- **3-State Tab Freezing** — Deep-freeze idle tabs at 0% CPU with instant restore, selectable memory modes, RAM-scaled reclamation, and an Always-Active whitelist
-- **Extensions & Userscripts** — Chrome/Firefox/Safari Web Extensions (macOS 15.4+) and `.user.js` userscripts with one-click install/update
-- **Built-in Ad Blocking** — Native WebKit content blocking with AdGuard / EasyList filters, scriptlets, and extended CSS rules
-- **Built-in AI Agent** — `lino-agent` CLI & stdio MCP server with parallel session leases and human handoff ([guide](https://thelino.org/agent/))
-- **Omnibox Launcher** — Blended history, bookmarks, search engines, URL suggestions, and Chinese Pinyin search
-- **Native macOS Integration** — Touch ID & phone QR passkeys, password autofill, browser data import, downloads, find in page, floating media player, and Picture in Picture
-- **In-App Delta Updates** — EdDSA-verified Sparkle 2 updates for both Apple Silicon and Intel Macs
+- Built-in fingerprint browser with a clean sidebar, favorites, and folders
+- Split view for up to 4 tabs in columns, rows, or a grid
+- Idle tabs freeze at 0% CPU and wake up instantly
+- Chrome, Firefox, and Safari extensions (macOS 15.4+), userscripts, and built-in ad blocking
+- Native command launcher for tabs, bookmarks, history, and search
+- Touch ID passkeys, password autofill, browser import, and Picture in Picture
+- Optional `lino-agent` CLI and local MCP server ([docs](https://thelino.org/agent/))
+- Automatic in-app updates for both Apple Silicon and Intel Macs
 
 ## Download & Installation
 

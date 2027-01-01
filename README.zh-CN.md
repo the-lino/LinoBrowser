@@ -1,7 +1,7 @@
 <div align="center">
   <img width="128" height="128" src="assets/icon.png" alt="Lino Browser logo">
   <h1>Lino Browser</h1>
-  <p><strong>面向 macOS 的原生 WebKit 指纹浏览器——分屏、扩展支持与内置 AI Agent。</strong></p>
+  <p><strong>原生 macOS WebKit 指纹浏览器。</strong></p>
 
   <p>
     <a href="https://thelino.org/zh/">官方网站</a>
@@ -24,18 +24,18 @@
   </p>
 </div>
 
-Lino Browser 使用 SwiftUI、AppKit 与 WebKit 为 macOS 原生构建，不内置 Chromium 或 Electron，专注于原生、低干扰的浏览体验。
+Lino 使用 Swift 与 WebKit 为 macOS 原生构建，不套壳 Chromium 或 Electron，无需账号。
 
-## 核心亮点
+## 主要功能
 
-- **原生指纹浏览器**：内置指纹浏览器能力，搭配侧边栏标签页、收藏标签与可折叠固定文件夹
-- **三态标签页冻结**：闲置标签深度冻结至 0% CPU 并瞬时恢复，支持内存模式切换、按内存自动回收与常驻白名单
-- **扩展与用户脚本**：支持 Chrome/Firefox/Safari 扩展（macOS 15.4+）与 `.user.js` 用户脚本，支持自动识别与一键安装更新
-- **内置广告拦截**：基于 AdGuard / EasyList 规则的原生 WebKit 内容拦截、Scriptlets 与扩展 CSS 元素隐藏
-- **内置 AI Agent**：`lino-agent` CLI 与 stdio MCP 服务，支持多会话并行租约与人工接管（[使用文档](https://thelino.org/zh/agent/)）
-- **Omnibox 快速启动器**：融合历史记录、书签、搜索引擎、地址建议与中文拼音搜索
-- **原生 macOS 集成**：Touch ID 与手机扫码通行密钥、密码自动填充、主流浏览器数据导入、下载管理、页内查找、悬浮媒体播放器与画中画
-- **应用内增量更新**：Apple Silicon 与 Intel 均支持 EdDSA 校验的 Sparkle 2 二进制增量更新
+- 内置指纹浏览器，搭配清爽侧边栏、收藏夹与文件夹
+- 支持 2–4 个标签页自由分屏（分栏、分行或网格）
+- 闲置标签自动冻结至 0% CPU，切回即用
+- 支持 Chrome / Firefox / Safari 扩展（macOS 15.4+）、用户脚本与内置去广告
+- 原生快速启动器，统一搜索标签页、书签、历史与拼音
+- Touch ID 通行密钥、密码填充、一键导入与画中画
+- 可选 `lino-agent` CLI 与本地 MCP 服务（[文档](https://thelino.org/zh/agent/)）
+- Apple Silicon 与 Intel 双架构应用内自动更新
 
 ## 下载与安装
 
