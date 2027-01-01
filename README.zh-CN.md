@@ -1,7 +1,7 @@
 <div align="center">
   <img width="128" height="128" src="assets/icon.png" alt="Lino Browser logo">
   <h1>Lino Browser</h1>
-  <p><strong>面向 macOS 的原生 WebKit 浏览器——Space 隔离、按空间代理路由、扩展支持与内置 AI Agent。</strong></p>
+  <p><strong>面向 macOS 的原生 WebKit 指纹浏览器——多空间独立环境、扩展支持与内置 AI Agent。</strong></p>
 
   <p>
     <a href="https://thelino.org/zh/">官方网站</a>
@@ -28,10 +28,8 @@ Lino Browser 使用 SwiftUI、AppKit 与 WebKit 为 macOS 原生构建，不内�
 
 ## 核心亮点
 
-- **Space 隔离**：侧边栏标签页、收藏标签、可折叠固定标签文件夹，支持将指定空间书签镜像到隐私窗口
+- **原生指纹浏览器**：每个 Space 都是独立的指纹与代理环境，搭配侧边栏标签页、收藏标签与可折叠固定文件夹
 - **三态标签页冻结**：闲置标签深度冻结至 0% CPU 并瞬时恢复，支持内存模式切换、按内存自动回收与常驻白名单
-- **按 Space 独立代理**：内嵌 `sing-box`（Shadowsocks、VMess、VLESS、Trojan、Hysteria2、HTTP/SOCKS5），支持自定义节点、代理链、绕过规则与并发测速
-- **浏览器环境隔离**：按 Space 独立配置设备预设、时区、语言、字体隔离与 WebRTC 防泄露，与代理选择解耦
 - **扩展与用户脚本**：按 Space 隔离安装 Chrome/Firefox/Safari 扩展（macOS 15.4+）与 `.user.js` 用户脚本，支持自动识别与一键安装更新
 - **内置广告拦截**：基于 AdGuard / EasyList 规则的原生 WebKit 内容拦截、Scriptlets 与扩展 CSS 元素隐藏
 - **内置 AI Agent**：`lino-agent` CLI 与 stdio MCP 服务，支持多会话并行租约与人工接管（[使用文档](https://thelino.org/zh/agent/)）
