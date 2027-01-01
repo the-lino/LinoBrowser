@@ -1,7 +1,7 @@
 <div align="center">
   <img width="128" height="128" src="assets/icon.png" alt="Lino Browser logo">
   <h1>Lino Browser</h1>
-  <p><strong>A fast, native WebKit fingerprint browser for macOS — Spaces, extensions, and a built-in AI Agent.</strong></p>
+  <p><strong>A fast, native WebKit fingerprint browser for macOS — split view, extensions, and a built-in AI Agent.</strong></p>
 
   <p>
     <a href="https://thelino.org">Website</a>
@@ -28,9 +28,9 @@ Lino Browser is built natively for macOS with SwiftUI, AppKit, and WebKit — no
 
 ## Highlights
 
-- **Native Fingerprint Browser** — Each Space runs as an independent fingerprint and proxy profile, with sidebar tabs, favorites, and collapsible pinned folders
+- **Native Fingerprint Browser** — Built-in fingerprint browser capabilities with sidebar tabs, favorites, and collapsible pinned folders
 - **3-State Tab Freezing** — Deep-freeze idle tabs at 0% CPU with instant restore, selectable memory modes, RAM-scaled reclamation, and an Always-Active whitelist
-- **Extensions & Userscripts** — Per-Space Chrome/Firefox/Safari Web Extensions (macOS 15.4+) and `.user.js` userscripts with one-click install/update
+- **Extensions & Userscripts** — Chrome/Firefox/Safari Web Extensions (macOS 15.4+) and `.user.js` userscripts with one-click install/update
 - **Built-in Ad Blocking** — Native WebKit content blocking with AdGuard / EasyList filters, scriptlets, and extended CSS rules
 - **Built-in AI Agent** — `lino-agent` CLI & stdio MCP server with parallel session leases and human handoff ([guide](https://thelino.org/agent/))
 - **Omnibox Launcher** — Blended history, bookmarks, search engines, URL suggestions, and Chinese Pinyin search
