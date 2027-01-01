@@ -169,6 +169,37 @@ struct UserscriptEngineTests {
         #expect(store.storageSnapshot(spaceID: spaceB, scriptID: record.id).isEmpty)
     }
 
+    @Test @MainActor func coalescedStorageFlushPersistsPendingWritesAndDeleteDoesNotResurrect() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = UserscriptStore(baseDirectory: tempDir, immediateStorageWrites: false)
+        let spaceA = UUID()
+        let src = """
+        // ==UserScript==
+        // @name Coalesced Flush Test
+        // @version 1.0
+        // @match https://example.com/*
+        // @grant GM_setValue
+        // ==/UserScript==
+        """
+        let draft = await store.prepareInstall(source: src, fetchRequires: false)
+        let record = try store.commitInstall(draft)
+
+        store.setStorageValue(.string("keep-me"), forKey: "token", spaceID: spaceA, scriptID: record.id)
+        store.flushPendingStorageWrites()
+
+        let fileURL = store.storageFileURL(spaceID: spaceA, scriptID: record.id)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        let reloaded = UserscriptStore(baseDirectory: tempDir)
+        #expect(reloaded.storageSnapshot(spaceID: spaceA, scriptID: record.id)["token"] == .string("keep-me"))
+
+        store.setStorageValue(.string("gone"), forKey: "token", spaceID: spaceA, scriptID: record.id)
+        store.deleteScript(id: record.id)
+        store.flushPendingStorageWrites()
+        #expect(!FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
     // MARK: - XHR Security & Space Proxy Config
 
     @Test func xhrServiceBlocksNonHTTPSchemesAndHonorsSpaceProxyRouting() {
@@ -235,6 +266,26 @@ struct UserscriptEngineTests {
         } else {
             Issue.record("Expected proxy-bound Space without local port to fail closed")
         }
+
+        let spaceA = UUID()
+        let spaceB = UUID()
+        let keyA = UserscriptXHRService.sessionPoolKey(
+            spaceID: spaceA,
+            proxyBinding: .system,
+            localProxyPort: nil,
+            anonymous: false,
+            excludedDomains: ["localhost"]
+        )
+        let keyB = UserscriptXHRService.sessionPoolKey(
+            spaceID: spaceB,
+            proxyBinding: .system,
+            localProxyPort: nil,
+            anonymous: false,
+            excludedDomains: ["localhost"]
+        )
+        #expect(keyA != keyB)
+        #expect(keyA.hasPrefix(spaceA.uuidString))
+        #expect(keyB.hasPrefix(spaceB.uuidString))
     }
 
     // MARK: - Shift-Left WKWebView / BrowserPage Integration & Zero Content-Tax Invariant

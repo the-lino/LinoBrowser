@@ -115,6 +115,17 @@ final class UserscriptXHRService {
         return .success(config)
     }
 
+    /// Pool key must include `spaceID` so ephemeral cookie/cache/credential stores never cross Spaces.
+    static func sessionPoolKey(
+        spaceID: UUID,
+        proxyBinding: SpaceProxyBinding,
+        localProxyPort: Int?,
+        anonymous: Bool,
+        excludedDomains: [String]
+    ) -> String {
+        "\(spaceID.uuidString)|\(proxyBinding)|\(localProxyPort ?? 0)|\(anonymous)|\(excludedDomains.joined(separator: ","))"
+    }
+
     func send(
         _ request: UserscriptXHRRequest,
         spaceID: UUID,
@@ -239,7 +250,13 @@ final class UserscriptXHRService {
             return ["error": err.localizedDescription, "status": 0]
         }
 
-        let sessionKey = "\(binding)|\(localProxyPort ?? 0)|\(request.anonymous)|\(excludedDomains.joined(separator: ","))"
+        let sessionKey = Self.sessionPoolKey(
+            spaceID: spaceID,
+            proxyBinding: binding,
+            localProxyPort: localProxyPort,
+            anonymous: request.anonymous,
+            excludedDomains: excludedDomains
+        )
         let session = pooledSession(forKey: sessionKey, configuration: config)
 
         var urlRequest = URLRequest(url: url)
