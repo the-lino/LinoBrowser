@@ -50,6 +50,9 @@ struct WebExtensionRecord: Codable, Identifiable, Equatable, Sendable {
     var sourcePath: String
     /// Origin browser/package type (`chrome`, `firefox`, `safari`, `unpacked`). Optional for backward compatibility.
     var sourceKind: WebExtensionSourceKind?
+    /// Upstream Chrome 32-char extension ID or Firefox Gecko ID (`browser_specific_settings.gecko.id`),
+    /// preserved for Native Messaging `allowed_origins` / `allowed_extensions` checks and preset matching.
+    var originalExtensionID: String?
     /// Relative directory name inside `WebExtensions/<spaceID>/` containing `manifest.json`.
     let folderName: String
     /// Disabled by default on install for safety.
@@ -76,6 +79,7 @@ struct WebExtensionInstallCandidate: Identifiable, Sendable {
     let sourceURL: URL
     let resolvedResourceDirectory: URL
     let sourceKind: WebExtensionSourceKind
+    let originalExtensionID: String?
     let sourceDisplay: String
     /// Temporary extraction/download folder owned by this candidate, cleaned up on commit or cancel.
     let temporaryStagingDirectory: URL?
@@ -95,6 +99,18 @@ struct DiscoveredBrowserExtension: Identifiable, Equatable, Sendable {
     let version: String
     let descriptionText: String?
     let sourceURL: URL
+}
+
+struct TrustedNativeMessagingHost: Codable, Equatable, Identifiable, Sendable {
+    let extensionID: String
+    let extensionName: String
+    let hostName: String
+    let canonicalBinaryPath: String
+    let grantedAt: Date
+
+    var id: String {
+        "\(extensionID)|\(hostName)|\(canonicalBinaryPath)"
+    }
 }
 
 enum WebExtensionError: LocalizedError {

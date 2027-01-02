@@ -1491,6 +1491,125 @@ struct PasswordAutofillTests {
         #expect(pollReply == "{\"type\":\"none\"}")
     }
 
+    @Test @MainActor func externalPasswordManagerModeSuppressesBuiltInAutofillAndYieldsPasskeysByDefault() {
+        #expect(PasswordManagerProviderKind(persistedRawValue: "lino") == .lino)
+        #expect(PasswordManagerProviderKind(persistedRawValue: "vellum") == .lino)
+        #expect(PasswordManagerProviderKind(persistedRawValue: "bitwarden") == .externalExtension)
+        #expect(PasswordManagerProviderKind(persistedRawValue: "onePassword") == .externalExtension)
+        #expect(PasswordManagerProviderKind(persistedRawValue: "externalExtension") == .externalExtension)
+
+        let settings = SettingsStore.shared
+        let originalProvider = settings.passwordManagerProvider
+        let originalPasswordsEnabled = settings.passwordsEnabled
+        let originalPasskeyEnabled = settings.passkeyInterceptionEnabled
+        let originalAllowPasskeyWithExternal = settings.allowBuiltInPasskeysWithExternalPasswordManager
+        defer {
+            settings.passwordManagerProvider = originalProvider
+            settings.passwordsEnabled = originalPasswordsEnabled
+            settings.passkeyInterceptionEnabled = originalPasskeyEnabled
+            settings.allowBuiltInPasskeysWithExternalPasswordManager = originalAllowPasskeyWithExternal
+        }
+
+        settings.passwordsEnabled = true
+        settings.passkeyInterceptionEnabled = true
+        settings.allowBuiltInPasskeysWithExternalPasswordManager = false
+
+        settings.passwordManagerProvider = .lino
+        #expect(settings.effectiveBuiltInPasswordsEnabled == true)
+        #expect(settings.effectivePasskeyInterceptionEnabled == true)
+
+        settings.passwordManagerProvider = .externalExtension
+        #expect(settings.effectiveBuiltInPasswordsEnabled == false)
+        #expect(settings.effectivePasskeyInterceptionEnabled == false)
+
+        settings.allowBuiltInPasskeysWithExternalPasswordManager = true
+        #expect(settings.effectiveBuiltInPasswordsEnabled == false)
+        #expect(settings.effectivePasskeyInterceptionEnabled == true)
+    }
+
+    @Test func externalPasswordManagerCatalogMatchesPresetsAndCommonExtensions() {
+        let now = Date()
+        let spaceID = UUID()
+
+        let bitwarden = WebExtensionRecord(
+            id: UUID(),
+            spaceID: spaceID,
+            name: "Bitwarden Password Manager",
+            version: "2026.1",
+            descriptionText: nil,
+            manifestVersion: 3,
+            permissions: ["nativeMessaging"],
+            hostPatterns: ["<all_urls>"],
+            sourcePath: "https://addons.mozilla.org/en-US/firefox/addon/bitwarden-password-manager/",
+            sourceKind: .firefox,
+            originalExtensionID: "{446900e4-71c2-419f-a6a7-df9c091e268b}",
+            folderName: "bw",
+            isEnabled: true,
+            allowInPrivateBrowsing: false,
+            installedAt: now,
+            updatedAt: now
+        )
+        let keepass = WebExtensionRecord(
+            id: UUID(),
+            spaceID: spaceID,
+            name: "KeePassXC-Browser",
+            version: "1.9.0",
+            descriptionText: nil,
+            manifestVersion: 3,
+            permissions: ["nativeMessaging"],
+            hostPatterns: ["<all_urls>"],
+            sourcePath: "oboonakemofpalcgghocfoadofidjkkk",
+            sourceKind: .chrome,
+            originalExtensionID: "oboonakemofpalcgghocfoadofidjkkk",
+            folderName: "kp",
+            isEnabled: true,
+            allowInPrivateBrowsing: false,
+            installedAt: now,
+            updatedAt: now
+        )
+        let dashlane = WebExtensionRecord(
+            id: UUID(),
+            spaceID: spaceID,
+            name: "Dashlane — Password Manager",
+            version: "6.0",
+            descriptionText: nil,
+            manifestVersion: 3,
+            permissions: [],
+            hostPatterns: ["<all_urls>"],
+            sourcePath: "/tmp/dashlane",
+            sourceKind: .chrome,
+            originalExtensionID: nil,
+            folderName: "dl",
+            isEnabled: true,
+            allowInPrivateBrowsing: false,
+            installedAt: now,
+            updatedAt: now
+        )
+        let adBlocker = WebExtensionRecord(
+            id: UUID(),
+            spaceID: spaceID,
+            name: "Dark Reader",
+            version: "4.9",
+            descriptionText: nil,
+            manifestVersion: 3,
+            permissions: [],
+            hostPatterns: ["<all_urls>"],
+            sourcePath: "/tmp/dr",
+            sourceKind: .chrome,
+            originalExtensionID: nil,
+            folderName: "dr",
+            isEnabled: true,
+            allowInPrivateBrowsing: false,
+            installedAt: now,
+            updatedAt: now
+        )
+
+        #expect(ExternalPasswordManagerCatalog.preset(matching: bitwarden, originalExtensionID: bitwarden.originalExtensionID)?.id == "bitwarden")
+        #expect(ExternalPasswordManagerCatalog.preset(matching: keepass, originalExtensionID: keepass.originalExtensionID)?.id == "keepassxc")
+        #expect(ExternalPasswordManagerCatalog.isLikelyPasswordManagerExtension(dashlane, originalExtensionID: nil) == true)
+        #expect(ExternalPasswordManagerCatalog.isLikelyPasswordManagerExtension(adBlocker, originalExtensionID: nil) == false)
+    }
+
     // MARK: - Helpers
 
     @MainActor

@@ -45,6 +45,8 @@ extension Notification.Name {
     static let spaceEnvironmentSettingsChanged = Notification.Name("SpaceEnvironmentSettingsChanged")
     static let tabContainersDidChange = Notification.Name("TabContainersDidChange")
     static let singBoxDidRestart = Notification.Name("SingBoxDidRestart")
+    static let passwordManagerSettingsChanged = Notification.Name("PasswordManagerSettingsChanged")
+    static let reattachWebExtensionsForSpace = Notification.Name("ReattachWebExtensionsForSpace") // userInfo: ["spaceID": UUID]
 
     /// Developer tools & zoom
     static let openDevTools = Notification.Name("OpenDevTools")

@@ -857,4 +857,300 @@ struct WebExtensionsTests {
         // Even after popup initialized the controller, new page WebViews still skip attachment.
         #expect(manager.existingOrNeededController(for: spaceID, isPrivate: true) == nil)
     }
+
+    @Test func nativeMessagingWireCodecAndFrameReaderHandleSplitMultiAndOversizeFrames() throws {
+        let msg1: [String: Any] = ["action": "ping", "seq": 1]
+        let msg2: [String: Any] = ["action": "pong", "items": ["a", "b"]]
+
+        let frame1 = try NativeMessagingWireCodec.encode(msg1)
+        let frame2 = try NativeMessagingWireCodec.encode(msg2)
+
+        // Feed byte-by-byte across frame boundaries to verify partial header/body buffering.
+        let combined = frame1 + frame2
+        let reader = NativeMessagingFrameReader(maxMessageBytes: 1024)
+        var received: [[String: Any]] = []
+        for idx in combined.indices {
+            let chunk = combined.subdata(in: idx..<(idx + 1))
+            let decoded = try reader.append(chunk)
+            for item in decoded {
+                received.append(try #require(item as? [String: Any]))
+            }
+        }
+        #expect(received.count == 2)
+        #expect(received[0]["action"] as? String == "ping")
+        #expect(received[0]["seq"] as? Int == 1)
+        #expect(received[1]["action"] as? String == "pong")
+
+        // Oversize length prefix must fail immediately without buffering gigabytes.
+        var badLength = UInt32(4096).littleEndian
+        let badHeader = Data(bytes: &badLength, count: 4)
+        let smallReader = NativeMessagingFrameReader(maxMessageBytes: 128)
+        #expect(throws: NativeMessagingError.messageTooLarge(4096)) {
+            _ = try smallReader.append(badHeader)
+        }
+    }
+
+    @Test func nativeMessagingHostResolverEnforcesNameSanitizationOriginMatchingAndPriority() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(NativeMessagingHostResolver.isValidHostName("com.8bit.bitwarden") == true)
+        #expect(NativeMessagingHostResolver.isValidHostName("org.keepassxc.keepassxc_browser") == true)
+        #expect(NativeMessagingHostResolver.isValidHostName("../etc/passwd") == false)
+        #expect(NativeMessagingHostResolver.isValidHostName("Com.Upper.Case") == false)
+        #expect(NativeMessagingHostResolver.isValidHostName("a..b") == false)
+
+        let linoDir = root.appendingPathComponent("lino-hosts", isDirectory: true)
+        let mozillaDir = root.appendingPathComponent("mozilla-hosts", isDirectory: true)
+        let chromeDir = root.appendingPathComponent("chrome-hosts", isDirectory: true)
+        for dir in [linoDir, mozillaDir, chromeDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let helperBin = root.appendingPathComponent("dummy_host.sh")
+        try "#!/bin/sh\nexit 0\n".write(to: helperBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helperBin.path)
+
+        let firefoxManifest = """
+        {
+          "name": "com.8bit.bitwarden",
+          "description": "Bitwarden Firefox bridge",
+          "path": "\(helperBin.path)",
+          "type": "stdio",
+          "allowed_extensions": ["{446900e4-71c2-419f-a6a7-df9c091e268b}"]
+        }
+        """
+        try firefoxManifest.write(
+            to: mozillaDir.appendingPathComponent("com.8bit.bitwarden.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let chromeManifest = """
+        {
+          "name": "com.8bit.bitwarden",
+          "description": "Bitwarden Chrome bridge",
+          "path": "\(helperBin.path)",
+          "type": "stdio",
+          "allowed_origins": ["chrome-extension://nngceckbapebfimnlniiiahkandclblb/"]
+        }
+        """
+        try chromeManifest.write(
+            to: chromeDir.appendingPathComponent("com.8bit.bitwarden.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let locations = [
+            NativeMessagingSearchLocation(source: .lino, directoryURL: linoDir),
+            NativeMessagingSearchLocation(source: .firefox, directoryURL: mozillaDir),
+            NativeMessagingSearchLocation(source: .chrome, directoryURL: chromeDir)
+        ]
+
+        // Firefox Bitwarden resolves Mozilla manifest with Gecko ID args.
+        let ffResult = NativeMessagingHostResolver.resolve(
+            hostName: "com.8bit.bitwarden",
+            linoExtensionID: UUID().uuidString,
+            originalExtensionID: "{446900e4-71c2-419f-a6a7-df9c091e268b}",
+            sourceKind: .firefox,
+            searchLocations: locations
+        )
+        let ffResolved = try ffResult.get()
+        #expect(ffResolved.source == .firefox)
+        #expect(ffResolved.launchArguments.count == 2)
+        #expect(ffResolved.launchArguments[1] == "{446900e4-71c2-419f-a6a7-df9c091e268b}")
+
+        // Chrome Bitwarden skips Mozilla manifest (unauthorized) and resolves Chrome manifest cleanly.
+        let chromeResult = NativeMessagingHostResolver.resolve(
+            hostName: "com.8bit.bitwarden",
+            linoExtensionID: UUID().uuidString,
+            originalExtensionID: "nngceckbapebfimnlniiiahkandclblb",
+            sourceKind: .chrome,
+            searchLocations: locations
+        )
+        let chromeResolved = try chromeResult.get()
+        #expect(chromeResolved.source == .chrome)
+        #expect(chromeResolved.launchArguments == ["chrome-extension://nngceckbapebfimnlniiiahkandclblb/"])
+
+        // Unknown extension must be rejected (prevents privilege escalation).
+        let rogueResult = NativeMessagingHostResolver.resolve(
+            hostName: "com.8bit.bitwarden",
+            linoExtensionID: UUID().uuidString,
+            originalExtensionID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            sourceKind: .chrome,
+            searchLocations: locations
+        )
+        if case .failure(let err) = rogueResult {
+            #expect(err == .extensionNotAllowed("com.8bit.bitwarden"))
+        } else {
+            Issue.record("Expected rogue extension to be rejected")
+        }
+
+        // Diagnostic detects ready binary.
+        let diag = NativeMessagingHostResolver.diagnose(
+            hostName: "com.8bit.bitwarden",
+            searchLocations: locations
+        )
+        if case .ready(_, let binPath, let sourceLabel) = diag {
+            #expect(binPath == helperBin.resolvingSymlinksInPath().path)
+            #expect(sourceLabel == "Firefox")
+        } else {
+            Issue.record("Expected ready diagnostic, got \(diag)")
+        }
+    }
+
+    @Test func nativeMessagingProcessSessionExchangesFramedJSONAndCleansUpSubprocess() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let echoScript = root.appendingPathComponent("echo_host.py")
+        try """
+        #!/usr/bin/env python3
+        import json, struct, sys
+
+        while True:
+            raw_len = sys.stdin.buffer.read(4)
+            if len(raw_len) < 4:
+                break
+            msg_len = struct.unpack('<I', raw_len)[0]
+            payload = sys.stdin.buffer.read(msg_len)
+            if len(payload) < msg_len:
+                break
+            obj = json.loads(payload.decode('utf-8'))
+            reply = json.dumps({"echo": obj.get("ping"), "ok": True}).encode('utf-8')
+            sys.stdout.buffer.write(struct.pack('<I', len(reply)) + reply)
+            sys.stdout.buffer.flush()
+        """.write(to: echoScript, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: echoScript.path)
+
+        let manifest = NativeMessagingHostManifest(
+            name: "com.lino.test_echo",
+            description: "Test echo",
+            path: echoScript.path,
+            type: "stdio",
+            allowedOrigins: ["chrome-extension://nngceckbapebfimnlniiiahkandclblb/"],
+            allowedExtensions: nil
+        )
+        let resolution = NativeMessagingHostResolution(
+            manifest: manifest,
+            manifestURL: root.appendingPathComponent("com.lino.test_echo.json"),
+            canonicalBinaryURL: echoScript.resolvingSymlinksInPath(),
+            source: .lino,
+            matchFlavor: .chromeOrigin("chrome-extension://nngceckbapebfimnlniiiahkandclblb/")
+        )
+
+        final class Box: @unchecked Sendable {
+            let lock = NSLock()
+            var replies: [[String: Any]] = []
+            var disconnected = false
+        }
+        let box = Box()
+
+        let session = NativeMessagingProcessSession(
+            resolution: resolution,
+            onMessage: { payload in
+                if let dict = payload as? [String: Any] {
+                    box.lock.lock()
+                    box.replies.append(dict)
+                    box.lock.unlock()
+                }
+            },
+            onDisconnect: { _ in
+                box.lock.lock()
+                box.disconnected = true
+                box.lock.unlock()
+            }
+        )
+
+        try session.start()
+        try session.send(["ping": "hello"])
+        try session.send(["ping": "world"])
+
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline {
+            box.lock.lock()
+            let count = box.replies.count
+            box.lock.unlock()
+            if count >= 2 { break }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        box.lock.lock()
+        let replies = box.replies
+        box.lock.unlock()
+        #expect(replies.count == 2)
+        #expect(replies[0]["echo"] as? String == "hello")
+        #expect(replies[1]["echo"] as? String == "world")
+
+        session.terminate()
+        let stopDeadline = Date().addingTimeInterval(3.0)
+        while Date() < stopDeadline {
+            box.lock.lock()
+            let done = box.disconnected
+            box.lock.unlock()
+            if done { break }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        box.lock.lock()
+        let didDisconnect = box.disconnected
+        box.lock.unlock()
+        #expect(didDisconnect == true)
+    }
+
+    @Test func storeSyncsExtensionAcrossSpacesExtractsOriginalIDAndStripsOffscreenPermission() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storeDir = root.appendingPathComponent("store", isDirectory: true)
+        let extDir = root.appendingPathComponent("bw-ext", isDirectory: true)
+        try FileManager.default.createDirectory(at: extDir, withIntermediateDirectories: true)
+        try """
+        {
+          "manifest_version": 3,
+          "name": "Bitwarden Password Manager",
+          "version": "2026.1.0",
+          "permissions": ["storage", "tabs", "offscreen", "nativeMessaging"],
+          "browser_specific_settings": {
+            "gecko": { "id": "{446900e4-71c2-419f-a6a7-df9c091e268b}" }
+          },
+          "action": { "default_popup": "popup.html" }
+        }
+        """.write(to: extDir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "<!doctype html><html><body>bw</body></html>"
+            .write(to: extDir.appendingPathComponent("popup.html"), atomically: true, encoding: .utf8)
+
+        let store = WebExtensionStore(baseDirectory: storeDir)
+        let spaceA = UUID()
+        let spaceB = UUID()
+        let spaceC = UUID()
+
+        let candidate = try store.prepareInstallCandidate(from: extDir, spaceID: spaceA)
+        #expect(candidate.originalExtensionID == "{446900e4-71c2-419f-a6a7-df9c091e268b}")
+
+        let recordA = try store.commitInstall(candidate: candidate, initiallyEnabled: true)
+        #expect(recordA.isEnabled == true)
+        #expect(recordA.originalExtensionID == "{446900e4-71c2-419f-a6a7-df9c091e268b}")
+
+        // Verify Chromium-only `offscreen` permission was stripped in copied manifest.json.
+        let installedManifestData = try Data(
+            contentsOf: store.resourceDirectory(for: recordA).appendingPathComponent("manifest.json")
+        )
+        let installedJSON = try #require(
+            JSONSerialization.jsonObject(with: installedManifestData) as? [String: Any]
+        )
+        let installedPerms = try #require(installedJSON["permissions"] as? [String])
+        #expect(!installedPerms.contains("offscreen"))
+        #expect(installedPerms.contains("nativeMessaging"))
+
+        // Sync to Space B and Space C; second sync should skip duplicates.
+        let copiedFirst = try store.syncExtension(recordA, toSpaceIDs: [spaceA, spaceB, spaceC], enableInTargets: true)
+        #expect(copiedFirst == 2)
+        #expect(store.extensions(for: spaceB).count == 1)
+        #expect(store.extensions(for: spaceC).count == 1)
+        #expect(store.extensions(for: spaceB).first?.isEnabled == true)
+        #expect(store.extensions(for: spaceB).first?.id != recordA.id)
+
+        let copiedSecond = try store.syncExtension(recordA, toSpaceIDs: [spaceA, spaceB, spaceC], enableInTargets: true)
+        #expect(copiedSecond == 0)
+    }
 }

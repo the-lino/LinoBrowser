@@ -8,14 +8,14 @@ struct URLBarPasswordButton: View {
     let foregroundColor: Color
     var autoDismissDelay: TimeInterval = 6.0
 
-    @State private var passwordsEnabled = SettingsStore.shared.passwordsEnabled
+    @State private var builtInPasswordsEnabled = SettingsStore.shared.effectiveBuiltInPasswordsEnabled
     @State private var isHovering = false
     @State private var isPopoverPresented = false
     @State private var pendingPresentTask: Task<Void, Never>?
     @State private var autoDismissTask: Task<Void, Never>?
 
     private var shouldShowButton: Bool {
-        passwordsEnabled && !tab.isPrivate && tab.pendingPasswordSave != nil
+        builtInPasswordsEnabled && !tab.isPrivate && tab.pendingPasswordSave != nil
     }
 
     private var cornerRadius: CGFloat {
@@ -118,8 +118,11 @@ struct URLBarPasswordButton: View {
                 isPopoverPresented = false
             }
         }
-        .onReceive(SettingsStore.shared.$passwordsEnabled.removeDuplicates()) { enabled in
-            passwordsEnabled = enabled
+        .onReceive(SettingsStore.shared.$passwordsEnabled.removeDuplicates()) { _ in
+            builtInPasswordsEnabled = SettingsStore.shared.effectiveBuiltInPasswordsEnabled
+        }
+        .onReceive(SettingsStore.shared.$passwordManagerProvider.removeDuplicates()) { _ in
+            builtInPasswordsEnabled = SettingsStore.shared.effectiveBuiltInPasswordsEnabled
         }
     }
 

@@ -121,6 +121,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         AgentBridgeServer.shared.stop()
+        if #available(macOS 15.4, *) {
+            NativeMessagingBridgeManager.shared.disconnectAllSessions()
+        }
         // Release WKWebViews before process exit so com.apple.WebKit.* helpers
         // (WebContent / GPU / Networking) and sing-box don't linger as orphans.
         WindowServicesHost.teardownAllWindowsForTermination()

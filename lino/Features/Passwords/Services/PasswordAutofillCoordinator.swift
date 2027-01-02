@@ -199,9 +199,9 @@ final class PasswordAutofillCoordinator {
 
         switch name {
         case "getRuntimeConfiguration":
-            let provider = providers.descriptor(for: settings.passwordManagerProvider)
+            let provider = settings.activePasswordProviderDescriptor
             let isPrivate = tab?.isPrivate ?? false
-            let isEnabled = settings.passwordsEnabled && !isPrivate && provider.usesBuiltInVault
+            let isEnabled = settings.effectiveBuiltInPasswordsEnabled && !isPrivate
             let json = DuckDuckGoAutofillScriptBuilder.makeRuntimeConfigurationJSON(
                 isEnabled: isEnabled,
                 isAutofillEnabled: isEnabled && settings.passwordAutofillEnabled && provider.usesBuiltInOverlay,
@@ -211,7 +211,7 @@ final class PasswordAutofillCoordinator {
 
         case "getAvailableInputTypes":
             let hasMatch: Bool = {
-                guard settings.passwordsEnabled,
+                guard settings.effectiveBuiltInPasswordsEnabled,
                       settings.passwordAutofillEnabled,
                       tab?.isPrivate == false,
                       let effectiveURL

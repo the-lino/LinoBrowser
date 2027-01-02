@@ -50,6 +50,47 @@ final class LinoExtensionTab: NSObject, WKWebExtensionTab {
     func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool {
         true
     }
+
+    func loadURL(
+        _ url: URL,
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        webView?.load(URLRequest(url: url))
+        completionHandler(nil)
+    }
+
+    func reload(
+        fromOrigin: Bool,
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        if fromOrigin {
+            webView?.reloadFromOrigin()
+        } else {
+            webView?.reload()
+        }
+        completionHandler(nil)
+    }
+
+    func activate(
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        if let windowRef {
+            windowRef.activeTabRef = self
+        }
+        webView?.window?.makeKeyAndOrderFront(nil)
+        completionHandler(nil)
+    }
+
+    func close(
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        NotificationCenter.default.post(name: .closeActiveTab, object: webView?.window)
+        completionHandler(nil)
+    }
 }
 
 @available(macOS 15.4, *)
@@ -336,6 +377,7 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
     }
 
     private func teardownController(forKey key: String) {
+        NativeMessagingBridgeManager.shared.disconnectAll(forControllerKey: key)
         if activeControllerKey == key {
             closeActivePopups()
             activeControllerKey = nil
@@ -384,6 +426,7 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
 
             // Unload disabled or deleted extensions
             for (extID, context) in loadedMap where !enabledIDs.contains(extID) {
+                NativeMessagingBridgeManager.shared.disconnectAll(forExtensionID: extID)
                 try? controller.unload(context)
                 loadedMap.removeValue(forKey: extID)
                 loadErrorsByID.removeValue(forKey: extID)
@@ -923,14 +966,131 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
 
     func webExtensionController(
         _ controller: WKWebExtensionController,
+        openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void
+    ) {
+        let targetURL = configuration.tabURLs.first
+        if let url = targetURL {
+            if url.scheme?.lowercased() == "webkit-extension",
+               let ctxConfig = extensionContext.webViewConfiguration
+            {
+                let size = configuration.frame.size.width >= 200 && configuration.frame.size.height >= 200
+                    ? configuration.frame.size
+                    : NSSize(width: 420, height: 600)
+                let title = extensionContext.webExtension.displayName ?? "Extension"
+                presentExtensionWindow(
+                    url: url,
+                    configuration: ctxConfig,
+                    title: title,
+                    size: size,
+                    isPopup: configuration.windowType == .popup,
+                    key: "ext-win-\(extensionContext.uniqueIdentifier)-\(url.lastPathComponent)"
+                )
+            } else {
+                NotificationCenter.default.post(name: .openURL, object: nil, userInfo: ["url": url])
+            }
+        }
+        let key = controllersByKey.first(where: { $0.value === controller })?.key
+        completionHandler(key.flatMap { windowsByKey[$0] }, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
         openNewTabUsing configuration: WKWebExtension.TabConfiguration,
         for extensionContext: WKWebExtensionContext,
         completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void
     ) {
-        if let url = configuration.url {
-            NotificationCenter.default.post(name: .openURL, object: nil, userInfo: ["url": url])
+        guard let url = configuration.url else {
+            completionHandler(nil, nil)
+            return
         }
+        if url.scheme?.lowercased() == "webkit-extension",
+           let ctxConfig = extensionContext.webViewConfiguration
+        {
+            let name = extensionContext.webExtension.displayName ?? "Extension"
+            presentExtensionWindow(
+                url: url,
+                configuration: ctxConfig,
+                title: name,
+                size: NSSize(width: 820, height: 640),
+                isPopup: false,
+                key: "ext-tab-\(extensionContext.uniqueIdentifier)-\(url.lastPathComponent)"
+            )
+            completionHandler(nil, nil)
+            return
+        }
+        if let key = controllersByKey.first(where: { $0.value === controller })?.key,
+           let window = windowsByKey[key],
+           let newTabID = WindowServicesHost.openTabForWebExtension(
+               url: url,
+               spaceID: window.spaceID,
+               isPrivate: window.isPrivate,
+               activate: configuration.shouldBeActive
+           ),
+           let registered = window.tabList.first(where: { $0.tabID == newTabID })
+        {
+            completionHandler(registered, nil)
+            return
+        }
+        NotificationCenter.default.post(name: .openURL, object: nil, userInfo: ["url": url])
         completionHandler(nil, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        sendMessage message: Any,
+        toApplicationWithIdentifier applicationIdentifier: String?,
+        for extensionContext: WKWebExtensionContext,
+        replyHandler: @escaping (Any?, (any Error)?) -> Void
+    ) {
+        guard let (key, record) = resolveRecord(for: extensionContext, in: controller) else {
+            replyHandler(nil, NativeMessagingError.extensionNotAllowed(applicationIdentifier ?? ""))
+            return
+        }
+        let originalID = store.resolvedOriginalExtensionID(for: record)
+        NativeMessagingBridgeManager.shared.sendOneShotMessage(
+            message,
+            toHost: applicationIdentifier,
+            record: record,
+            originalExtensionID: originalID,
+            controllerKey: key,
+            replyHandler: replyHandler
+        )
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        connectUsing messagePort: WKWebExtension.MessagePort,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        guard let (key, record) = resolveRecord(for: extensionContext, in: controller) else {
+            completionHandler(NativeMessagingError.extensionNotAllowed(messagePort.applicationIdentifier ?? ""))
+            return
+        }
+        let originalID = store.resolvedOriginalExtensionID(for: record)
+        NativeMessagingBridgeManager.shared.connect(
+            port: messagePort,
+            record: record,
+            originalExtensionID: originalID,
+            controllerKey: key,
+            completionHandler: completionHandler
+        )
+    }
+
+    private func resolveRecord(
+        for extensionContext: WKWebExtensionContext,
+        in controller: WKWebExtensionController
+    ) -> (controllerKey: String, record: WebExtensionRecord)? {
+        guard let key = controllersByKey.first(where: { $0.value === controller })?.key,
+              let window = windowsByKey[key],
+              let extUUID = UUID(uuidString: extensionContext.uniqueIdentifier),
+              let record = store.extensions(for: window.spaceID).first(where: { $0.id == extUUID })
+        else {
+            return nil
+        }
+        return (key, record)
     }
 
     func webExtensionController(

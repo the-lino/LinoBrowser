@@ -507,6 +507,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let userscriptStore: UserscriptStore
     private var userscriptsDidChangeObserver: NSObjectProtocol?
     private var userscriptStorageDidChangeObserver: NSObjectProtocol?
+    private var passwordSettingsDidChangeObserver: NSObjectProtocol?
     private var lastAppliedUserscriptFingerprint: String?
     private(set) var lastInstalledUserscriptCount: Int = 0
     private var activeUserscriptIDs: Set<UUID> = []
@@ -741,6 +742,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 || configuration.privacySettings.adBlock.isDomainAllowed(for: initialURL)
             rebuildUserScripts(on: contentController, targetURL: initialURL, forceRebuildStatic: true)
             installUserscriptObserversIfNeeded()
+            installPasswordSettingsObserverIfNeeded()
         } else if webView.customUserAgent == nil || webView.customUserAgent?.isEmpty == true {
             webView.customUserAgent = (configuration.userAgent?.isEmpty == false)
                 ? configuration.userAgent
@@ -1330,7 +1332,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func buildAutofillUserScript() -> WKUserScript? {
         let settings = SettingsStore.shared
-        let isEnabled = settings.passwordsEnabled
+        let isEnabled = settings.effectiveBuiltInPasswordsEnabled
             && (settings.passwordAutofillEnabled || settings.passwordSavePromptsEnabled)
             && !isPrivate
         guard isEnabled else {
@@ -1350,7 +1352,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func buildAutofillRuntimeSource() -> String? {
         let settings = SettingsStore.shared
-        guard settings.passwordsEnabled, !isPrivate else {
+        guard settings.effectiveBuiltInPasswordsEnabled, !isPrivate else {
             return nil
         }
         return DuckDuckGoAutofillScriptBuilder.buildScript(
@@ -1400,7 +1402,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
             )
             cachedAutofillUserScript = buildAutofillUserScript()
-            cachedPasskeyUserScript = SettingsStore.shared.passkeyInterceptionEnabled
+            cachedPasskeyUserScript = SettingsStore.shared.effectivePasskeyInterceptionEnabled
                 ? PasskeyScriptBuilder.userScript(platformAvailable: LinoPasskeyAuthenticator.cachedPlatformAuthenticatorAvailable())
                 : nil
         }
@@ -3147,6 +3149,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         return !WKWebView.handlesURLScheme(scheme)
     }
 
+    var hasAttachedWebExtensionController: Bool {
+        if #available(macOS 15.4, *) {
+            return webView.configuration.webExtensionController != nil
+        }
+        return false
+    }
+
     func registerWithWebExtensionManager(tabID: UUID) {
         self.ownerTabID = tabID
         if #available(macOS 15.4, *) {
@@ -3273,7 +3282,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ message: WKScriptMessage,
         replyHandler: @escaping @MainActor (Any?, String?) -> Void
     ) {
-        guard SettingsStore.shared.passkeyInterceptionEnabled else {
+        guard SettingsStore.shared.effectivePasskeyInterceptionEnabled else {
             replyHandler(["error": "NotSupportedError", "message": "Built-in passkeys are disabled in Settings."], nil)
             return
         }
@@ -3390,6 +3399,22 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func installPasswordSettingsObserverIfNeeded() {
+        guard ownsUserContentController else { return }
+        passwordSettingsDidChangeObserver = NotificationCenter.default.addObserver(
+            forName: .passwordManagerSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.isTornDown else { return }
+            self.rebuildUserScripts(
+                on: self.webView.configuration.userContentController,
+                targetURL: self.webView.url ?? self.currentAdBlockURL,
+                forceRebuildStatic: true
+            )
+        }
+    }
+
     private func removeUserscriptObservers() {
         if let obs = userscriptsDidChangeObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -3398,6 +3423,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let obs = userscriptStorageDidChangeObserver {
             NotificationCenter.default.removeObserver(obs)
             userscriptStorageDidChangeObserver = nil
+        }
+        if let obs = passwordSettingsDidChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            passwordSettingsDidChangeObserver = nil
         }
     }
 

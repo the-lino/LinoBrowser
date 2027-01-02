@@ -10,10 +10,17 @@ struct PasswordsSettingsView: View {
     @ObservedObject private var passkeyAuthenticator = LinoPasskeyAuthenticator.shared
     private let providers = PasswordManagerProviderRegistry.shared
 
+    private enum SavedCredentialsTab: String, CaseIterable {
+        case passwords
+        case passkeys
+    }
+
+    @State private var credentialsTab: SavedCredentialsTab = .passwords
     @State private var searchText = ""
     @State private var isUnlocked = false
     @State private var isAuthenticating = false
     @State private var spaceFilter: PasswordSpaceFilter = .all
+    @State private var selectedExternalSpaceID: UUID?
     @State private var hasInitializedSpaceFilter = false
     @State private var revealedPasswordIDs: [String: String] = [:]
     @State private var pendingDelete: SavedPasswordSummary?
@@ -53,11 +60,46 @@ struct PasswordsSettingsView: View {
         passkeyAuthenticator.passkeys(for: spaceFilter.containerID)
     }
 
+    private var useBuiltInPasswordsBinding: Binding<Bool> {
+        Binding(
+            get: { settings.effectiveBuiltInPasswordsEnabled },
+            set: { enabled in
+                if enabled {
+                    settings.passwordManagerProvider = .lino
+                    settings.passwordsEnabled = true
+                } else {
+                    settings.passwordManagerProvider = .externalExtension
+                }
+            }
+        )
+    }
+
+    private var useBuiltInPasskeysBinding: Binding<Bool> {
+        Binding(
+            get: { settings.effectivePasskeyInterceptionEnabled },
+            set: { enabled in
+                if settings.activePasswordProviderDescriptor.yieldsPasskeyByDefault {
+                    if enabled {
+                        settings.passkeyInterceptionEnabled = true
+                        settings.allowBuiltInPasskeysWithExternalPasswordManager = true
+                    } else {
+                        settings.allowBuiltInPasskeysWithExternalPasswordManager = false
+                    }
+                } else {
+                    settings.passkeyInterceptionEnabled = enabled
+                }
+            }
+        )
+    }
+
     var body: some View {
         SettingsSection {
             passwordsOverview
-            passkeysSection
-            if !suppressedHosts.isEmpty {
+            ExternalPasswordManagersSettingsSection(
+                containers: containers,
+                selectedSpaceID: $selectedExternalSpaceID
+            )
+            if settings.effectiveBuiltInPasswordsEnabled, !suppressedHosts.isEmpty {
                 suppressedHostsSection
             }
             vaultSection
@@ -67,6 +109,7 @@ struct PasswordsSettingsView: View {
                 hasInitializedSpaceFilter = true
                 if let firstID = containers.first?.id {
                     spaceFilter = .space(firstID)
+                    selectedExternalSpaceID = firstID
                 }
             }
             if passwordManager.hasActiveUnlockSession {
@@ -77,6 +120,11 @@ struct PasswordsSettingsView: View {
         .onChange(of: containers.map(\.id)) { _, containerIDs in
             if case let .space(selectedID) = spaceFilter, !containerIDs.contains(selectedID) {
                 spaceFilter = containerIDs.first.map(PasswordSpaceFilter.space) ?? .all
+            }
+            if let selectedExternalSpaceID, !containerIDs.contains(selectedExternalSpaceID) {
+                self.selectedExternalSpaceID = containerIDs.first
+            } else if selectedExternalSpaceID == nil {
+                selectedExternalSpaceID = containerIDs.first
             }
         }
         .onDisappear {
@@ -162,119 +210,110 @@ struct PasswordsSettingsView: View {
     }
 
     private var passwordsOverview: some View {
-        SettingsCard {
-            SettingsRow(
-                title: L10n.string("Password manager"),
-                subtitle: L10n.string(selectedProvider.summary),
-                isLocalized: false
-            ) {
-                Picker("", selection: $settings.passwordManagerProvider) {
-                    ForEach(providers.providers) { provider in
-                        Text(L10n.string(provider.title)).tag(provider.kind)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize()
-            }
-
+        SettingsCard(header: "Lino Built-In") {
             SettingsToggleRow(
-                title: "Enable password manager",
-                isOn: $settings.passwordsEnabled
+                title: "Use Lino built-in password manager",
+                isOn: useBuiltInPasswordsBinding
             )
 
-            SettingsToggleRow(
-                title: "Enable built-in passkeys (Touch ID & Phone QR)",
-                isOn: $settings.passkeyInterceptionEnabled
-            )
-
-            if settings.passwordsEnabled {
+            if settings.effectiveBuiltInPasswordsEnabled {
                 SettingsToggleRow(
                     title: "Autofill on login forms",
                     isOn: $settings.passwordAutofillEnabled
                 )
 
-                if settings.passwordAutofillEnabled, selectedProvider.usesBuiltInOverlay {
+                if settings.passwordAutofillEnabled {
                     SettingsToggleRow(
                         title: "Auto-submit after autofill",
                         isOn: $settings.passwordAutofillSubmitEnabled
                     )
                 }
 
-                if selectedProvider.usesBuiltInVault {
-                    SettingsToggleRow(
-                        title: "Prompt to save passwords",
-                        isOn: $settings.passwordSavePromptsEnabled
-                    )
-                }
+                SettingsToggleRow(
+                    title: "Prompt to save passwords",
+                    isOn: $settings.passwordSavePromptsEnabled
+                )
             }
 
-            if !selectedProvider.isAvailable {
-                Text(L10n.format("%@ is not yet integrated.", L10n.string(selectedProvider.title)))
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedForeground)
-            }
+            SettingsToggleRow(
+                title: "Built-in passkeys",
+                isOn: useBuiltInPasskeysBinding
+            )
         }
     }
 
-    private var passkeysSection: some View {
-        SettingsCard(header: "Passkeys") {
+    private var passkeysContent: some View {
+        Group {
             if visiblePasskeys.isEmpty {
-                HStack(spacing: 8) {
+                VStack(spacing: 10) {
                     Image(systemName: "person.badge.key")
-                        .font(.system(size: 13))
-                        .foregroundStyle(theme.foreground.opacity(0.35))
+                        .font(.system(size: 24, weight: .light))
+                        .foregroundStyle(theme.foreground.opacity(0.28))
 
                     Text(L10n.string("No local passkeys saved in this Space yet."))
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(theme.mutedForeground)
                 }
-                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(visiblePasskeys.enumerated()), id: \.element.id) { index, item in
                         if index > 0 {
-                            Rectangle()
-                                .fill(theme.border.opacity(0.4))
-                                .frame(height: 0.5)
-                                .padding(.leading, 44)
+                            SettingsListDivider(leadingInset: 30)
                         }
-
-                        HStack(spacing: 10) {
-                            SiteFaviconView(host: item.rpID, size: 20, cornerRadius: 5)
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.rpID)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(theme.foreground)
-                                    .lineLimit(1)
-
-                                Text(item.displayAccount)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(theme.mutedForeground)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer(minLength: 8)
-
-                            SettingsInlineIconButton(
-                                systemName: "trash",
-                                helpText: "Delete passkey"
-                            ) {
-                                pendingDeletePasskey = item
-                            }
+                        PasskeyListRow(item: item) {
+                            pendingDeletePasskey = item
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(theme.mutedBackground.opacity(0.35))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
+    }
+
+    private var credentialsTabControl: some View {
+        HStack(spacing: 16) {
+            credentialsTabButton(
+                tab: .passwords,
+                title: L10n.string("Passwords"),
+                count: isUnlocked ? visibleEntries.count : nil
+            )
+            credentialsTabButton(
+                tab: .passkeys,
+                title: L10n.string("Passkeys"),
+                count: visiblePasskeys.isEmpty ? nil : visiblePasskeys.count
+            )
+        }
+    }
+
+    private func credentialsTabButton(tab: SavedCredentialsTab, title: String, count: Int?) -> some View {
+        let isSelected = credentialsTab == tab
+        return Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                credentialsTab = tab
+            }
+        } label: {
+            VStack(spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground.opacity(0.75))
+
+                    if let count {
+                        Text("\(count)")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.mutedForeground.opacity(isSelected ? 0.85 : 0.6))
+                    }
+                }
+
+                Capsule()
+                    .fill(isSelected ? theme.foreground : Color.clear)
+                    .frame(height: 1.5)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var suppressedHostsSection: some View {
@@ -282,130 +321,89 @@ struct PasswordsSettingsView: View {
             VStack(spacing: 0) {
                 ForEach(Array(suppressedHosts.enumerated()), id: \.element) { index, host in
                     if index > 0 {
-                        Rectangle()
-                            .fill(theme.border.opacity(0.4))
-                            .frame(height: 0.5)
-                            .padding(.leading, 40)
+                        SettingsListDivider(leadingInset: 28)
                     }
-
-                    HStack(spacing: 10) {
-                        SiteFaviconView(host: host, size: 18, cornerRadius: 5)
-                        Text(host)
-                            .font(.system(size: 13))
-                            .foregroundStyle(theme.foreground)
-                            .lineLimit(1)
-                        Spacer()
-                        SettingsInlineIconButton(
-                            systemName: "xmark",
-                            helpText: "Allow save prompts on this site"
-                        ) {
-                            settings.allowPasswordSavePrompts(for: host)
-                        }
+                    SuppressedPasswordHostRow(host: host) {
+                        settings.allowPasswordSavePrompts(for: host)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(theme.mutedBackground.opacity(0.35))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
     private var vaultSection: some View {
         SettingsCard(showDivider: false) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(selectedProvider.usesBuiltInVault ? L10n.string("Saved Credentials") : L10n.string(selectedProvider.title))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(theme.foreground)
-                        if selectedProvider.usesBuiltInVault, isUnlocked {
-                            Text("\(visibleEntries.count)")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.mutedForeground)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule()
-                                        .fill(theme.foreground.opacity(0.06))
-                                )
-                        }
-                    }
+                HStack(alignment: .center, spacing: 10) {
+                    credentialsTabControl
 
                     Spacer()
 
-                    if selectedProvider.usesBuiltInVault, !containers.isEmpty {
-                        if !isUnlocked, containers.count > 1 {
-                            spaceFilterMenu(height: 28)
-                        }
+                    if !containers.isEmpty {
+                        if credentialsTab == .passkeys {
+                            if containers.count > 1 {
+                                spaceFilterMenu(height: 28)
+                            }
+                        } else {
+                            if !isUnlocked, containers.count > 1 {
+                                spaceFilterMenu(height: 28)
+                            }
 
-                        LinoButton(
-                            label: "Import CSV",
-                            variant: .secondary,
-                            size: .sm,
-                            leadingIcon: "square.and.arrow.down",
-                            height: 28
-                        ) {
-                            importCSV()
-                        }
-
-                        if isUnlocked {
-                            Menu {
-                                Button(L10n.string("Import from CSV...")) {
+                            if !isUnlocked {
+                                LinoButton(
+                                    label: "Import CSV",
+                                    variant: .secondary,
+                                    size: .sm,
+                                    leadingIcon: "square.and.arrow.down",
+                                    height: 28
+                                ) {
                                     importCSV()
                                 }
-                                Button(L10n.string("Export to CSV...")) {
-                                    exportCSV()
+                            } else {
+                                Menu {
+                                    Button(L10n.string("Import from CSV...")) {
+                                        importCSV()
+                                    }
+                                    Button(L10n.string("Export to CSV...")) {
+                                        exportCSV()
+                                    }
+                                    .disabled(visibleEntries.isEmpty)
+                                } label: {
+                                    SettingsOverflowMenuLabel(size: 28)
                                 }
-                                .disabled(visibleEntries.isEmpty)
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(theme.foreground)
-                                    .frame(width: 28, height: 28)
-                                    .contentShape(Rectangle())
-                            }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .frame(width: 28, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(theme.mutedBackground.opacity(0.8))
-                            )
-                            .help(L10n.string("Import / Export"))
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help(L10n.string("Import / Export"))
 
-                            LinoButton(
-                                label: "Add",
-                                variant: .secondary,
-                                size: .sm,
-                                leadingIcon: "plus",
-                                height: 28
-                            ) {
-                                editorMode = .add(defaultContainerID: activeContainerIDForWrite)
-                            }
+                                LinoButton(
+                                    label: "Add",
+                                    variant: .secondary,
+                                    size: .sm,
+                                    leadingIcon: "plus",
+                                    height: 28
+                                ) {
+                                    editorMode = .add(defaultContainerID: activeContainerIDForWrite)
+                                }
 
-                            LinoButton(
-                                label: "Lock",
-                                variant: .secondary,
-                                size: .sm,
-                                leadingIcon: "lock",
-                                height: 28
-                            ) {
-                                lockVault()
+                                LinoButton(
+                                    label: "Lock",
+                                    variant: .secondary,
+                                    size: .sm,
+                                    leadingIcon: "lock",
+                                    height: 28
+                                ) {
+                                    lockVault()
+                                }
                             }
                         }
                     }
                 }
 
-                if !selectedProvider.usesBuiltInVault {
-                    emptyState(message: L10n.format("%@ integration coming soon.", L10n.string(selectedProvider.title)))
-                } else if containers.isEmpty {
+                if containers.isEmpty {
                     emptyState(message: L10n.string("Create a space to start storing passwords."))
+                } else if credentialsTab == .passkeys {
+                    passkeysContent
                 } else if isUnlocked {
                     HStack(spacing: 8) {
                         LinoInput(
@@ -433,24 +431,17 @@ struct PasswordsSettingsView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var lockedVaultState: some View {
         VStack(spacing: 12) {
             Image(systemName: passwordManager.canUseBiometricAuthentication() ? "touchid" : "lock")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(theme.foreground.opacity(0.32))
+                .font(.system(size: 26, weight: .regular))
+                .foregroundStyle(theme.foreground.opacity(0.28))
 
-            VStack(spacing: 4) {
-                Text("Passwords Are Locked")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-
-                Text("Authenticate to view saved passwords.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.mutedForeground)
-            }
+            Text("Passwords Are Locked")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.mutedForeground)
 
             LinoButton(
                 label: isAuthenticating ? L10n.string("Unlocking...") : L10n.string("Unlock Passwords"),
@@ -460,9 +451,9 @@ struct PasswordsSettingsView: View {
             ) {
                 unlockVault()
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
+        .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
     }
 
     private func spaceFilterMenu(height: CGFloat = 30) -> some View {
@@ -532,17 +523,10 @@ struct PasswordsSettingsView: View {
         VStack(spacing: 0) {
             passwordTableHeader
 
-            Rectangle()
-                .fill(theme.border.opacity(0.45))
-                .frame(height: 0.5)
+            SettingsHairline()
 
             passwordTableRows
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(theme.mutedBackground.opacity(0.35))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var passwordTableRows: some View {
@@ -553,7 +537,6 @@ struct PasswordsSettingsView: View {
                     entry: entry,
                     subtitle: siteSubtitle(for: entry),
                     revealedPassword: revealedPasswordIDs[entry.id],
-                    horizontalInset: tableHorizontalInset,
                     onCopyUsername: { passwordManager.copyToPasteboard(entry.username) },
                     onToggleReveal: { toggleReveal(entry) },
                     onCopyPassword: { copyPassword(entry) },
@@ -562,17 +545,10 @@ struct PasswordsSettingsView: View {
                 )
 
                 if entry.id != entries.last?.id {
-                    Rectangle()
-                        .fill(theme.border.opacity(0.35))
-                        .frame(height: 0.5)
-                        .padding(.leading, 44)
+                    SettingsListDivider(leadingInset: 30)
                 }
             }
         }
-    }
-
-    private var tableHorizontalInset: CGFloat {
-        14
     }
 
     private var passwordTableHeader: some View {
@@ -584,11 +560,9 @@ struct PasswordsSettingsView: View {
             tableHeaderCell(L10n.string("Password"), alignment: .leading)
                 .frame(width: 164, alignment: .leading)
             tableHeaderCell("", alignment: .trailing)
-                .frame(width: 52, alignment: .trailing)
+                .frame(width: 56, alignment: .trailing)
         }
-        .padding(.horizontal, tableHorizontalInset)
-        .padding(.vertical, 7)
-        .background(theme.mutedBackground.opacity(0.42))
+        .padding(.vertical, 6)
     }
 
     private func siteSubtitle(for entry: SavedPasswordSummary) -> String? {
@@ -616,13 +590,8 @@ struct PasswordsSettingsView: View {
     private var emptyVaultState: some View {
         VStack(spacing: 10) {
             Text(L10n.string("No saved passwords yet."))
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(theme.foreground)
-
-            Text(L10n.string("Import saved logins from Chrome, Safari, Bitwarden, or 1Password CSV."))
-                .font(.system(size: 12))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(theme.mutedForeground)
-                .multilineTextAlignment(.center)
 
             LinoButton(
                 label: "Import from CSV...",
@@ -640,7 +609,7 @@ struct PasswordsSettingsView: View {
                     .foregroundStyle(.red)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
+        .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
     }
 
     private func emptyState(message: String) -> some View {
@@ -740,7 +709,6 @@ private struct PasswordTableRowView: View {
     let entry: SavedPasswordSummary
     let subtitle: String?
     let revealedPassword: String?
-    let horizontalInset: CGFloat
     let onCopyUsername: () -> Void
     let onToggleReveal: () -> Void
     let onCopyPassword: () -> Void
@@ -819,7 +787,7 @@ private struct PasswordTableRowView: View {
             }
             .frame(width: 164, alignment: .leading)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 rowIconButton(help: L10n.string("Edit Password"), action: onEdit) {
                     Image(systemName: "pencil")
                         .font(.system(size: 12, weight: .regular))
@@ -832,15 +800,19 @@ private struct PasswordTableRowView: View {
                         .foregroundStyle(theme.mutedForeground)
                 }
             }
-            .frame(width: 52, alignment: .trailing)
+            .frame(width: 56, alignment: .trailing)
             .opacity(isHovered ? 1 : 0)
             .allowsHitTesting(isHovered)
         }
-        .padding(.horizontal, horizontalInset)
         .frame(height: subtitle == nil ? 40 : 46)
-        .background(isHovered ? theme.foreground.opacity(0.035) : Color.clear)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 
     private func rowIconButton<Label: View>(
@@ -851,9 +823,92 @@ private struct PasswordTableRowView: View {
         Button(action: action) {
             label()
                 .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+                .background(
+                    ConditionallyConcentricRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.mutedBackground.opacity(0.8))
+                )
+                .clipShape(ConditionallyConcentricRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(ConditionallyConcentricRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsTactileButtonStyle())
         .help(help)
+    }
+}
+
+private struct PasskeyListRow: View {
+    let item: StoredPasskeySummary
+    let onDelete: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SiteFaviconView(host: item.rpID, size: 20, cornerRadius: 5)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.rpID)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+
+                Text(item.displayAccount)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.mutedForeground)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            SettingsInlineIconButton(
+                systemName: "trash",
+                helpText: "Delete passkey",
+                action: onDelete
+            )
+            .opacity(isHovered ? 1 : 0.85)
+        }
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+private struct SuppressedPasswordHostRow: View {
+    let host: String
+    let onAllow: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SiteFaviconView(host: host, size: 18, cornerRadius: 4)
+            Text(host)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+            Spacer()
+            SettingsInlineIconButton(
+                systemName: "xmark",
+                helpText: "Allow save prompts on this site",
+                action: onAllow
+            )
+            .opacity(isHovered ? 1 : 0.85)
+        }
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

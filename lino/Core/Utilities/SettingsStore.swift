@@ -233,7 +233,9 @@ class SettingsStore: ObservableObject {
     private let passwordAutofillSubmitEnabledKey = "settings.passwords.autofillSubmitEnabled"
     private let passwordSavePromptsEnabledKey = "settings.passwords.savePromptsEnabled"
     private let passkeyInterceptionEnabledKey = "settings.passwords.passkeyInterceptionEnabled"
+    private let allowBuiltInPasskeysWithExternalPasswordManagerKey = "settings.passwords.allowBuiltInPasskeysWithExternal"
     private let suppressedPasswordSavePromptHostsKey = "settings.passwords.suppressedSavePromptHosts"
+    private let trustedNativeMessagingHostsKey = "settings.webExtensions.trustedNativeMessagingHosts"
     private let pinchToZoomPageEnabledKey = "settings.zoom.pinchToZoomPageEnabled"
     private let siteZoomLevelsKey = "settings.zoom.siteZoomLevels"
     private let proxySubscriptionsKey = "settings.proxy.subscriptions"
@@ -360,15 +362,30 @@ class SettingsStore: ObservableObject {
     }
 
     @Published var passwordsEnabled: Bool {
-        didSet { defaults.set(passwordsEnabled, forKey: passwordsEnabledKey) }
+        didSet {
+            defaults.set(passwordsEnabled, forKey: passwordsEnabledKey)
+            if oldValue != passwordsEnabled {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
     }
 
     @Published var passwordManagerProvider: PasswordManagerProviderKind {
-        didSet { defaults.set(passwordManagerProvider.rawValue, forKey: passwordManagerProviderKey) }
+        didSet {
+            defaults.set(passwordManagerProvider.rawValue, forKey: passwordManagerProviderKey)
+            if oldValue != passwordManagerProvider {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
     }
 
     @Published var passwordAutofillEnabled: Bool {
-        didSet { defaults.set(passwordAutofillEnabled, forKey: passwordAutofillEnabledKey) }
+        didSet {
+            defaults.set(passwordAutofillEnabled, forKey: passwordAutofillEnabledKey)
+            if oldValue != passwordAutofillEnabled {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
     }
 
     @Published var passwordAutofillSubmitEnabled: Bool {
@@ -376,11 +393,55 @@ class SettingsStore: ObservableObject {
     }
 
     @Published var passwordSavePromptsEnabled: Bool {
-        didSet { defaults.set(passwordSavePromptsEnabled, forKey: passwordSavePromptsEnabledKey) }
+        didSet {
+            defaults.set(passwordSavePromptsEnabled, forKey: passwordSavePromptsEnabledKey)
+            if oldValue != passwordSavePromptsEnabled {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
     }
 
     @Published var passkeyInterceptionEnabled: Bool {
-        didSet { defaults.set(passkeyInterceptionEnabled, forKey: passkeyInterceptionEnabledKey) }
+        didSet {
+            defaults.set(passkeyInterceptionEnabled, forKey: passkeyInterceptionEnabledKey)
+            if oldValue != passkeyInterceptionEnabled {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
+    }
+
+    /// Advanced override allowing Lino's built-in passkey interceptor to stay active even when an
+    /// external password manager extension is selected (defaults to `false` to avoid conflicts).
+    @Published var allowBuiltInPasskeysWithExternalPasswordManager: Bool {
+        didSet {
+            defaults.set(
+                allowBuiltInPasskeysWithExternalPasswordManager,
+                forKey: allowBuiltInPasskeysWithExternalPasswordManagerKey
+            )
+            if oldValue != allowBuiltInPasskeysWithExternalPasswordManager {
+                NotificationCenter.default.post(name: .passwordManagerSettingsChanged, object: self)
+            }
+        }
+    }
+
+    @Published private(set) var trustedNativeMessagingHosts: [TrustedNativeMessagingHost] {
+        didSet { saveCodable(trustedNativeMessagingHosts, forKey: trustedNativeMessagingHostsKey) }
+    }
+
+    var activePasswordProviderDescriptor: PasswordManagerProviderDescriptor {
+        PasswordManagerProviderRegistry.shared.descriptor(for: passwordManagerProvider)
+    }
+
+    var effectiveBuiltInPasswordsEnabled: Bool {
+        passwordsEnabled && activePasswordProviderDescriptor.usesBuiltInVault
+    }
+
+    var effectivePasskeyInterceptionEnabled: Bool {
+        guard passkeyInterceptionEnabled else { return false }
+        if activePasswordProviderDescriptor.yieldsPasskeyByDefault {
+            return allowBuiltInPasskeysWithExternalPasswordManager
+        }
+        return true
     }
 
     @Published private(set) var suppressedPasswordSavePromptHosts: Set<String> {
@@ -587,15 +648,7 @@ class SettingsStore: ObservableObject {
         autoPiPEnabled = defaults.object(forKey: autoPiPEnabledKey) as? Bool ?? true
         passwordsEnabled = defaults.object(forKey: passwordsEnabledKey) as? Bool ?? true
         if let raw = defaults.string(forKey: passwordManagerProviderKey) {
-            // Legacy raw values: "vellum" (codename) and "llino" (misspelling).
-            let normalized: String
-            switch raw {
-            case "vellum", "llino":
-                normalized = "lino"
-            default:
-                normalized = raw
-            }
-            passwordManagerProvider = PasswordManagerProviderKind(rawValue: normalized) ?? .lino
+            passwordManagerProvider = PasswordManagerProviderKind(persistedRawValue: raw)
         } else {
             passwordManagerProvider = .lino
         }
@@ -603,6 +656,13 @@ class SettingsStore: ObservableObject {
         passwordAutofillSubmitEnabled = defaults.object(forKey: passwordAutofillSubmitEnabledKey) as? Bool ?? false
         passwordSavePromptsEnabled = defaults.object(forKey: passwordSavePromptsEnabledKey) as? Bool ?? true
         passkeyInterceptionEnabled = defaults.object(forKey: passkeyInterceptionEnabledKey) as? Bool ?? true
+        allowBuiltInPasskeysWithExternalPasswordManager = defaults.object(
+            forKey: allowBuiltInPasskeysWithExternalPasswordManagerKey
+        ) as? Bool ?? false
+        trustedNativeMessagingHosts = Self.loadCodable(
+            [TrustedNativeMessagingHost].self,
+            key: trustedNativeMessagingHostsKey
+        ) ?? []
         suppressedPasswordSavePromptHosts = Set(defaults
             .stringArray(forKey: suppressedPasswordSavePromptHostsKey) ?? [])
         pinchToZoomPageEnabled = defaults.object(forKey: pinchToZoomPageEnabledKey) as? Bool ?? false
@@ -1402,6 +1462,46 @@ class SettingsStore: ObservableObject {
         } else {
             siteZoomLevels[host] = Double(clamped)
         }
+    }
+
+    // MARK: - Native Messaging Trust
+
+    func isNativeMessagingHostTrusted(
+        extensionID: String,
+        hostName: String,
+        canonicalBinaryPath: String
+    ) -> Bool {
+        trustedNativeMessagingHosts.contains {
+            $0.extensionID == extensionID
+                && $0.hostName == hostName
+                && $0.canonicalBinaryPath == canonicalBinaryPath
+        }
+    }
+
+    func trustNativeMessagingHost(
+        extensionID: String,
+        extensionName: String,
+        hostName: String,
+        canonicalBinaryPath: String
+    ) {
+        guard !isNativeMessagingHostTrusted(
+            extensionID: extensionID,
+            hostName: hostName,
+            canonicalBinaryPath: canonicalBinaryPath
+        ) else { return }
+        trustedNativeMessagingHosts.append(
+            TrustedNativeMessagingHost(
+                extensionID: extensionID,
+                extensionName: extensionName,
+                hostName: hostName,
+                canonicalBinaryPath: canonicalBinaryPath,
+                grantedAt: Date()
+            )
+        )
+    }
+
+    func revokeTrustedNativeMessagingHost(_ host: TrustedNativeMessagingHost) {
+        trustedNativeMessagingHosts.removeAll { $0.id == host.id }
     }
 
     // MARK: - Codable helpers

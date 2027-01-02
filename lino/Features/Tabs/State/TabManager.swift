@@ -1724,6 +1724,55 @@ class TabManager: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
     }
 
+    /// True when the Space has enabled page-interacting extensions but at least one live tab
+    /// was created before any extension was active (so its WKWebView has no attached controller).
+    func hasTabsNeedingExtensionAttachment(in spaceID: UUID) -> Bool {
+        guard #available(macOS 15.4, *),
+              WebExtensionStore.shared.hasPageInteractingExtensions(for: spaceID, isPrivate: isPrivateWindow)
+        else {
+            return false
+        }
+        guard let container = containersForRead.first(where: { $0.id == spaceID }) else {
+            return false
+        }
+        return container.tabs.contains { tab in
+            guard let page = tab.browserPage else { return false }
+            return !page.hasAttachedWebExtensionController
+        }
+    }
+
+    /// Rebuilds live tabs in `spaceID` whose `WKWebView` lacks an attached `WKWebExtensionController`,
+    /// preserving history via `interactionState` and restoring only visible tabs immediately.
+    @discardableResult
+    func reattachWebExtensions(in spaceID: UUID) -> Int {
+        guard #available(macOS 15.4, *),
+              WebExtensionStore.shared.hasPageInteractingExtensions(for: spaceID, isPrivate: isPrivateWindow),
+              let container = containersForRead.first(where: { $0.id == spaceID })
+        else {
+            return 0
+        }
+        let visibleIDs = visibleTabIDs
+        var rebuiltCount = 0
+        for tab in container.tabs {
+            guard let page = tab.browserPage, !page.hasAttachedWebExtensionController else {
+                continue
+            }
+            tab.destroyWebView(preserveInteractionState: true)
+            if visibleIDs.contains(tab.id),
+               let historyManager = tab.historyManager ?? defaultHistoryManager
+            {
+                tab.restoreTransientState(
+                    historyManager: historyManager,
+                    downloadManager: tab.downloadManager ?? resolvedDownloadManager(),
+                    tabManager: self,
+                    isPrivate: tab.isPrivate
+                )
+            }
+            rebuiltCount += 1
+        }
+        return rebuiltCount
+    }
+
     func teardownAllLiveWebViews() {
         deferredSaveWorkItem?.cancel()
         deferredSaveWorkItem = nil

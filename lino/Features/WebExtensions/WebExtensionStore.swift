@@ -648,11 +648,16 @@ final class WebExtensionStore: ObservableObject {
             let localArchiveURL = stageDir.appendingPathComponent(fallbackFilename)
             try archiveData.write(to: localArchiveURL, options: .atomic)
             let (resourceDir, detectedKind) = try unpackArchive(at: localArchiveURL, into: stageDir)
+            let remoteChromeID: String? = {
+                if case .chromeWebStore(let id) = source { return id }
+                return nil
+            }()
             return try buildCandidate(
                 sourceURL: localArchiveURL,
                 resourceDir: resourceDir,
                 spaceID: spaceID,
                 sourceKindOverride: detectedKind ?? expectedKind,
+                originalExtensionIDOverride: remoteChromeID,
                 sourceDisplay: sourceDisplay,
                 temporaryStagingDirectory: stageDir
             )
@@ -698,6 +703,7 @@ final class WebExtensionStore: ObservableObject {
                     resourceDir: resourceDir,
                     spaceID: spaceID,
                     sourceKindOverride: detectedKind,
+                    originalExtensionIDOverride: Self.inferOriginalExtensionID(fromURL: selectedURL),
                     sourceDisplay: selectedURL.path,
                     temporaryStagingDirectory: stageDir
                 )
@@ -715,6 +721,7 @@ final class WebExtensionStore: ObservableObject {
             resourceDir: resourceDir,
             spaceID: spaceID,
             sourceKindOverride: bundleKind,
+            originalExtensionIDOverride: Self.inferOriginalExtensionID(fromURL: selectedURL),
             sourceDisplay: selectedURL.path,
             temporaryStagingDirectory: nil
         )
@@ -725,6 +732,7 @@ final class WebExtensionStore: ObservableObject {
         resourceDir: URL,
         spaceID: UUID,
         sourceKindOverride: WebExtensionSourceKind?,
+        originalExtensionIDOverride: String?,
         sourceDisplay: String,
         temporaryStagingDirectory: URL?
     ) throws -> WebExtensionInstallCandidate {
@@ -785,12 +793,18 @@ final class WebExtensionStore: ObservableObject {
         }
 
         let sourceKind = sourceKindOverride ?? Self.inferSourceKind(from: json)
+        let originalExtensionID = Self.extractOriginalExtensionID(
+            from: json,
+            override: originalExtensionIDOverride,
+            sourceDisplay: sourceDisplay
+        )
 
         return WebExtensionInstallCandidate(
             spaceID: spaceID,
             sourceURL: sourceURL,
             resolvedResourceDirectory: resourceDir,
             sourceKind: sourceKind,
+            originalExtensionID: originalExtensionID,
             sourceDisplay: sourceDisplay,
             temporaryStagingDirectory: temporaryStagingDirectory,
             name: name,
@@ -800,6 +814,68 @@ final class WebExtensionStore: ObservableObject {
             permissions: permissions,
             hostPatterns: hostPatterns
         )
+    }
+
+    static func extractOriginalExtensionID(
+        from manifest: [String: Any],
+        override: String? = nil,
+        sourceDisplay: String? = nil
+    ) -> String? {
+        if let bss = manifest["browser_specific_settings"] as? [String: Any],
+           let gecko = bss["gecko"] as? [String: Any],
+           let id = (gecko["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !id.isEmpty
+        {
+            return id
+        }
+        if let apps = manifest["applications"] as? [String: Any],
+           let gecko = apps["gecko"] as? [String: Any],
+           let id = (gecko["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !id.isEmpty
+        {
+            return id
+        }
+        if let override = override?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override
+        }
+        if let sourceDisplay, case .chromeWebStore(let chromeID) = parseRemoteSource(from: sourceDisplay) {
+            return chromeID
+        }
+        return nil
+    }
+
+    static func inferOriginalExtensionID(fromURL url: URL) -> String? {
+        let baseName = url.deletingPathExtension().lastPathComponent.lowercased()
+        if isChromeExtensionID(baseName) {
+            return baseName
+        }
+        // Chrome Extensions directory layout: .../Extensions/<32-char-id>/<version>/
+        let parent = url.deletingLastPathComponent().lastPathComponent.lowercased()
+        if isChromeExtensionID(parent) {
+            return parent
+        }
+        return nil
+    }
+
+    func resolvedOriginalExtensionID(for record: WebExtensionRecord) -> String? {
+        if let stored = record.originalExtensionID?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
+            return stored
+        }
+        let manifestURL = resourceDirectory(for: record).appendingPathComponent("manifest.json")
+        if let data = try? Self.readJSONDataStrippingBOM(from: manifestURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let extracted = Self.extractOriginalExtensionID(
+               from: json,
+               override: Self.inferOriginalExtensionID(fromURL: URL(fileURLWithPath: record.sourcePath)),
+               sourceDisplay: record.sourcePath
+           )
+        {
+            return extracted
+        }
+        if case .chromeWebStore(let chromeID) = Self.parseRemoteSource(from: record.sourcePath) {
+            return chromeID
+        }
+        return Self.inferOriginalExtensionID(fromURL: URL(fileURLWithPath: record.sourcePath))
     }
 
     static func inferSourceKind(from manifest: [String: Any]) -> WebExtensionSourceKind {
@@ -923,7 +999,8 @@ final class WebExtensionStore: ObservableObject {
     @discardableResult
     func commitInstall(
         candidate: WebExtensionInstallCandidate,
-        allowInPrivateBrowsing: Bool = false
+        allowInPrivateBrowsing: Bool = false,
+        initiallyEnabled: Bool = false
     ) throws -> WebExtensionRecord {
         let accessed = candidate.sourceURL.startAccessingSecurityScopedResource()
         defer {
@@ -956,8 +1033,9 @@ final class WebExtensionStore: ObservableObject {
             hostPatterns: candidate.hostPatterns,
             sourcePath: candidate.sourceDisplay,
             sourceKind: candidate.sourceKind,
+            originalExtensionID: candidate.originalExtensionID,
             folderName: folderName,
-            isEnabled: false,
+            isEnabled: initiallyEnabled,
             allowInPrivateBrowsing: allowInPrivateBrowsing,
             installedAt: now,
             updatedAt: now
@@ -971,6 +1049,77 @@ final class WebExtensionStore: ObservableObject {
 
         notifyChanged(spaceID: candidate.spaceID)
         return record
+    }
+
+    /// Copies an installed extension into other Spaces that do not yet have the same extension,
+    /// preserving per-Space storage isolation while saving users from repeated manual installs.
+    @discardableResult
+    func syncExtension(
+        _ sourceRecord: WebExtensionRecord,
+        toSpaceIDs targetSpaceIDs: [UUID],
+        enableInTargets: Bool = true
+    ) throws -> Int {
+        let sourceDir = resourceDirectory(for: sourceRecord)
+        guard fileManager.fileExists(atPath: sourceDir.path) else {
+            throw WebExtensionError.manifestNotFound
+        }
+        let sourceOrigID = resolvedOriginalExtensionID(for: sourceRecord)?.lowercased()
+        var installedCount = 0
+
+        for targetSpaceID in targetSpaceIDs where targetSpaceID != sourceRecord.spaceID {
+            let existing = extensions(for: targetSpaceID)
+            let alreadyPresent = existing.contains { candidate in
+                if let sourceOrigID,
+                   let candOrigID = resolvedOriginalExtensionID(for: candidate)?.lowercased(),
+                   candOrigID == sourceOrigID
+                {
+                    return true
+                }
+                return candidate.name.caseInsensitiveCompare(sourceRecord.name) == .orderedSame
+            }
+            if alreadyPresent {
+                continue
+            }
+
+            let newID = UUID()
+            let folderName = newID.uuidString
+            let destination = spaceDirectory(for: targetSpaceID).appendingPathComponent(folderName, isDirectory: true)
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: sourceDir, to: destination)
+
+            let now = Date()
+            let copyRecord = WebExtensionRecord(
+                id: newID,
+                spaceID: targetSpaceID,
+                name: sourceRecord.name,
+                version: sourceRecord.version,
+                descriptionText: sourceRecord.descriptionText,
+                manifestVersion: sourceRecord.manifestVersion,
+                permissions: sourceRecord.permissions,
+                hostPatterns: sourceRecord.hostPatterns,
+                sourcePath: sourceRecord.sourcePath,
+                sourceKind: sourceRecord.sourceKind,
+                originalExtensionID: sourceRecord.originalExtensionID ?? resolvedOriginalExtensionID(for: sourceRecord),
+                folderName: folderName,
+                isEnabled: enableInTargets ? true : sourceRecord.isEnabled,
+                allowInPrivateBrowsing: sourceRecord.allowInPrivateBrowsing,
+                commandShortcuts: sourceRecord.commandShortcuts,
+                installedAt: now,
+                updatedAt: now
+            )
+
+            lock.lock()
+            var list = loadRecordsLocked(for: targetSpaceID)
+            list.append(copyRecord)
+            saveRecordsLocked(list, for: targetSpaceID)
+            lock.unlock()
+
+            notifyChanged(spaceID: targetSpaceID)
+            installedCount += 1
+        }
+        return installedCount
     }
 
     /// Applies safe, minimal compatibility adjustments to a copied `manifest.json`
@@ -1005,6 +1154,15 @@ final class WebExtensionStore: ObservableObject {
             if mv >= 3, background["persistent"] != nil {
                 background.removeValue(forKey: "persistent")
                 json["background"] = background
+                modified = true
+            }
+        }
+
+        // Strip Chromium-only `offscreen` permission which WebKit WKWebExtension does not implement.
+        for key in ["permissions", "optional_permissions"] {
+            if var perms = json[key] as? [String], perms.contains("offscreen") {
+                perms.removeAll { $0 == "offscreen" }
+                json[key] = perms
                 modified = true
             }
         }

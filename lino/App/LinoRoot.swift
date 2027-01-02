@@ -78,6 +78,50 @@ final class WindowServicesHost: ObservableObject {
         }
     }
 
+    /// Returns `true` when any live window has open tabs in `spaceID` that were created before
+    /// page-interacting extensions were enabled and need a quick rebuild to attach `WKWebExtensionController`.
+    static func hasTabsNeedingExtensionAttachment(in spaceID: UUID) -> Bool {
+        liveHosts.allObjects.contains { $0.tabManager.hasTabsNeedingExtensionAttachment(in: spaceID) }
+    }
+
+    /// Rebuilds open tabs lacking a `WKWebExtensionController` in `spaceID` across all live windows.
+    @discardableResult
+    static func reattachWebExtensions(in spaceID: UUID) -> Int {
+        var total = 0
+        for host in liveHosts.allObjects {
+            total += host.tabManager.reattachWebExtensions(in: spaceID)
+        }
+        return total
+    }
+
+    /// Opens a URL tab in a live window matching `spaceID` / `isPrivate` for `WKWebExtension` `tabs.create`.
+    static func openTabForWebExtension(
+        url: URL,
+        spaceID: UUID,
+        isPrivate: Bool,
+        activate: Bool
+    ) -> UUID? {
+        let matchingHosts = liveHosts.allObjects.filter { $0.privacyMode.isPrivate == isPrivate }
+        let preferredHost = matchingHosts.first(where: { $0.tabManager.activeContainer?.id == spaceID })
+            ?? matchingHosts.first(where: { $0.window === NSApp.keyWindow })
+            ?? matchingHosts.first
+        guard let host = preferredHost else { return nil }
+        if host.tabManager.activeContainer?.id != spaceID,
+           let target = host.tabManager.containersForRead.first(where: { $0.id == spaceID })
+        {
+            host.tabManager.activateContainer(target)
+        }
+        let tab = host.tabManager.openTab(
+            url: url,
+            historyManager: host.historyManager,
+            downloadManager: host.downloadManager,
+            focusAfterOpening: activate,
+            isPrivate: isPrivate,
+            loadSilently: !activate
+        )
+        return tab?.id
+    }
+
     /// Tears down every live WKWebView across windows so WebKit helpers exit with the app.
     static func teardownAllWindowsForTermination() {
         for host in liveHosts.allObjects {

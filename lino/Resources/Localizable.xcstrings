@@ -21009,6 +21009,1366 @@
           }
         }
       }
+    },
+    "External Password Manager": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External Password Manager"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部密码管理器"
+          }
+        }
+      }
+    },
+    "Use Bitwarden, KeePassXC, 1Password, Proton Pass, or another browser extension without conflicting with Lino's built-in autofill.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Bitwarden, KeePassXC, 1Password, Proton Pass, or another browser extension without conflicting with Lino's built-in autofill."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Bitwarden、KeePassXC、1Password、Proton Pass 等第三方浏览器扩展，自动避免与 Lino 内置填充冲突。"
+          }
+        }
+      }
+    },
+    "Lino's built-in password autofill, save prompts, and passkey interception are paused so your external password manager extension has full control.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino's built-in password autofill, save prompts, and passkey interception are paused so your external password manager extension has full control."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停 Lino 内置密码自动填充、保存弹窗与 Passkey 劫持，由外部密码管理器扩展完全接管。"
+          }
+        }
+      }
+    },
+    "Also keep Lino built-in passkeys enabled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also keep Lino built-in passkeys enabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同时保留 Lino 内置 Passkey"
+          }
+        }
+      }
+    },
+    "Lino Local Vault (View & Export CSV)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino Local Vault (View & Export CSV)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino 本地密码库（查看与导出 CSV）"
+          }
+        }
+      }
+    },
+    "External Password Managers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External Password Managers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部密码管理器"
+          }
+        }
+      }
+    },
+    "Installed Password Extensions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed Password Extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的密码扩展"
+          }
+        }
+      }
+    },
+    "Open tabs in this Space need a quick reload to activate the extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open tabs in this Space need a quick reload to activate the extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Space 已打开的标签页需要快速重载一次才能激活扩展。"
+          }
+        }
+      }
+    },
+    "Reload Open Tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Open Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重载已打开标签页"
+          }
+        }
+      }
+    },
+    "Reloaded %d open tab(s) for extension support.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reloaded %d open tab(s) for extension support."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重载 %d 个已打开标签页以启用扩展支持。"
+          }
+        }
+      }
+    },
+    "No password manager extension installed in this Space yet. Install one below or import from Chrome/Firefox.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No password manager extension installed in this Space yet. Install one below or import from Chrome/Firefox."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Space 尚未安装密码管理器扩展。可在下方一键安装，或从 Chrome / Firefox 导入。"
+          }
+        }
+      }
+    },
+    "Safari .appex extensions rely on Safari's native container bridge. For best results in Lino, install the Firefox or Chrome version below.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari .appex extensions rely on Safari's native container bridge. For best results in Lino, install the Firefox or Chrome version below."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari .appex 扩展依赖 Safari 宿主容器桥接。为在 Lino 中获得最佳体验，建议安装下方的 Firefox 或 Chrome 版本。"
+          }
+        }
+      }
+    },
+    "Sync to All Spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync to All Spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步到所有 Space"
+          }
+        }
+      }
+    },
+    "Recommended Password Managers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended Password Managers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐密码管理器"
+          }
+        }
+      }
+    },
+    "Installs the official Firefox WebExtension package for maximum WebKit compatibility, isolated per Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installs the official Firefox WebExtension package for maximum WebKit compatibility, isolated per Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认安装官方 Firefox WebExtension 包以获得最佳 WebKit 兼容性，按 Space 独立隔离。"
+          }
+        }
+      }
+    },
+    "Open-source password manager and Vaultwarden self-hosted vaults.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source password manager and Vaultwarden self-hosted vaults."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源密码管理器，支持 Vaultwarden 自托管服务。"
+          }
+        }
+      }
+    },
+    "Optional for Touch ID: enable Browser Integration in Bitwarden Desktop settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional for Touch ID: enable Browser Integration in Bitwarden Desktop settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如需 Touch ID 解锁：请在 Bitwarden 桌面端设置中启用「浏览器集成」。"
+          }
+        }
+      }
+    },
+    "Local offline KeePass database via Native Messaging.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local offline KeePass database via Native Messaging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地离线 KeePass 数据库，通过 Native Messaging 通信。"
+          }
+        }
+      }
+    },
+    "Required: enable Browser Integration (Firefox or Chrome) in KeePassXC settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required: enable Browser Integration (Firefox or Chrome) in KeePassXC settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必需：请在 KeePassXC 设置中启用浏览器集成（Firefox 或 Chrome）。"
+          }
+        }
+      }
+    },
+    "Standalone extension sign-in and autofill (Desktop Touch ID requires 1Password's macOS browser allowlist).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standalone extension sign-in and autofill (Desktop Touch ID requires 1Password's macOS browser allowlist)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持扩展独立登录与自动填充（macOS 桌面端 Touch ID 需 1Password 官方浏览器白名单）。"
+          }
+        }
+      }
+    },
+    "End-to-end encrypted standalone password and passkey extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End-to-end encrypted standalone password and passkey extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端到端加密的独立密码与 Passkey 扩展。"
+          }
+        }
+      }
+    },
+    "Downloading...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载中..."
+          }
+        }
+      }
+    },
+    "Import from Chrome / Firefox": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from Chrome / Firefox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Chrome / Firefox 导入"
+          }
+        }
+      }
+    },
+    "Manage All Extensions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage All Extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理全部扩展"
+          }
+        }
+      }
+    },
+    "Desktop App Bridge (Native Messaging)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop App Bridge (Native Messaging)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面端桥接（Native Messaging）"
+          }
+        }
+      }
+    },
+    "Allows password extensions to talk to desktop helpers like Bitwarden Touch ID and KeePassXC.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allows password extensions to talk to desktop helpers like Bitwarden Touch ID and KeePassXC."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许密码扩展与本机桌面辅助程序通信（例如 Bitwarden Touch ID 与 KeePassXC）。"
+          }
+        }
+      }
+    },
+    "Refresh Native Messaging host status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Native Messaging host status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新 Native Messaging 宿主状态"
+          }
+        }
+      }
+    },
+    "Trusted Native Hosts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trusted Native Hosts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已信任的本机宿主"
+          }
+        }
+      }
+    },
+    "Revoke native host permission": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke native host permission"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销本机宿主授权"
+          }
+        }
+      }
+    },
+    "Detected via %@ (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected via %@ (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 %@ 检测到（%@）"
+          }
+        }
+      }
+    },
+    "Manifest found in %@, but executable is missing: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manifest found in %@, but executable is missing: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 发现配置，但可执行文件缺失：%@"
+          }
+        }
+      }
+    },
+    "Not detected on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not detected on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在此 Mac 上检测到。"
+          }
+        }
+      }
+    },
+    "Install Failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装失败"
+          }
+        }
+      }
+    },
+    "Sync Failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步失败"
+          }
+        }
+      }
+    },
+    "Installed and enabled %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed and enabled %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装并启用 %@。"
+          }
+        }
+      }
+    },
+    "Already installed in all Spaces.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already installed in all Spaces."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 Space 均已安装该扩展。"
+          }
+        }
+      }
+    },
+    "Installed %@ into %d additional Space(s).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed %@ into %d additional Space(s)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %@ 同步安装到其余 %d 个 Space。"
+          }
+        }
+      }
+    },
+    "Install \"%@\"?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install \"%@\"?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装「%@」？"
+          }
+        }
+      }
+    },
+    "Requested Permissions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requested Permissions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求权限"
+          }
+        }
+      }
+    },
+    "This extension will be enabled immediately for this Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extension will be enabled immediately for this Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该扩展安装后将立即在当前 Space 启用。"
+          }
+        }
+      }
+    },
+    "Install & Enable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install & Enable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装并启用"
+          }
+        }
+      }
+    },
+    "Import Password Manager Extension": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Password Manager Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入密码管理器扩展"
+          }
+        }
+      }
+    },
+    "No password manager extensions were found in Chrome, Firefox, or Safari on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No password manager extensions were found in Chrome, Firefox, or Safari on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在此 Mac 的 Chrome、Firefox 或 Safari 中发现密码管理器扩展。"
+          }
+        }
+      }
+    },
+    "Allow \"%@\" to connect to native app \"%@\"?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow \"%@\" to connect to native app \"%@\"?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许「%@」连接本机应用「%@」？"
+          }
+        }
+      }
+    },
+    "This extension wants to launch and exchange messages with:\n%@\n\nDiscovered via %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extension wants to launch and exchange messages with:\n%@\n\nDiscovered via %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该扩展请求启动并与以下本机程序交换消息：\n%@\n\n发现来源：%@。"
+          }
+        }
+      }
+    },
+    "Allow & Remember": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow & Remember"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许并记住"
+          }
+        }
+      }
+    },
+    "Allow Once": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Once"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅允许一次"
+          }
+        }
+      }
+    },
+    "Lino Built-In": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino Built-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino 内置"
+          }
+        }
+      }
+    },
+    "Use Lino built-in password manager": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Lino built-in password manager"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Lino 内置密码管理"
+          }
+        }
+      }
+    },
+    "Turn off to use a third-party password manager without autofill popups overlapping.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off to use a third-party password manager without autofill popups overlapping."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后可搭配第三方密码管理器使用，避免自动填充弹窗重叠。"
+          }
+        }
+      }
+    },
+    "Use Lino built-in passkeys (Touch ID & Phone QR)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Lino built-in passkeys (Touch ID & Phone QR)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Lino 内置通行密钥（触控 ID 与手机扫码）"
+          }
+        }
+      }
+    },
+    "Turn off if you manage passkeys with Bitwarden, 1Password, or another extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off if you manage passkeys with Bitwarden, 1Password, or another extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果使用 Bitwarden、1Password 等扩展管理通行密钥，建议关闭。"
+          }
+        }
+      }
+    },
+    "Third-Party Password Managers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-Party Password Managers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方密码管理器"
+          }
+        }
+      }
+    },
+    "Install or import a browser extension to autofill with Bitwarden, 1Password, KeePassXC, and more.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install or import a browser extension to autofill with Bitwarden, 1Password, KeePassXC, and more."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装或导入浏览器扩展即可在网页自动填充，数据按 Space 独立隔离。"
+          }
+        }
+      }
+    },
+    "Lino's built-in autofill is still on and may overlap with your extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino's built-in autofill is still on and may overlap with your extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lino 内置自动填充仍处于开启状态，可能会与外部扩展弹窗重叠。"
+          }
+        }
+      }
+    },
+    "Turn Off Built-In": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Built-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭内置"
+          }
+        }
+      }
+    },
+    "Reload open tabs in this Space to activate the extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload open tabs in this Space to activate the extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要重载当前 Space 已打开的标签页以激活扩展。"
+          }
+        }
+      }
+    },
+    "Reload Tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Tabs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重载标签页"
+          }
+        }
+      }
+    },
+    "Desktop Connected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop Connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接桌面端"
+          }
+        }
+      }
+    },
+    "Safari .appex bundle may not work reliably here. Reinstall via Install for best compatibility.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari .appex bundle may not work reliably here. Reinstall via Install for best compatibility."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari .appex 扩展在此可能不稳定，建议点右侧重新安装以获得最佳兼容性。"
+          }
+        }
+      }
+    },
+    "Remove Extension": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载扩展"
+          }
+        }
+      }
+    },
+    "Import from Browser": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from Browser"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从浏览器导入"
+          }
+        }
+      }
+    },
+    "All Extensions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Extensions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部扩展"
+          }
+        }
+      }
+    },
+    "Desktop Bridge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop Bridge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面端连接"
+          }
+        }
+      }
+    },
+    "Check Bitwarden / KeePassXC desktop app connection and trusted hosts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Bitwarden / KeePassXC desktop app connection and trusted hosts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 Bitwarden / KeePassXC 桌面端连接状态与已授权宿主"
+          }
+        }
+      }
+    },
+    "Desktop App Bridge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop App Bridge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面端连接"
+          }
+        }
+      }
+    },
+    "Lets browser extensions connect to desktop apps for Touch ID or offline vaults.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lets browser extensions connect to desktop apps for Touch ID or offline vaults."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许浏览器扩展连接本机桌面应用，用于触控 ID 解锁或离线数据库。"
+          }
+        }
+      }
+    },
+    "Connected via %@ (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected via %@ (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 %@ 连接（%@）"
+          }
+        }
+      }
+    },
+    "Open-source password manager, supports Vaultwarden.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source password manager, supports Vaultwarden."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源密码管理器，支持 Vaultwarden 自托管。"
+          }
+        }
+      }
+    },
+    "For Touch ID unlock, enable Browser Integration in Bitwarden Desktop.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For Touch ID unlock, enable Browser Integration in Bitwarden Desktop."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如需触控 ID 解锁，请在 Bitwarden 桌面端开启「浏览器集成」。"
+          }
+        }
+      }
+    },
+    "Sign in and autofill directly in the browser extension.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in and autofill directly in the browser extension."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器扩展内直接登录与自动填充。"
+          }
+        }
+      }
+    },
+    "Connect to your local offline KeePassXC database.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to your local offline KeePassXC database."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接本机 KeePassXC 离线数据库。"
+          }
+        }
+      }
+    },
+    "Enable Browser Integration (Firefox or Chrome) in KeePassXC settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Browser Integration (Firefox or Chrome) in KeePassXC settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 KeePassXC 设置中开启浏览器集成（Firefox 或 Chrome）。"
+          }
+        }
+      }
+    },
+    "End-to-end encrypted passwords and passkeys.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End-to-end encrypted passwords and passkeys."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端到端加密密码与通行密钥。"
+          }
+        }
+      }
+    },
+    "Turn off when using another password manager.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off when using another password manager."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用第三方密码管理器时关闭。"
+          }
+        }
+      }
+    },
+    "Built-in passkeys": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in passkeys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置通行密钥"
+          }
+        }
+      }
+    },
+    "Turn off if another password manager handles passkeys.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off if another password manager handles passkeys."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如由第三方密码管理器接管，请关闭。"
+          }
+        }
+      }
+    },
+    "Autofill via extensions, isolated per Space.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autofill via extensions, isolated per Space."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过扩展自动填充，各 Space 独立。"
+          }
+        }
+      }
+    },
+    "Open-source, supports Vaultwarden.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source, supports Vaultwarden."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源，支持 Vaultwarden。"
+          }
+        }
+      }
+    },
+    "Enable Browser Integration in Bitwarden Desktop for Touch ID.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Browser Integration in Bitwarden Desktop for Touch ID."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如需触控 ID，请在 Bitwarden 桌面端开启浏览器集成。"
+          }
+        }
+      }
+    },
+    "Standalone extension autofill.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standalone extension autofill."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立扩展自动填充。"
+          }
+        }
+      }
+    },
+    "Local KeePass database.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local KeePass database."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机 KeePass 数据库。"
+          }
+        }
+      }
+    },
+    "Enable Browser Integration in KeePassXC settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Browser Integration in KeePassXC settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 KeePassXC 设置中开启浏览器集成。"
+          }
+        }
+      }
+    },
+    "Encrypted passwords and passkeys.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted passwords and passkeys."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密密码与通行密钥。"
+          }
+        }
+      }
+    },
+    "Connects extensions to desktop apps.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connects extensions to desktop apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于扩展与桌面端通信。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
