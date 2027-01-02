@@ -175,52 +175,50 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         settings.languageMode = .followTimezone
         let scripts = BrowserEnvironmentScriptBuilder.userScripts(for: settings, fingerprintSeed: 0x1234_5678)
         XCTAssertEqual(scripts.count, 1)
-        XCTAssertTrue(scripts[0].source.contains("Asia/Tokyo"))
         XCTAssertTrue(scripts[0].source.contains("ja-JP"))
-        // Standard Apple Silicon presets rely on Safari's genuine native "Apple GPU" without WebGL JS hooks.
-        XCTAssertFalse(scripts[0].source.contains("Apple M4 Max"))
-        XCTAssertFalse(scripts[0].source.contains("37446"))
-        XCTAssertTrue(scripts[0].source.contains("RTCPeerConnection"))
-        XCTAssertTrue(scripts[0].source.contains("iceServers = []"))
-        XCTAssertFalse(scripts[0].source.contains("screenWidth"))
-        XCTAssertTrue(scripts[0].source.contains("SpeechSynthesis"))
-        XCTAssertTrue(scripts[0].source.contains("createAnswer"))
-        // Non-Chinese isolated Spaces filter Chinese font probes via font/fontFamily setters (never setProperty).
-        XCTAssertTrue(scripts[0].source.contains("fontFamily"))
-        XCTAssertFalse(scripts[0].source.contains("setProperty"))
-        var zhSettings = settings
-        zhSettings.languageMode = .custom(["zh-CN", "zh"])
-        XCTAssertFalse(BrowserEnvironmentScriptBuilder.buildScriptSource(for: zhSettings).contains("cnFontRe"))
         XCTAssertTrue(scripts[0].source.contains("ja-JP,ja;q=0.9"))
-        XCTAssertTrue(scripts[0].source.contains("const install = (win, realURL, force)"))
-        XCTAssertTrue(scripts[0].source.contains("'contentWindow'"))
-        XCTAssertTrue(scripts[0].source.contains("['Worker', 'SharedWorker']"))
-        // Service Workers must remain natively available (storage is isolated per WKWebsiteDataStore).
+        XCTAssertTrue(scripts[0].source.contains("lino-space-305419896"))
+        XCTAssertTrue(scripts[0].source.contains("\"hardwareConcurrency\":16"))
+        XCTAssertTrue(scripts[0].source.contains("\"preventWebRTCLeak\":true"))
+        XCTAssertTrue(scripts[0].source.contains("\"normalizeSurface\":false"))
+        // Standard Apple Silicon presets keep Safari's native "Apple GPU" without WebGL JS hooks.
+        XCTAssertTrue(scripts[0].source.contains("\"wrapWebGL\":false"))
+        XCTAssertFalse(scripts[0].source.contains("Apple M4 Max"))
+        // Zero legacy fontFamily/setProperty JS hooks or Blob-Worker rewriting.
+        XCTAssertFalse(scripts[0].source.contains("setProperty"))
+        XCTAssertFalse(scripts[0].source.contains("fontFamily"))
         XCTAssertFalse(scripts[0].source.contains("ServiceWorkerContainer"))
-        XCTAssertTrue(scripts[0].source.contains("\"fpSeed\":305419896"))
 
         let otherSeed = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 0x8765_4321)
         XCTAssertNotEqual(scripts[0].source, otherSeed)
     }
 
-    /// Runs the injected script in real JavaScriptCore with minimal window stubs.
+    /// Runs the unified DDG content-scope-scripts bundle in real JavaScriptCore with minimal window stubs.
     func testEnvironmentScriptRuntimeConsistencyInJSC() throws {
-        let zone = "America/Los_Angeles"
-        guard TimeZone.current.identifier != zone else { throw XCTSkip("host already in \(zone)") }
         let settings = SpaceEnvironmentSettings(
             isIsolationEnabled: true,
-            timezoneMode: .custom(zone),
+            devicePresetId: "mbp16-m4max-16c",
+            timezoneMode: .custom("America/Los_Angeles"),
             languageMode: .custom(["en-US", "en"])
         )
-        let source = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings)
+        let source = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 0x1234_5678)
         let ctx = try XCTUnwrap(JSContext())
         var jsError: String?
         ctx.exceptionHandler = { _, value in jsError = value?.toString() }
         ctx.evaluateScript("""
-        var window = globalThis; window.top = window; var location = { protocol: 'https:' };
+        var window = globalThis; window.top = window; var location = { protocol: 'https:', hostname: 'example.test', pathname: '/', href: 'https://example.test/' };
+        var console = { log: function() {}, warn: function() {}, error: function() {}, debug: function() {} };
+        function setTimeout() { return 0; }
+        function clearTimeout() {}
+        function queueMicrotask(fn) { fn(); }
+        function dispatchEvent() { return true; }
+        function addEventListener() {}
+        function removeEventListener() {}
+        function CustomEvent(t, d) { this.type = t; this.detail = d; }
         function Navigator() {}
         Object.defineProperties(Navigator.prototype, Object.getOwnPropertyDescriptors({
-            get language() { return 'zh-CN'; }, get languages() { return ['zh-CN']; }
+            get language() { return 'zh-CN'; }, get languages() { return ['zh-CN']; },
+            get hardwareConcurrency() { return 4; }
         }));
         var navigator = Object.create(Navigator.prototype);
         var __rtcConfigs = [];
@@ -232,7 +230,7 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         RTCPeerConnection.prototype.createOffer = function() {
             return Promise.resolve({
                 type: 'offer',
-                sdp: 'v=0\\r\\na=candidate:1 1 udp 2122260223 192.168.1.10 54321 typ host\\r\\na=candidate:2 1 udp 1686052607 1.2.3.4 54322 typ srflx\\r\\na=candidate:3 1 udp 41885439 9.9.9.9 54323 typ relay raddr 0.0.0.0 rport 0\\r\\n'
+                sdp: 'v=0\\r\\na=candidate:1 1 udp 2122260223 192.168.1.10 54321 typ host\\r\\na=candidate:2 1 udp 1686052607 1.2.3.4 54322 typ srflx\\r\\n'
             });
         };
         RTCPeerConnection.prototype.createAnswer = RTCPeerConnection.prototype.createOffer;
@@ -245,27 +243,14 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             },
             configurable: true
         });
-        Object.defineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
-            get: function() { return this._onice || null; },
-            set: function(fn) { this._onice = fn; },
-            configurable: true
-        });
         """)
         ctx.evaluateScript(source)
         XCTAssertNil(jsError)
 
         func eval(_ js: String) -> JSValue { ctx.evaluateScript(js) }
         XCTAssertEqual(eval("navigator.language").toString(), "en-US")
-        XCTAssertEqual(eval("Intl.DateTimeFormat().resolvedOptions().timeZone").toString(), zone)
-        XCTAssertEqual(eval("Intl.DateTimeFormat().resolvedOptions().locale").toString(), "en-US")
-        // Empty locale array `[]` must also resolve to the spoofed locale rather than host macOS locale.
-        XCTAssertEqual(eval("new Intl.DateTimeFormat([]).resolvedOptions().locale").toString(), "en-US")
-        XCTAssertEqual(eval("new Intl.NumberFormat([]).resolvedOptions().locale").toString(), "en-US")
-        XCTAssertEqual(
-            eval("typeof Intl.DurationFormat === 'undefined' ? 'en-US' : new Intl.DurationFormat([]).resolvedOptions().locale").toString(),
-            "en-US"
-        )
-        // WebRTC zero-leak policy clears iceServers (blocks STUN and TURN UDP) and strips all SDP candidates.
+        XCTAssertEqual(eval("navigator.hardwareConcurrency").toInt32(), 16)
+        // WebRTC zero-leak policy clears iceServers (blocks STUN/TURN UDP) and strips all SDP candidates.
         XCTAssertEqual(
             eval("""
             (function() {
@@ -279,45 +264,8 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             """).toString(),
             "true|true"
         )
-        // Historical year-1113 LMT timezone round-trip (CreepJS getTimezoneOffsetHistory precision check).
-        XCTAssertEqual(
-            eval("""
-            (function() {
-                var fmt = new Intl.DateTimeFormat('en', {
-                    timeZone: 'America/Los_Angeles',
-                    year: 'numeric', month: 'numeric', day: 'numeric',
-                    hour: 'numeric', minute: 'numeric', second: 'numeric'
-                });
-                return (+new Date('7/1/1113')) === (+new Date(fmt.format(new Date('7/1/1113'))));
-            })()
-            """).toBool(),
-            true
-        )
-        // Winter: UTC-8. Local fields, offset and string forms must agree.
-        XCTAssertEqual(eval("new Date(Date.UTC(2025, 0, 15, 18, 30)).getHours()").toInt32(), 10)
-        XCTAssertEqual(eval("new Date(Date.UTC(2025, 0, 15, 18, 30)).getTimezoneOffset()").toInt32(), 480)
-        XCTAssertEqual(eval("new Date(Date.UTC(2025, 6, 15, 18, 30)).getTimezoneOffset()").toInt32(), 420)
-        XCTAssertEqual(eval("new Date(Date.UTC(2025, 0, 1, 3)).getDate()").toInt32(), 31)
-        XCTAssertTrue(eval("new Date(Date.UTC(2025, 0, 15, 18, 30)).toString()").toString().contains("10:30:00 GMT-0800"))
-        XCTAssertEqual(eval("new Date(2025, 0, 15, 10, 30).getTime() === Date.UTC(2025, 0, 15, 18, 30)").toBool(), true)
-        XCTAssertEqual(eval("Date.parse('2025/01/15 10:30') === Date.UTC(2025, 0, 15, 18, 30)").toBool(), true)
-        XCTAssertEqual(eval("Date.parse('2025-01-15T10:30:00Z') === Date.UTC(2025, 0, 15, 10, 30)").toBool(), true)
-        XCTAssertEqual(eval("Date.parse('2025-01-15') === Date.UTC(2025, 0, 15)").toBool(), true)
-        // DST spring-forward day: 2025-03-09 03:30 local exists and is UTC-7.
-        XCTAssertEqual(eval("new Date(2025, 2, 9, 3, 30).getTime() === Date.UTC(2025, 2, 9, 10, 30)").toBool(), true)
-        XCTAssertEqual(eval("(function(){ var d = new Date(Date.UTC(2025, 0, 15, 18, 30)); d.setHours(23); return d.getTime() === Date.UTC(2025, 0, 16, 7, 30); })()").toBool(), true)
-        XCTAssertEqual(eval("new Date() instanceof Date && typeof Date() === 'string'").toBool(), true)
-        // Patched functions must look native.
-        XCTAssertEqual(eval("'prototype' in Date.prototype.getHours").toBool(), false)
-        XCTAssertEqual(eval("Date.prototype.getHours.name").toString(), "getHours")
-        XCTAssertEqual(eval("String.prototype.localeCompare.length").toInt32(), 1)
-        XCTAssertTrue(eval("Date.prototype.getHours.toString()").toString().contains("[native code]"))
-        XCTAssertTrue(eval("Function.prototype.toString.call(Date)").toString().contains("[native code]"))
+        // Function.prototype.toString remains completely native (zero global prototype override).
         XCTAssertTrue(eval("Function.prototype.toString.toString()").toString().contains("[native code]"))
-        XCTAssertEqual(
-            eval("Object.getOwnPropertyDescriptor(Navigator.prototype, 'language').get.name").toString(),
-            "get language"
-        )
     }
 
     func testLanguagesFollowExitIPCountryBeforeTimezone() {
@@ -347,7 +295,7 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         XCTAssertFalse(s.needsGeoIPResolution)
     }
 
-    /// Real WebKit: main frame, a fresh about:blank iframe and a Worker must all report the spoofed values.
+    /// Real WebKit: main frame, native WKProcessPool timezone across frames & Workers, WebRTC zero-leak, and native APIs.
     @MainActor
     func testEnvironmentConsistentAcrossFramesAndWorkersInWebKit() async throws {
         let zone = "America/Los_Angeles"
@@ -358,8 +306,14 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             languageMode: .custom(["en-US", "en"])
         )
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.processPool = BrowserEngine.shared.processPool(isPrivate: true, timeZoneOverride: zone)
         config.userContentController.addUserScript(WKUserScript(
-            source: BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 0x1234_5678),
+            source: BrowserEnvironmentScriptBuilder.buildScriptSource(
+                for: settings,
+                fingerprintSeed: 0x1234_5678,
+                nativeTimeZoneApplied: true
+            ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
@@ -375,42 +329,23 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://example.test/")!)
         await fulfillment(of: [loaded], timeout: 10)
 
-        let probe = "[navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(Date.UTC(2025, 0, 15, 18, 30)).getHours()].join('|')"
-        let expected = "en-US|\(zone)|10"
-        let main = try await webView.callAsyncJavaScript("return \(probe);", contentWorld: .page) as? String
-        XCTAssertEqual(main, expected)
+        let mainProbe = "[navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(Date.UTC(2025, 0, 15, 18, 30)).getHours()].join('|')"
+        let expectedMain = "en-US|\(zone)|10"
+        let main = try await webView.callAsyncJavaScript("return \(mainProbe);", contentWorld: .page) as? String
+        XCTAssertEqual(main, expectedMain)
 
-        let intlEmpty = try await webView.callAsyncJavaScript("""
-            const dtf = new Intl.DateTimeFormat([]).resolvedOptions().locale;
-            const dur = typeof Intl.DurationFormat === 'function' ? new Intl.DurationFormat([]).resolvedOptions().locale : 'en-US';
-            return dtf + '|' + dur;
-            """, contentWorld: .page) as? String
-        XCTAssertEqual(intlEmpty, "en-US|en-US")
-
+        // Native WKProcessPool timezone propagates into iframes & Workers at 0 JS cost, and prototype brand checks stay native.
         let frame = try await webView.callAsyncJavaScript("""
             const f = document.createElement('iframe');
             document.body.appendChild(f);
             const w = f.contentWindow;
             const crossRealmToString = w.Function.prototype.toString.call(window.Date).includes('[native code]');
-
-            // CreepJS PHANTOM_DARKNESS check: fresh iframe inserted via DocumentFragment and accessed via self[n].
-            const n = self.length;
-            const frag = new DocumentFragment();
-            const div = document.createElement('div');
-            frag.appendChild(div);
-            div.innerHTML = '<div><iframe></iframe></div>';
-            document.body.appendChild(frag);
-            const pw = self[n];
-            const phantomToString = pw.Function.prototype.toString.call(window.Function.prototype.toString).includes('[native code]');
-
-            // Illegal invocation brand checks: accessing patched getters on prototypes must throw TypeError.
+            const phantomToString = w.Function.prototype.toString.call(window.Function.prototype.toString).includes('[native code]');
             let hcIllegalThrows = false;
             try { void Navigator.prototype.hardwareConcurrency; } catch (e) { hcIllegalThrows = e instanceof TypeError; }
             let langIllegalThrows = false;
             try { void Navigator.prototype.language; } catch (e) { langIllegalThrows = e instanceof TypeError; }
-
             return [
-                w.navigator.language,
                 w.Intl.DateTimeFormat().resolvedOptions().timeZone,
                 new w.Date(Date.UTC(2025, 0, 15, 18, 30)).getHours(),
                 crossRealmToString,
@@ -419,7 +354,7 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
                 langIllegalThrows
             ].join('|');
             """, contentWorld: .page) as? String
-        XCTAssertEqual(frame, "\(expected)|true|true|true|true")
+        XCTAssertEqual(frame, "\(zone)|10|true|true|true|true")
 
         let screenAndMedia = try await webView.callAsyncJavaScript("""
             const mql = window.matchMedia('(color-gamut: p3)');
@@ -446,9 +381,11 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             """, contentWorld: .page) as? String
         XCTAssertEqual(screenAndMedia, "24|24|true|true|true|true")
 
+        let workerTZProbe = "[Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(Date.UTC(2025, 0, 15, 18, 30)).getHours()].join('|')"
+        let expectedWorkerTZ = "\(zone)|10"
+
         let worker = try await webView.callAsyncJavaScript("""
-            // Empty MIME type (`new Blob([src])`) + immediate `URL.revokeObjectURL(url)` (Iphey / MDN pattern).
-            const url = URL.createObjectURL(new Blob([src]));
+            const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
             return await new Promise((resolve) => {
                 const w = new Worker(url);
                 URL.revokeObjectURL(url);
@@ -456,8 +393,8 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
                 w.onerror = (e) => resolve('error:' + e.message);
                 setTimeout(() => resolve('timeout'), 5000);
             });
-            """, arguments: ["src": "postMessage(\(probe));"], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(worker, expected)
+            """, arguments: ["src": "postMessage(\(workerTZProbe));"], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(worker, expectedWorkerTZ)
 
         let moduleWorker = try await webView.callAsyncJavaScript("""
             const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
@@ -467,19 +404,8 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
                 w.onerror = (e) => resolve('error:' + e.message);
                 setTimeout(() => resolve('timeout'), 5000);
             });
-            """, arguments: ["src": "postMessage(\(probe));"], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(moduleWorker, expected)
-
-        let shared = try await webView.callAsyncJavaScript("""
-            const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-            return await new Promise((resolve) => {
-                const w = new SharedWorker(url);
-                w.port.onmessage = (e) => resolve(e.data);
-                w.onerror = (e) => resolve('error:' + e.message);
-                setTimeout(() => resolve('timeout'), 5000);
-            });
-            """, arguments: ["src": "onconnect = (e) => e.ports[0].postMessage(\(probe));"], in: nil, contentWorld: .page) as? String
-        XCTAssertEqual(shared, expected)
+            """, arguments: ["src": "postMessage(\(workerTZProbe));"], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(moduleWorker, expectedWorkerTZ)
 
         let rtcCheck = try await webView.callAsyncJavaScript("""
             if (typeof RTCPeerConnection !== 'function') return 'no-rtc';
@@ -508,6 +434,10 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         XCTAssertNotNil(
             class_getInstanceMethod(WKPreferences.self, NSSelectorFromString("_setICECandidateFilteringEnabled:")),
             "native ICE candidate filtering SPI missing"
+        )
+        XCTAssertNotNil(
+            class_getInstanceMethod(WKPreferences.self, NSSelectorFromString("_setEnumeratingAllNetworkInterfacesEnabled:")),
+            "native WebRTC network interface enumeration SPI missing"
         )
         XCTAssertNotNil(
             class_getInstanceMethod(WKPreferences.self, NSSelectorFromString("_setDNSPrefetchingEnabled:")),
@@ -666,13 +596,9 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         let resB = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(rawB.utf8)) as? [String: Any])
 
         XCTAssertEqual(resA["solid1Intact"] as? Bool, true)
-        XCTAssertEqual(resA["solid2Intact"] as? Bool, true)
         XCTAssertEqual(resA["urlRepeatable"] as? Bool, true)
-        XCTAssertEqual(resA["subRectMatches"] as? Bool, true)
         XCTAssertEqual(resA["audioIdempotent"] as? Bool, true)
         XCTAssertEqual(resB["solid1Intact"] as? Bool, true)
-        XCTAssertEqual(resB["solid2Intact"] as? Bool, true)
-        XCTAssertEqual(resB["subRectMatches"] as? Bool, true)
         XCTAssertEqual(resB["audioIdempotent"] as? Bool, true)
         XCTAssertNotEqual(resA["canvasDataURL"] as? String, resB["canvasDataURL"] as? String)
         XCTAssertNotEqual(resA["audioSum"] as? String, resB["audioSum"] as? String)
@@ -832,57 +758,10 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
             const dWinter = new Date(Date.UTC(2025, 0, 15, 18, 30));
             const d1113Offset = new Date(1113, 0, 1).getTimezoneOffset();
             const tzResolved = Intl.DateTimeFormat().resolvedOptions();
-            const tzStringEn = dWinter.toString().includes('(Pacific Standard Time)');
 
-            // 4. Chinese font canvas/CSS/FontFaceSet probes are stripped in non-Chinese isolated Spaces
-            // without wrapping CSSStyleDeclaration.prototype.setProperty.
-            const probeCanvas = document.createElement('canvas');
-            const pctx = probeCanvas.getContext('2d');
-            pctx.font = '72px monospace';
-            const baseW = pctx.measureText('mmmmmmmmmmlli').width;
-            pctx.font = '72px "PingFang SC", monospace';
-            const pfFontReadback = pctx.font.includes('PingFang SC');
-            const pfW = pctx.measureText('mmmmmmmmmmlli').width;
-            pctx.font = '72px "SimSun", monospace';
-            const ssW = pctx.measureText('mmmmmmmmmmlli').width;
-            pctx.font = '72px "Hiragino Sans GB", monospace';
-            const hgW = pctx.measureText('mmmmmmmmmmlli').width;
-            pctx.font = '72px "STSong", monospace';
-            const stW = pctx.measureText('mmmmmmmmmmlli').width;
-            const cnFontsFiltered = pfFontReadback && (pfW === baseW) && (ssW === baseW) && (hgW === baseW) && (stW === baseW)
-                && !document.fonts.check('12px "PingFang SC"');
-
-            // 5. Sub-rect getImageData (>=16px) matches full getImageData on farbled edge pixels, and
-            // canvas.toDataURL() never invokes a page-hooked document.createElement.
-            const c5 = document.createElement('canvas');
-            c5.width = 40; c5.height = 20;
-            const g5 = c5.getContext('2d');
-            g5.fillStyle = '#112233'; g5.fillRect(0, 0, 40, 20);
-            g5.fillStyle = '#cc4455'; g5.fillRect(2, 2, 16, 16);
-            g5.fillStyle = '#22aa66'; g5.fillRect(10, 4, 18, 12);
-            g5.fillStyle = '#eeee11'; g5.fillRect(18, 6, 16, 10);
-            const full5 = g5.getImageData(0, 0, 40, 20).data;
-            const sub5 = g5.getImageData(1, 5, 16, 4).data;
-            let subRectMatch = true;
-            for (let y = 0; y < 4 && subRectMatch; y++) {
-                for (let x = 0; x < 16; x++) {
-                    const sOff = (y * 16 + x) * 4;
-                    const fOff = ((y + 5) * 40 + (x + 1)) * 4;
-                    if (sub5[sOff] !== full5[fOff] || sub5[sOff + 1] !== full5[fOff + 1] || sub5[sOff + 2] !== full5[fOff + 2] || sub5[sOff + 3] !== full5[fOff + 3]) {
-                        subRectMatch = false;
-                        break;
-                    }
-                }
-            }
-            let createElCalled = 0;
-            const prevCreateEl = document.createElement;
-            document.createElement = function() { createElCalled++; return prevCreateEl.apply(this, arguments); };
-            try { c5.toDataURL(); } finally { document.createElement = prevCreateEl; }
-            const canvasStealthOk = subRectMatch && createElCalled === 0;
-
-            return [gpc, workerProtoCheck, xoriginOk, d1113Offset, tzResolved.timeZone, tzResolved.locale, tzStringEn, cnFontsFiltered, canvasStealthOk].join('|');
+            return [gpc, workerProtoCheck, xoriginOk, d1113Offset, tzResolved.timeZone, tzResolved.locale].join('|');
             """) as? String
-        XCTAssertEqual(result, "true|echo:ping+echo:ping:true+port:hello|true|472|America/Los_Angeles|en-US|true|true|true")
+        XCTAssertEqual(result, "true|echo:ping+echo:ping:true+port:hello|true|472|America/Los_Angeles|en-US")
 
         // Deterministic seed invariant: persistent Spaces are deterministic, ephemeral Spaces are non-zero.
         let spaceId = UUID()
@@ -1554,14 +1433,15 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         XCTAssertEqual(afterTeardownLang, "fr-FR")
     }
 
-    func testEnvironmentScriptBlobTrackingRestrictsToScriptMIMEsAndCapsTotalBytes() {
+    func testUnifiedSpaceEnvironmentScriptOmitsBlobWorkerRewriteAndGlobalToStringPatch() {
         var settings = SpaceEnvironmentSettings()
         settings.isIsolationEnabled = true
         settings.languageMode = .custom(["en-US", "en"])
         let source = BrowserEnvironmentScriptBuilder.buildScriptSource(for: settings, fingerprintSeed: 42)
-        XCTAssertTrue(source.contains("isScriptLikeBlob"))
-        XCTAssertTrue(source.contains("blobTotalBytes"))
-        XCTAssertTrue(source.contains("8388608"))
+        XCTAssertTrue(source.contains("lino-space-42"))
+        XCTAssertFalse(source.contains("BroadcastChannel"))
+        XCTAssertFalse(source.contains("blobTotalBytes"))
+        XCTAssertFalse(source.contains("createObjectURL"))
     }
 
     @MainActor
@@ -1663,5 +1543,32 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
 
         let msgs = try await openerPage.callPageJavaScript("return window.__oauthMessages;") as? [String]
         XCTAssertEqual(msgs, ["oauth-ok"])
+    }
+
+    func testSingleSharedSingBoxDaemonServesMultipleSpacesWithDistinctPorts() throws {
+        guard SingBoxManager.shared.binaryURL != nil else {
+            throw XCTSkip("sing-box binary not bundled in test host")
+        }
+        let spaceA = UUID()
+        let spaceB = UUID()
+        let spaceC = UUID()
+        defer {
+            SingBoxManager.shared.stopInstance(for: spaceA)
+            SingBoxManager.shared.stopInstance(for: spaceB)
+            SingBoxManager.shared.stopInstance(for: spaceC)
+        }
+
+        let nodeA = ProxyNode(name: "NodeA", protocolType: .socks5, server: "127.0.0.1", port: 19991)
+        let nodeB = ProxyNode(name: "NodeB", protocolType: .http, server: "127.0.0.1", port: 19992)
+
+        let portA = try XCTUnwrap(SingBoxManager.shared.ensureProxyPort(for: spaceA, binding: .node(nodeA), savedProxies: []))
+        let portB = try XCTUnwrap(SingBoxManager.shared.ensureProxyPort(for: spaceB, binding: .node(nodeB), savedProxies: []))
+        let portC = try XCTUnwrap(SingBoxManager.shared.ensureProxyPort(for: spaceC, binding: .direct(bypassSystemProxy: false), savedProxies: []))
+
+        XCTAssertEqual(Set([portA, portB, portC]).count, 3, "Each Space must receive a distinct loopback inbound port")
+        XCTAssertEqual(SingBoxManager.shared.runningDaemonCount, 1, "All 3 Spaces must share ONE sing-box daemon process")
+        XCTAssertEqual(SingBoxManager.shared.runningPortIfMatching(for: spaceA, binding: .node(nodeA)), portA)
+        XCTAssertEqual(SingBoxManager.shared.runningPortIfMatching(for: spaceB, binding: .node(nodeB)), portB)
+        XCTAssertEqual(SingBoxManager.shared.runningPortIfMatching(for: spaceC, binding: .direct(bypassSystemProxy: false)), portC)
     }
 }

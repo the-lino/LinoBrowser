@@ -2868,6 +2868,8 @@ struct BrowserPageHostViewTests {
         #expect(privacyJS.contains("visibilitychange"))
         #expect(privacyJS.contains("pagehide"))
         #expect(privacyJS.contains("offScreenCanvas.width=0"))
+        #expect(!privacyJS.contains("customElements"), "Eagerly reading globalThis.customElements instantiates WebKit CustomElementRegistry and slows DOM creation")
+        #expect(!privacyJS.contains("bezierCurveTo"), "Canvas protection must be readout-only without wrapping hot CanvasRenderingContext2D draw methods")
 
         // StyleGuard must install head insertion hooks lazily only after parking a style.
         let navJS = LinoBrowserScripts.userScripts().first { $0.name == "lino-navigation" }?.source ?? ""
@@ -2935,6 +2937,7 @@ struct BrowserPageHostViewTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.close() }
 
         let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
@@ -2963,6 +2966,27 @@ struct BrowserPageHostViewTests {
         let metrics = try #require(result)
         #expect((metrics["outerW"] ?? 0) >= 1180)
         #expect((metrics["outerH"] ?? 0) >= 760)
+    }
+
+    @Test func animatedSVGImageGuardByteScannerAndProbeHandleLargeDiscoursePages() {
+        // Mixed-case animated SVG with 2 keyframes (e.g., Discourse animated avatars) must be caught.
+        let mixedCaseAnimated = Data("""
+        <SVG xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+          <STYLE>@KEYFRAMES f1{0%{opacity:1}100%{opacity:0}} @KeyFrames f2{0%{opacity:0}100%{opacity:1}}</STYLE>
+          <PATH d="M0 0 L10 10"/>
+        </SVG>
+        """.utf8)
+        #expect(AnimatedSVGImageGuard.isHeavyAnimatedSVG(mixedCaseAnimated) == true)
+
+        // Probe script must scan beyond the old 64-image / 24-URL cap so avatars below fold 1 are not missed.
+        #expect(AnimatedSVGImageGuard.pageProbeScript.contains("256"))
+        #expect(AnimatedSVGImageGuard.pageProbeScript.contains("120"))
+
+        // Private hosts must never be persisted into UserDefaults.
+        let privateHost = "private-svg-test-\(UUID().uuidString.lowercased()).example"
+        AnimatedSVGImageGuard.shared.markHostForMonitoring(privateHost, isPrivate: true)
+        let persisted = UserDefaults.standard.stringArray(forKey: "lino.animatedSVGMonitoredHosts") ?? []
+        #expect(!persisted.contains(privateHost))
     }
 
     private func makeHost() -> BrowserPageHostView {

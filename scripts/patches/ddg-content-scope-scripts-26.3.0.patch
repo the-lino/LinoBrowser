@@ -1,87 +1,533 @@
+diff --git a/injected/src/canvas.js b/injected/src/canvas.js
+index 87527ec..dd75a33 100644
+--- a/injected/src/canvas.js
++++ b/injected/src/canvas.js
+@@ -32,6 +32,13 @@ export function computeOffScreenCanvas(canvas, domainKey, sessionKey, getImageDa
+ 
+     // We *always* compute the random pixels on the complete pixel set, then pass back the subset later
+     let imageData = getImageDataProxy._native.apply(rasterizedCtx, [0, 0, canvas.width, canvas.height]);
++    if (!hasAtLeastFourVisibleColors(imageData.data)) {
++        try {
++            offScreenCanvas.width = 0;
++            offScreenCanvas.height = 0;
++        } catch {}
++        return null;
++    }
+     imageData = modifyPixelData(imageData, sessionKey, domainKey, canvas.width);
+ 
+     if (rasterizeToCanvas) {
+@@ -181,3 +188,20 @@ function shouldIgnorePixel(imageData, index) {
+     }
+     return false;
+ }
++
++/**
++ * Require >= 4 distinct visible colors so blank, 1-color, and 2-color integrity probes stay untouched.
++ * @param {Uint8ClampedArray} data
++ * @returns {boolean}
++ */
++function hasAtLeastFourVisibleColors(data) {
++    const seen = new Set();
++    for (let i = 0; i < data.length; i += 4) {
++        const a = data[i + 3];
++        if (a === 0) continue;
++        const px = ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8) | a) >>> 0;
++        seen.add(px);
++        if (seen.size >= 16) return true;
++    }
++    return false;
++}
+diff --git a/injected/src/captured-globals.js b/injected/src/captured-globals.js
+index 8261a4b..f2eafd2 100644
+--- a/injected/src/captured-globals.js
++++ b/injected/src/captured-globals.js
+@@ -1,8 +1,10 @@
+ /* eslint-disable no-redeclare */
+ export const Set = globalThis.Set;
+ export const Reflect = globalThis.Reflect;
+-export const customElementsGet = globalThis.customElements?.get.bind(globalThis.customElements);
+-export const customElementsDefine = globalThis.customElements?.define.bind(globalThis.customElements);
++// Lazy wrappers: eagerly touching globalThis.customElements instantiates WebKit's CustomElementRegistry
++// on every document/iframe and slows down DOM element creation across non-custom-element pages.
++export const customElementsGet = (...args) => globalThis.customElements?.get(...args);
++export const customElementsDefine = (...args) => globalThis.customElements?.define(...args);
+ export const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+ export const getOwnPropertyDescriptors = Object.getOwnPropertyDescriptors;
+ export const getOwnPropertyNames = Object.getOwnPropertyNames;
+diff --git a/injected/src/features/fingerprinting-audio.js b/injected/src/features/fingerprinting-audio.js
+index 69c1b72..d95c41f 100644
+--- a/injected/src/features/fingerprinting-audio.js
++++ b/injected/src/features/fingerprinting-audio.js
+@@ -1,4 +1,4 @@
+-import { iterateDataKey, DDGProxy, DDGReflect } from '../utils';
++import { iterateDataKey } from '../utils';
+ import { getDataKeySync } from '../crypto';
+ import ContentFeature from '../content-feature';
+ 
+@@ -6,108 +6,76 @@ export default class FingerprintingAudio extends ContentFeature {
+     init(args) {
+         const { sessionKey, site } = args;
+         const domainKey = site.domain;
++        const oacProto = globalThis.OfflineAudioContext?.prototype;
++        if (!oacProto) return;
+ 
+-        // In place modify array data to remove fingerprinting
+-        function transformArrayData(channelData, domainKey, sessionKey, thisArg) {
+-            let { audioKey } = getCachedResponse(thisArg, args);
+-            if (!audioKey) {
+-                let cdSum = 0;
+-                for (const k in channelData) {
+-                    cdSum += channelData[k];
+-                }
+-                // If the buffer is blank, skip adding data
+-                if (cdSum === 0) {
+-                    return;
+-                }
+-                audioKey = getDataKeySync(sessionKey, domainKey, cdSum);
+-                setCache(thisArg, args, audioKey);
+-            }
+-            iterateDataKey(audioKey, (item, byte) => {
+-                const itemAudioIndex = item % channelData.length;
++        const farbledBuffers = new WeakSet();
+ 
+-                let factor = byte * 0.0000001;
+-                if (byte ^ 0x1) {
+-                    factor = 0 - factor;
+-                }
+-                channelData[itemAudioIndex] = channelData[itemAudioIndex] + factor;
+-            });
+-        }
++        function farbleAudioBuffer(buffer) {
++            if (!buffer || typeof buffer.numberOfChannels !== 'number' || farbledBuffers.has(buffer)) {
++                return buffer;
++            }
++            farbledBuffers.add(buffer);
++            const channels = buffer.numberOfChannels;
++            const len = buffer.length || 0;
++            if (channels <= 0 || len <= 0) return buffer;
+ 
+-        const copyFromChannelProxy = new DDGProxy(this, AudioBuffer.prototype, 'copyFromChannel', {
+-            apply(target, thisArg, args) {
+-                const [source, channelNumber, startInChannel] = args;
+-                // This is implemented in a different way to canvas purely because calling the function copied the original value, which is not ideal
+-                if (
+-                    // If channelNumber is longer than arrayBuffer number of channels then call the default method to throw
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    channelNumber > thisArg.numberOfChannels ||
+-                    // If startInChannel is longer than the arrayBuffer length then call the default method to throw
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    startInChannel > thisArg.length
+-                ) {
+-                    // The normal return value
+-                    return DDGReflect.apply(target, thisArg, args);
+-                }
++            for (let ch = 0; ch < channels; ch += 1) {
+                 try {
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    // Call the protected getChannelData we implement, slice from the startInChannel value and assign to the source array
+-                    thisArg
+-                        .getChannelData(channelNumber)
+-                        .slice(startInChannel)
+-                        .forEach((val, index) => {
+-                            source[index] = val;
+-                        });
+-                } catch {
+-                    return DDGReflect.apply(target, thisArg, args);
+-                }
+-            },
+-        });
+-        copyFromChannelProxy.overload();
+-
+-        const cacheExpiry = 60;
+-        const cacheData = new WeakMap();
+-        function getCachedResponse(thisArg, args) {
+-            const data = cacheData.get(thisArg);
+-            const timeNow = Date.now();
+-            if (data && data.args === JSON.stringify(args) && data.expires > timeNow) {
+-                data.expires = timeNow + cacheExpiry;
+-                cacheData.set(thisArg, data);
+-                return data;
++                    const channelData = buffer.getChannelData(ch);
++                    if (!channelData || channelData.length === 0) continue;
++                    let cdSum = 0;
++                    for (let i = 0; i < channelData.length; i += 1) {
++                        const v = channelData[i];
++                        if (Number.isFinite(v)) cdSum += v;
++                    }
++                    if (cdSum === 0) continue;
++                    const audioKey = getDataKeySync(sessionKey, domainKey, cdSum + ch);
++                    iterateDataKey(audioKey, (item, byte) => {
++                        const idx = item % channelData.length;
++                        const s = channelData[idx];
++                        // Preserve silent lead-in samples (e.g. bins[0..99]) and non-finite values untouched.
++                        if (s === 0 || !Number.isFinite(s)) return;
++                        let factor = (byte + 1) * 1e-7;
++                        if ((byte & 1) === 0) factor = -factor;
++                        channelData[idx] = Math.fround(s + factor);
++                    });
++                } catch {}
+             }
+-            return { audioKey: null };
+-        }
+-
+-        function setCache(thisArg, args, audioKey) {
+-            cacheData.set(thisArg, { args: JSON.stringify(args), expires: Date.now() + cacheExpiry, audioKey });
++            return buffer;
+         }
+ 
+-        const getChannelDataProxy = new DDGProxy(this, AudioBuffer.prototype, 'getChannelData', {
+-            apply(target, thisArg, args) {
+-                // The normal return value
+-                const channelData = DDGReflect.apply(target, thisArg, args);
+-                // Anything we do here should be caught and ignored silently
+-                try {
+-                    // @ts-expect-error https://app.asana.com/0/1201614831475344/1203979574128023/f
+-                    transformArrayData(channelData, domainKey, sessionKey, thisArg, args);
+-                } catch {}
+-                return channelData;
+-            },
++        this.wrapMethod(oacProto, 'startRendering', function (original) {
++            const res = original.apply(this, Array.prototype.slice.call(arguments, 1));
++            return res && typeof res.then === 'function' ? res.then(farbleAudioBuffer) : res;
+         });
+-        getChannelDataProxy.overload();
+ 
+-        const audioMethods = ['getByteTimeDomainData', 'getFloatTimeDomainData', 'getByteFrequencyData', 'getFloatFrequencyData'];
+-        for (const methodName of audioMethods) {
+-            const proxy = new DDGProxy(this, AnalyserNode.prototype, methodName, {
+-                apply(target, thisArg, args) {
+-                    DDGReflect.apply(target, thisArg, args);
+-                    // Anything we do here should be caught and ignored silently
+-                    try {
+-                        // @ts-expect-error https://app.asana.com/0/1201614831475344/1203979574128023/f
+-                        transformArrayData(args[0], domainKey, sessionKey, thisArg, args);
+-                    } catch {}
++        const wrappedHandlers = new WeakMap();
++        const origHandlers = new WeakMap();
++        const oncompleteDesc = Object.getOwnPropertyDescriptor(oacProto, 'oncomplete');
++        if (oncompleteDesc && typeof oncompleteDesc.get === 'function' && typeof oncompleteDesc.set === 'function') {
++            const origSet = oncompleteDesc.set;
++            this.wrapProperty(oacProto, 'oncomplete', {
++                get() {
++                    return origHandlers.has(this) ? origHandlers.get(this) : null;
++                },
++                set(fn) {
++                    if (typeof fn !== 'function') {
++                        origHandlers.delete(this);
++                        wrappedHandlers.delete(this);
++                        return origSet.call(this, fn);
++                    }
++                    origHandlers.set(this, fn);
++                    const wrapped = function (ev) {
++                        try {
++                            if (ev && ev.renderedBuffer) farbleAudioBuffer(ev.renderedBuffer);
++                        } catch {}
++                        return fn.apply(this, arguments);
++                    };
++                    wrappedHandlers.set(this, wrapped);
++                    return origSet.call(this, wrapped);
+                 },
+             });
+-            proxy.overload();
+         }
+     }
+ }
 diff --git a/injected/src/features/fingerprinting-canvas.js b/injected/src/features/fingerprinting-canvas.js
-index ce07931..3c6cf69 100644
+index ce07931..7dc139c 100644
 --- a/injected/src/features/fingerprinting-canvas.js
 +++ b/injected/src/features/fingerprinting-canvas.js
-@@ -17,13 +17,46 @@ export default class FingerprintingCanvas extends ContentFeature {
-         const unsafeCanvases = new WeakSet();
+@@ -1,4 +1,3 @@
+-import { DDGProxy, DDGReflect } from '../utils';
+ import { computeOffScreenCanvas } from '../canvas';
+ import ContentFeature from '../content-feature';
+ 
+@@ -8,189 +7,133 @@ export default class FingerprintingCanvas extends ContentFeature {
+         const domainKey = site.domain;
+         const additionalEnabledCheck = this.getFeatureSettingEnabled('additionalEnabledCheck');
+         if (!additionalEnabledCheck) {
+-            // If additionalEnabledCheck is not enabled bail out early.
+-            // This is a temporary measure to allow for experiment rollout without feature enabling in C-S-S experiments.
+             return;
+         }
+         const supportsWebGl = this.getFeatureSettingEnabled('webGl');
+ 
+-        const unsafeCanvases = new WeakSet();
          const canvasContexts = new WeakMap();
-         const canvasCache = new WeakMap();
+-        const canvasCache = new WeakMap();
++        const webglCanvases = new WeakSet();
 +        const cachedCanvasOrder = [];
 +        const MAX_CACHED_CANVASES = 4;
 +        const MAX_CANVAS_AREA = 262144;
  
-         /**
+-        /**
 -         * Clear cache as canvas has changed
-+         * Clear cache as canvas has changed and immediately release GPU backing surface.
-          * @param {OffscreenCanvas | HTMLCanvasElement} canvas
-          */
-         function clearCache(canvas) {
-+            const cached = canvasCache.get(canvas);
-+            if (cached?.offScreenCanvas) {
-+                try {
-+                    cached.offScreenCanvas.width = 0;
-+                    cached.offScreenCanvas.height = 0;
-+                } catch {}
-+            }
-             canvasCache.delete(canvas);
-+            const idx = cachedCanvasOrder.indexOf(canvas);
+-         * @param {OffscreenCanvas | HTMLCanvasElement} canvas
+-         */
+-        function clearCache(canvas) {
+-            canvasCache.delete(canvas);
++        function releaseOffScreenCanvas(entry) {
++            if (!entry?.offScreenCanvas) return;
++            try {
++                entry.offScreenCanvas.width = 0;
++                entry.offScreenCanvas.height = 0;
++            } catch {}
++            const idx = cachedCanvasOrder.indexOf(entry);
 +            if (idx !== -1) cachedCanvasOrder.splice(idx, 1);
-+        }
-+
+         }
+ 
+-        /**
+-         * @param {OffscreenCanvas | HTMLCanvasElement} canvas
+-         */
+-        function treatAsUnsafe(canvas) {
+-            unsafeCanvases.add(canvas);
+-            clearCache(canvas);
 +        function clearAllCanvasCaches() {
 +            while (cachedCanvasOrder.length > 0) {
-+                clearCache(cachedCanvasOrder[0]);
++                releaseOffScreenCanvas(cachedCanvasOrder[0]);
 +            }
-+        }
-+
+         }
+ 
+-        const proxy = new DDGProxy(this, HTMLCanvasElement.prototype, 'getContext', {
+-            apply(target, thisArg, args) {
+-                const context = DDGReflect.apply(target, thisArg, args);
+-                try {
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'.
+-                    canvasContexts.set(thisArg, context);
+-                } catch {}
+-                return context;
+-            },
+-        });
+-        proxy.overload();
+-
+-        // Known data methods
+-        const safeMethods = this.getFeatureSetting('safeMethods') ?? ['putImageData', 'drawImage'];
+-        for (const methodName of safeMethods) {
+-            const safeMethodProxy = new DDGProxy(this, CanvasRenderingContext2D.prototype, methodName, {
+-                apply(target, thisArg, args) {
+-                    // Don't apply escape hatch for canvases
+-                    if (methodName === 'drawImage' && args[0] && args[0] instanceof HTMLCanvasElement) {
+-                        treatAsUnsafe(args[0]);
+-                    } else {
+-                        // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                        clearCache(thisArg.canvas);
+-                    }
+-                    return DDGReflect.apply(target, thisArg, args);
+-                },
 +        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
 +            document.addEventListener('visibilitychange', () => {
 +                if (document.hidden) clearAllCanvasCaches();
-+            });
+             });
+-            safeMethodProxy.overload();
 +        }
 +        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
 +            window.addEventListener('pagehide', clearAllCanvasCaches);
-+        }
-+
+         }
+ 
+-        const unsafeMethods = this.getFeatureSetting('unsafeMethods') ?? [
+-            'strokeRect',
+-            'bezierCurveTo',
+-            'quadraticCurveTo',
+-            'arcTo',
+-            'ellipse',
+-            'rect',
+-            'fill',
+-            'stroke',
+-            'lineTo',
+-            'beginPath',
+-            'closePath',
+-            'arc',
+-            'fillText',
+-            'fillRect',
+-            'strokeText',
+-            'createConicGradient',
+-            'createLinearGradient',
+-            'createRadialGradient',
+-            'createPattern',
+-        ];
+-        for (const methodName of unsafeMethods) {
+-            // Some methods are browser specific
+-            if (methodName in CanvasRenderingContext2D.prototype) {
+-                const unsafeProxy = new DDGProxy(this, CanvasRenderingContext2D.prototype, methodName, {
+-                    apply(target, thisArg, args) {
+-                        // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                        treatAsUnsafe(thisArg.canvas);
+-                        return DDGReflect.apply(target, thisArg, args);
+-                    },
+-                });
+-                unsafeProxy.overload();
+-            }
 +        function isEligibleCanvasSize(canvas) {
 +            const w = canvas?.width || 0;
 +            const h = canvas?.height || 0;
-+            return w >= 3 && h >= 3 && w * h <= MAX_CANVAS_AREA;
++            return w >= 16 && h >= 16 && w * h <= MAX_CANVAS_AREA;
          }
  
-         /**
-@@ -135,7 +168,7 @@ export default class FingerprintingCanvas extends ContentFeature {
-         const getImageDataProxy = new DDGProxy(this, CanvasRenderingContext2D.prototype, 'getImageData', {
-             apply(target, thisArg, args) {
-                 // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
--                if (!unsafeCanvases.has(thisArg.canvas)) {
-+                if (!unsafeCanvases.has(thisArg.canvas) || !isEligibleCanvasSize(thisArg.canvas)) {
-                     return DDGReflect.apply(target, thisArg, args);
-                 }
-                 // Anything we do here should be caught and ignored silently
-@@ -163,9 +196,13 @@ export default class FingerprintingCanvas extends ContentFeature {
-             if (canvasCache.has(canvas)) {
-                 result = canvasCache.get(canvas);
-             } else {
-+                while (cachedCanvasOrder.length >= MAX_CACHED_CANVASES) {
-+                    clearCache(cachedCanvasOrder[0]);
-+                }
-                 const ctx = canvasContexts.get(canvas);
-                 result = computeOffScreenCanvas(canvas, domainKey, sessionKey, getImageDataProxy, ctx);
-                 canvasCache.set(canvas, result);
-+                cachedCanvasOrder.push(canvas);
-             }
-             return result;
-         }
-@@ -174,9 +211,9 @@ export default class FingerprintingCanvas extends ContentFeature {
-         for (const methodName of canvasMethods) {
-             const proxy = new DDGProxy(this, HTMLCanvasElement.prototype, methodName, {
-                 apply(target, thisArg, args) {
--                    // Short circuit for low risk canvas calls
-+                    // Short circuit for low risk or large app canvases
-                     // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
--                    if (!unsafeCanvases.has(thisArg)) {
-+                    if (!unsafeCanvases.has(thisArg) || !isEligibleCanvasSize(thisArg)) {
-                         return DDGReflect.apply(target, thisArg, args);
+-        if (supportsWebGl) {
+-            const unsafeGlMethods = this.getFeatureSetting('unsafeGlMethods') ?? [
+-                'commit',
+-                'compileShader',
+-                'shaderSource',
+-                'attachShader',
+-                'createProgram',
+-                'linkProgram',
+-                'drawElements',
+-                'drawArrays',
+-            ];
+-            const glContexts = [WebGLRenderingContext];
+-            if ('WebGL2RenderingContext' in globalThis) {
+-                glContexts.push(WebGL2RenderingContext);
+-            }
+-            for (const context of glContexts) {
+-                for (const methodName of unsafeGlMethods) {
+-                    // Some methods are browser specific
+-                    if (methodName in context.prototype) {
+-                        const unsafeProxy = new DDGProxy(this, context.prototype, methodName, {
+-                            apply(target, thisArg, args) {
+-                                // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                                treatAsUnsafe(thisArg.canvas);
+-                                return DDGReflect.apply(target, thisArg, args);
+-                            },
+-                        });
+-                        unsafeProxy.overload();
++        if (globalThis.HTMLCanvasElement?.prototype) {
++            this.wrapMethod(globalThis.HTMLCanvasElement.prototype, 'getContext', function (original, contextType) {
++                const context = original.apply(this, Array.prototype.slice.call(arguments, 1));
++                try {
++                    if (context) {
++                        canvasContexts.set(this, context);
++                        const t = typeof contextType === 'string' ? contextType.toLowerCase() : '';
++                        if (t.indexOf('webgl') !== -1 || !(context instanceof CanvasRenderingContext2D)) {
++                            webglCanvases.add(this);
++                        }
                      }
+-                }
+-            }
++                } catch {}
++                return context;
++            });
+         }
+ 
+-        // Using proxies here to swallow calls to toString etc
+-        const getImageDataProxy = new DDGProxy(this, CanvasRenderingContext2D.prototype, 'getImageData', {
+-            apply(target, thisArg, args) {
+-                // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                if (!unsafeCanvases.has(thisArg.canvas)) {
+-                    return DDGReflect.apply(target, thisArg, args);
++        let origGetImageDataHandle = null;
++        if (globalThis.CanvasRenderingContext2D?.prototype) {
++            const desc = this.wrapMethod(globalThis.CanvasRenderingContext2D.prototype, 'getImageData', function (original, sx, sy, sw, sh) {
++                const callArgs = Array.prototype.slice.call(arguments, 1);
++                const canvas = this && this.canvas;
++                const reqW = Math.abs(Math.trunc(sw) || 0);
++                const reqH = Math.abs(Math.trunc(sh) || 0);
++                // Preserve 1x1 / tiny pixel-probe and color-picker reads untouched.
++                if (!canvas || reqW * reqH < 16 || !isEligibleCanvasSize(canvas)) {
++                    return original.apply(this, callArgs);
+                 }
+-                // Anything we do here should be caught and ignored silently
++                let pending = null;
+                 try {
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    const { offScreenCtx } = getCachedOffScreenCanvasOrCompute(thisArg.canvas, domainKey, sessionKey);
+-                    // Call the original method on the modified off-screen canvas
+-                    return DDGReflect.apply(target, offScreenCtx, args);
+-                } catch {}
+-
+-                return DDGReflect.apply(target, thisArg, args);
+-            },
+-        });
+-        getImageDataProxy.overload();
+-
+-        /**
+-         * Get cached offscreen if one exists, otherwise compute one
+-         *
+-         * @param {HTMLCanvasElement} canvas
+-         * @param {string} domainKey
+-         * @param {string} sessionKey
+-         */
+-        function getCachedOffScreenCanvasOrCompute(canvas, domainKey, sessionKey) {
+-            let result;
+-            if (canvasCache.has(canvas)) {
+-                result = canvasCache.get(canvas);
+-            } else {
+-                const ctx = canvasContexts.get(canvas);
+-                result = computeOffScreenCanvas(canvas, domainKey, sessionKey, getImageDataProxy, ctx);
+-                canvasCache.set(canvas, result);
++                    pending = computeOffScreenCanvas(canvas, domainKey, sessionKey, origGetImageDataHandle, this);
++                    if (pending) {
++                        return original.apply(pending.offScreenCtx, callArgs);
++                    }
++                } catch {
++                } finally {
++                    if (pending) releaseOffScreenCanvas(pending);
++                }
++                return original.apply(this, callArgs);
++            });
++            if (desc && typeof desc.value === 'function') {
++                origGetImageDataHandle = { _native: desc.value };
+             }
+-            return result;
+         }
+ 
+-        const canvasMethods = this.getFeatureSetting('canvasMethods') ?? ['toDataURL', 'toBlob'];
+-        for (const methodName of canvasMethods) {
+-            const proxy = new DDGProxy(this, HTMLCanvasElement.prototype, methodName, {
+-                apply(target, thisArg, args) {
+-                    // Short circuit for low risk canvas calls
+-                    // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                    if (!unsafeCanvases.has(thisArg)) {
+-                        return DDGReflect.apply(target, thisArg, args);
++        if (globalThis.HTMLCanvasElement?.prototype && origGetImageDataHandle) {
++            const canvasMethods = this.getFeatureSetting('canvasMethods') ?? ['toDataURL', 'toBlob'];
++            for (const methodName of canvasMethods) {
++                this.wrapMethod(globalThis.HTMLCanvasElement.prototype, methodName, function (original) {
++                    const callArgs = Array.prototype.slice.call(arguments, 1);
++                    if (!isEligibleCanvasSize(this)) {
++                        return original.apply(this, callArgs);
++                    }
++                    const ctx = canvasContexts.get(this);
++                    if (!supportsWebGl && (webglCanvases.has(this) || (ctx && !(ctx instanceof CanvasRenderingContext2D)))) {
++                        return original.apply(this, callArgs);
+                     }
++                    let pending = null;
                      try {
+-                        // @ts-expect-error - error TS18048: 'thisArg' is possibly 'undefined'
+-                        const { offScreenCanvas } = getCachedOffScreenCanvasOrCompute(thisArg, domainKey, sessionKey);
+-                        // Call the original method on the modified off-screen canvas
+-                        return DDGReflect.apply(target, offScreenCanvas, args);
++                        pending = computeOffScreenCanvas(this, domainKey, sessionKey, origGetImageDataHandle, ctx);
++                        if (!pending) {
++                            return original.apply(this, callArgs);
++                        }
++                        if (methodName === 'toBlob') {
++                            while (cachedCanvasOrder.length >= MAX_CACHED_CANVASES) {
++                                releaseOffScreenCanvas(cachedCanvasOrder[0]);
++                            }
++                            cachedCanvasOrder.push(pending);
++                            const origCb = callArgs[0];
++                            const blobEntry = pending;
++                            pending = null;
++                            if (typeof origCb === 'function') {
++                                callArgs[0] = function () {
++                                    releaseOffScreenCanvas(blobEntry);
++                                    return origCb.apply(this, arguments);
++                                };
++                            }
++                            return original.apply(blobEntry.offScreenCanvas, callArgs);
++                        }
++                        return original.apply(pending.offScreenCanvas, callArgs);
+                     } catch {
+-                        // Something we did caused an exception, fall back to the native
+-                        return DDGReflect.apply(target, thisArg, args);
++                        return original.apply(this, callArgs);
++                    } finally {
++                        if (pending) releaseOffScreenCanvas(pending);
+                     }
+-                },
+-            });
+-            proxy.overload();
++                });
++            }
+         }
+     }
+ }

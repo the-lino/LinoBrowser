@@ -510,13 +510,13 @@ struct LinoTests {
 
         #expect(first == second)
         #expect(first != otherSeed)
-        #expect(first.contains("getOffsetFmt"))
-        #expect(first.contains("Function.prototype"))
-        // Font isolation uses native _setShouldAllowUserInstalledFonts + Chinese font probe filtering
-        // via measureText/fontFamily setter only (never wrap setProperty).
-        #expect(first.contains("fontFamily"))
+        #expect(first.contains("lino-space-42"))
+        // Timezone and font isolation run natively in WebKit C++ (_WKProcessPoolConfiguration.setTimeZoneOverride:
+        // and _setShouldAllowUserInstalledFonts:), with zero JS Date/fontFamily/setProperty/Worker Blob hooks.
+        #expect(!first.contains("getOffsetFmt"))
+        #expect(!first.contains("fontFamily"))
         #expect(!first.contains("setProperty"))
-        #expect(!first.contains("new RegExp("))
+        #expect(!first.contains("BroadcastChannel"))
     }
 
     @Test func singBoxConfigEnablesDNSCacheAndPreferIPv4() throws {
