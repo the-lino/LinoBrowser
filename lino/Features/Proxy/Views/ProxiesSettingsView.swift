@@ -76,10 +76,10 @@ struct ProxiesSettingsView: View {
         HStack(spacing: 0) {
             // Left section switcher
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(SectionTab.allCases) { tab in
-                        ProxySectionSidebarItem(
-                            symbol: tab.symbol,
+                        SettingsSubRailItem(
+                            systemImage: tab.symbol,
                             title: tab.title,
                             isSelected: activeTab == tab
                         ) {
@@ -91,7 +91,7 @@ struct ProxiesSettingsView: View {
                 }
                 .padding(12)
             }
-            .frame(width: 174)
+            .frame(width: 176)
 
             Rectangle()
                 .fill(theme.foreground.opacity(0.07))
@@ -99,7 +99,7 @@ struct ProxiesSettingsView: View {
 
             // Right details
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
                     if activeTab != .bypass {
                         topNavigationBar
                     }
@@ -115,8 +115,9 @@ struct ProxiesSettingsView: View {
 
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
+                .frame(maxWidth: 700, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -264,8 +265,7 @@ struct ProxiesSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 addMenuOption(
                     icon: "plus.circle",
-                    title: L10n.string("New Node"),
-                    subtitle: L10n.string("SOCKS5, HTTP/HTTPS, VLESS, etc.")
+                    title: L10n.string("New Node")
                 ) {
                     showAddMenu = false
                     presentNewNode(.socks5)
@@ -273,8 +273,7 @@ struct ProxiesSettingsView: View {
 
                 addMenuOption(
                     icon: "square.and.arrow.down",
-                    title: L10n.string("Bulk Import"),
-                    subtitle: L10n.string("Paste links, host:port:user:pass, YAML, or JSON")
+                    title: L10n.string("Bulk Import")
                 ) {
                     showAddMenu = false
                     presentBulkImport()
@@ -282,15 +281,14 @@ struct ProxiesSettingsView: View {
 
                 addMenuOption(
                     icon: "link.badge.plus",
-                    title: L10n.string("Add Subscription"),
-                    subtitle: L10n.string("Remote subscription URL or local file")
+                    title: L10n.string("Add Subscription")
                 ) {
                     showAddMenu = false
                     presentAddSubscription()
                 }
             }
             .padding(6)
-            .frame(width: 248)
+            .frame(width: 196)
             .withTheme()
         }
     }
@@ -298,10 +296,9 @@ struct ProxiesSettingsView: View {
     private func addMenuOption(
         icon: String,
         title: String,
-        subtitle: String,
         action: @escaping () -> Void
     ) -> some View {
-        ProxyMenuOptionRow(icon: icon, title: title, subtitle: subtitle, action: action)
+        ProxyMenuOptionRow(icon: icon, title: title, action: action)
     }
 
     // MARK: - Tab 1: Unified Nodes (Manual + Subscriptions)
@@ -311,8 +308,7 @@ struct ProxiesSettingsView: View {
         if store.customProxyNodes.isEmpty && store.proxySubscriptions.isEmpty {
             emptyStateCard(
                 icon: "network",
-                title: L10n.string("No proxy nodes yet"),
-                subtitle: L10n.string("Add a SOCKS5 / HTTP proxy, paste links in bulk, or import a subscription.")
+                title: L10n.string("No proxy nodes yet")
             ) {
                 HStack(spacing: 8) {
                     LinoButton(label: "Add SOCKS5", variant: .secondary, size: .sm) {
@@ -327,7 +323,7 @@ struct ProxiesSettingsView: View {
                 }
             }
         } else {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 if !store.customProxyNodes.isEmpty {
                     manualNodesGroupCard
                 }
@@ -342,12 +338,11 @@ struct ProxiesSettingsView: View {
     private var manualNodesGroupCard: some View {
         let visibleNodes = filteredCustomNodes
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             if !store.proxySubscriptions.isEmpty {
                 Text("Manual Nodes")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(theme.mutedForeground)
-                    .padding(.horizontal, 4)
             }
 
             if visibleNodes.isEmpty {
@@ -359,84 +354,39 @@ struct ProxiesSettingsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(visibleNodes.enumerated()), id: \.element.id) { index, node in
                         if index > 0 {
-                            tableDivider
-                                .padding(.leading, 12)
+                            SettingsListDivider()
                         }
-                        customNodeRow(node)
+                        CustomProxyNodeRow(
+                            node: node,
+                            isTesting: testingNodeIDs.contains(node.id),
+                            error: nodeErrors[node.id],
+                            onTest: { testSingleCustomNode(node) },
+                            onEdit: { presentEditNode(node) },
+                            onCopyLink: { copyNodeLink(node) },
+                            onDuplicate: {
+                                var copy = node
+                                copy.id = UUID()
+                                copy.name = "\(node.name) Copy"
+                                copy.lastLatencyMs = nil
+                                copy.lastExitIP = nil
+                                copy.lastCountryCode = nil
+                                store.customProxyNodes.append(copy)
+                                toastManager.show(L10n.string("Node duplicated"), icon: .system("plus.square.on.square"))
+                            },
+                            onDelete: {
+                                store.customProxyNodes.removeAll { $0.id == node.id }
+                                nodeErrors.removeValue(forKey: node.id)
+                            }
+                        )
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(theme.mutedBackground.opacity(0.35))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if !store.proxySubscriptions.isEmpty {
+                SettingsHairline()
+                    .padding(.top, 8)
             }
         }
-    }
-
-    private func customNodeRow(_ node: ProxyNode) -> some View {
-        let isTesting = testingNodeIDs.contains(node.id)
-        let diagError = nodeErrors[node.id]
-
-        return HStack(spacing: 10) {
-            protocolBadge(node.protocolBadge)
-
-            Text(node.name)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(theme.foreground)
-                .lineLimit(1)
-                .help(node.endpointSummary)
-
-            Spacer(minLength: 8)
-
-            nodeMetricBadge(node: node, isTesting: isTesting, error: diagError)
-
-            SettingsInlineIconButton(
-                systemName: "antenna.radiowaves.left.and.right",
-                helpText: "Test Connection",
-                isDisabled: isTesting
-            ) {
-                testSingleCustomNode(node)
-            }
-
-            rowOverflowMenu {
-                Button {
-                    presentEditNode(node)
-                } label: {
-                    Label(L10n.string("Edit Node"), systemImage: "pencil")
-                }
-
-                Button {
-                    copyNodeLink(node)
-                } label: {
-                    Label(L10n.string("Copy Share Link"), systemImage: "doc.on.doc")
-                }
-
-                Button {
-                    var copy = node
-                    copy.id = UUID()
-                    copy.name = "\(node.name) Copy"
-                    copy.lastLatencyMs = nil
-                    copy.lastExitIP = nil
-                    copy.lastCountryCode = nil
-                    store.customProxyNodes.append(copy)
-                    toastManager.show(L10n.string("Node duplicated"), icon: .system("plus.square.on.square"))
-                } label: {
-                    Label(L10n.string("Duplicate Node"), systemImage: "plus.square.on.square")
-                }
-
-                Divider()
-
-                Button(role: .destructive) {
-                    store.customProxyNodes.removeAll { $0.id == node.id }
-                    nodeErrors.removeValue(forKey: node.id)
-                } label: {
-                    Label(L10n.string("Delete Node"), systemImage: "trash")
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
     }
 
     private func subscriptionGroupCard(_ sub: ProxySubscription) -> some View {
@@ -482,20 +432,14 @@ struct ProxiesSettingsView: View {
                             .foregroundStyle(theme.foreground)
 
                         Text("\(sub.nodes.count)")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11.5))
                             .monospacedDigit()
                             .foregroundStyle(theme.mutedForeground)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule()
-                                    .fill(theme.foreground.opacity(0.06))
-                            )
 
                         if !isCollapsed, let updated = sub.lastUpdated {
-                            Text(L10n.format("Updated %@", Self.formattedRelativeDate(updated)))
+                            Text("· \(L10n.format("Updated %@", Self.formattedRelativeDate(updated)))")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(theme.mutedForeground.opacity(0.8))
+                                .foregroundStyle(theme.mutedForeground.opacity(0.75))
                         }
                     }
                     .lineLimit(1)
@@ -547,25 +491,22 @@ struct ProxiesSettingsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.bottom, 8)
 
             if !isCollapsed {
-                tableDivider
+                SettingsHairline(opacity: 0.08, thickness: 1)
 
                 if visibleNodes.isEmpty {
                     Text("No nodes match your filter.")
                         .font(.system(size: 12))
                         .foregroundStyle(theme.mutedForeground)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(visibleNodes.enumerated()), id: \.element.id) { index, node in
                             if index > 0 {
-                                tableDivider
-                                    .padding(.leading, 12)
+                                SettingsListDivider()
                             }
                             SubscriptionNodeRow(
                                 node: node,
@@ -586,11 +527,6 @@ struct ProxiesSettingsView: View {
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(theme.mutedBackground.opacity(0.35))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private static func formattedRelativeDate(_ date: Date) -> String {
@@ -605,8 +541,7 @@ struct ProxiesSettingsView: View {
         if chainProfiles.isEmpty {
             emptyStateCard(
                 icon: "link",
-                title: L10n.string("No proxy chains yet"),
-                subtitle: L10n.string("Chain two nodes: traffic goes through an Entry relay, then exits from a Landing node.")
+                title: L10n.string("No proxy chains yet")
             ) {
                 LinoButton(
                     label: "New Chain",
@@ -618,94 +553,24 @@ struct ProxiesSettingsView: View {
                 }
             }
         } else {
-            VStack(spacing: 6) {
-                ForEach(chainProfiles) { chain in
-                    chainRow(chain)
+            VStack(spacing: 0) {
+                ForEach(Array(chainProfiles.enumerated()), id: \.element.id) { index, chain in
+                    if index > 0 {
+                        SettingsListDivider()
+                    }
+                    ProxyChainListRow(
+                        chain: chain,
+                        entryLabel: resolvedPreHopLabel(chain.preHop),
+                        isTesting: testingChainIDs.contains(chain.id),
+                        result: chainResults[chain.id],
+                        error: chainErrors[chain.id],
+                        onTest: { testChain(chain) },
+                        onEdit: { presentEditChain(chain) },
+                        onDelete: { store.savedProxies.removeAll { $0.id == chain.id } }
+                    )
                 }
             }
         }
-    }
-
-    private func chainRow(_ chain: SavedProxyProfile) -> some View {
-        let isTesting = testingChainIDs.contains(chain.id)
-        let entryLabel = resolvedPreHopLabel(chain.preHop)
-
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(chain.name)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.foreground)
-
-                HStack(spacing: 6) {
-                    Text(entryLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.mutedForeground)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.foreground.opacity(0.06)))
-
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(theme.mutedForeground)
-
-                    Text("\(chain.primaryNode.protocolBadge) · \(chain.primaryNode.name)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.foreground.opacity(0.85))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.accent.opacity(0.12)))
-                }
-                .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if isTesting {
-                ProgressView()
-                    .scaleEffect(0.55)
-                    .frame(width: 20, height: 20)
-            } else if let result = chainResults[chain.id] {
-                Text("\(result.countryCode ?? "OK") · \(result.latencyMs) ms")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(result.latencyMs < 400 ? .green : .orange)
-                    .help(result.exitIP)
-            } else if let err = chainErrors[chain.id] {
-                Text("Failed")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.destructive)
-                    .help(err.shortSummary)
-            }
-
-            SettingsInlineIconButton(
-                systemName: "antenna.radiowaves.left.and.right",
-                helpText: "Test Chain",
-                isDisabled: isTesting
-            ) {
-                testChain(chain)
-            }
-
-            rowOverflowMenu {
-                Button {
-                    presentEditChain(chain)
-                } label: {
-                    Label(L10n.string("Edit Chain"), systemImage: "pencil")
-                }
-
-                Divider()
-
-                Button(role: .destructive) {
-                    store.savedProxies.removeAll { $0.id == chain.id }
-                } label: {
-                    Label(L10n.string("Delete Chain"), systemImage: "trash")
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(theme.mutedBackground.opacity(0.45))
-        )
     }
 
     // MARK: - Tab 3: Bypass
@@ -713,7 +578,7 @@ struct ProxiesSettingsView: View {
     private var bypassTabContent: some View {
         let canAddRule = !newBypassRuleInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: 24) {
             SettingsCard(header: "Custom Bypass Domains & IP CIDRs") {
                 HStack(spacing: 8) {
                     LinoInput(
@@ -735,40 +600,15 @@ struct ProxiesSettingsView: View {
                     )
                 }
 
-                if store.proxyBypassRules.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(theme.foreground.opacity(0.28))
-
-                        Text("No custom bypass rules added.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.mutedForeground)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(store.proxyBypassRules, id: \.self) { rule in
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(theme.accent.opacity(0.55))
-                                    .frame(width: 5, height: 5)
-
-                                Text(rule)
-                                    .font(.system(size: 12.5, design: .monospaced))
-                                    .foregroundStyle(theme.foreground)
-                                Spacer()
-                                SettingsInlineIconButton(systemName: "xmark") {
-                                    store.proxyBypassRules.removeAll { $0 == rule }
-                                }
+                if !store.proxyBypassRules.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(store.proxyBypassRules.enumerated()), id: \.element) { index, rule in
+                            if index > 0 {
+                                SettingsListDivider()
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(theme.mutedBackground.opacity(0.45))
-                            )
+                            BypassRuleRow(rule: rule) {
+                                store.proxyBypassRules.removeAll { $0 == rule }
+                            }
                         }
                     }
                 }
@@ -777,7 +617,6 @@ struct ProxiesSettingsView: View {
             SettingsCard(showDivider: false) {
                 SettingsToggleRow(
                     title: "Bypass local & private networks",
-                    subtitle: "localhost, 127.0.0.1, private LAN ranges, and *.local always connect directly.",
                     isOn: $store.proxyBypassLocalNetworks
                 )
             }
@@ -786,34 +625,22 @@ struct ProxiesSettingsView: View {
 
     // MARK: - Visual Primitives
 
-    private var tableDivider: some View {
-        Divider()
-            .overlay(Color(.separatorColor).opacity(0.35))
-    }
-
     private func emptyStateCard<Actions: View>(
         icon: String,
         title: String,
-        subtitle: String,
         @ViewBuilder actions: () -> Actions
     ) -> some View {
         VStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 26, weight: .regular))
-                .foregroundStyle(theme.foreground.opacity(0.32))
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(theme.foreground.opacity(0.28))
 
-            VStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.foreground)
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.mutedForeground)
-                    .multilineTextAlignment(.center)
-            }
+            Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.mutedForeground)
 
             actions()
-                .padding(.top, 4)
+                .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
     }
@@ -822,55 +649,12 @@ struct ProxiesSettingsView: View {
         Menu {
             content()
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(theme.mutedForeground)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+            SettingsOverflowMenuLabel()
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L10n.string("More Actions"))
-    }
-
-    private func protocolBadge(_ label: String) -> some View {
-        Text(label)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(theme.accent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .frame(minWidth: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(theme.accent.opacity(0.09))
-            )
-    }
-
-    @ViewBuilder
-    private func nodeMetricBadge(node: ProxyNode, isTesting: Bool, error: ProxyDiagnosticError?) -> some View {
-        if isTesting {
-            ProgressView()
-                .scaleEffect(0.55)
-                .frame(width: 20, height: 20)
-        } else if let error {
-            Text("Failed")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(theme.destructive)
-                .help(error.shortSummary)
-        } else if let ms = node.lastLatencyMs {
-            if ms < 0 {
-                Text("Failed")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.destructive)
-            } else {
-                let prefix = node.lastCountryCode.map { "\($0) · " } ?? ""
-                Text("\(prefix)\(String(ms)) ms")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(ms < 400 ? .green : .orange)
-                    .help(node.lastExitIP ?? "\(String(ms)) ms")
-            }
-        }
     }
 
     private func resolvedPreHopLabel(_ ref: PreHopProxyReference?) -> String {
@@ -1077,7 +861,6 @@ extension ProxyNodeEditorSheet.ProtocolChoice: Identifiable {
 private struct ProxyMenuOptionRow: View {
     let icon: String
     let title: String
-    let subtitle: String
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -1085,34 +868,29 @@ private struct ProxyMenuOptionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 20, alignment: .center)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(isHovered ? theme.foreground : theme.mutedForeground)
+                    .frame(width: 18, alignment: .center)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.foreground)
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.mutedForeground)
-                        .lineLimit(1)
-                }
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.foreground)
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? theme.foreground.opacity(0.07) : .clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
 
@@ -1266,6 +1044,85 @@ private struct AddSubscriptionSheet: View {
     }
 }
 
+private struct CustomProxyNodeRow: View {
+    let node: ProxyNode
+    let isTesting: Bool
+    let error: ProxyDiagnosticError?
+    let onTest: () -> Void
+    let onEdit: () -> Void
+    let onCopyLink: () -> Void
+    let onDuplicate: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(node.protocolBadge)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.mutedForeground)
+                .frame(width: 52, alignment: .leading)
+                .lineLimit(1)
+
+            Text(node.name)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+                .help(node.endpointSummary)
+
+            Spacer(minLength: 8)
+
+            ProxyNodeMetricText(node: node, isTesting: isTesting, error: error)
+
+            HStack(spacing: 6) {
+                SettingsInlineIconButton(
+                    systemName: "antenna.radiowaves.left.and.right",
+                    helpText: "Test Connection",
+                    isDisabled: isTesting,
+                    action: onTest
+                )
+
+                Menu {
+                    Button(action: onEdit) {
+                        Label(L10n.string("Edit Node"), systemImage: "pencil")
+                    }
+
+                    Button(action: onCopyLink) {
+                        Label(L10n.string("Copy Share Link"), systemImage: "doc.on.doc")
+                    }
+
+                    Button(action: onDuplicate) {
+                        Label(L10n.string("Duplicate Node"), systemImage: "plus.square.on.square")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive, action: onDelete) {
+                        Label(L10n.string("Delete Node"), systemImage: "trash")
+                    }
+                } label: {
+                    SettingsOverflowMenuLabel()
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L10n.string("More Actions"))
+            }
+            .opacity(isHovered || isTesting ? 1 : 0.85)
+        }
+        .frame(height: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
 private struct SubscriptionNodeRow: View, Equatable {
     let node: ProxyNode
     let isTesting: Bool
@@ -1284,50 +1141,24 @@ private struct SubscriptionNodeRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Text(node.protocolBadge)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(theme.accent)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2.5)
-                .frame(minWidth: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(theme.accent.opacity(0.09))
-                )
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.mutedForeground)
+                .frame(width: 52, alignment: .leading)
+                .lineLimit(1)
 
             Text(node.name)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13))
                 .foregroundStyle(theme.foreground)
                 .lineLimit(1)
                 .help(node.endpointSummary)
 
             Spacer(minLength: 8)
 
-            if isTesting {
-                ProgressView()
-                    .scaleEffect(0.55)
-                    .frame(width: 20, height: 20)
-            } else if let error {
-                Text("Failed")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(theme.destructive)
-                    .help(error.shortSummary)
-            } else if let ms = node.lastLatencyMs {
-                if ms < 0 {
-                    Text("Failed")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.destructive)
-                } else {
-                    let prefix = node.lastCountryCode.map { "\($0) · " } ?? ""
-                    Text("\(prefix)\(String(ms)) ms")
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(ms < 400 ? .green : .orange)
-                        .help(node.lastExitIP ?? "\(String(ms)) ms")
-                }
-            }
+            ProxyNodeMetricText(node: node, isTesting: isTesting, error: error)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 6) {
                 SettingsInlineIconButton(
                     systemName: "antenna.radiowaves.left.and.right",
                     helpText: "Test Node",
@@ -1344,65 +1175,184 @@ private struct SubscriptionNodeRow: View, Equatable {
                         Label(L10n.string("Save Copy to Custom Nodes"), systemImage: "square.and.arrow.down.on.square")
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.mutedForeground)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+                    SettingsOverflowMenuLabel()
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(L10n.string("More Actions"))
             }
-            .opacity(isHovered || isTesting ? 1 : 0.45)
+            .opacity(isHovered || isTesting ? 1 : 0.85)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(isHovered ? theme.foreground.opacity(0.025) : Color.clear)
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
 
-private struct ProxySectionSidebarItem: View {
-    let symbol: String
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
+private struct ProxyNodeMetricText: View {
+    let node: ProxyNode
+    let isTesting: Bool
+    let error: ProxyDiagnosticError?
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if isTesting {
+            ProgressView()
+                .scaleEffect(0.55)
+                .frame(width: 20, height: 20)
+        } else if let error {
+            Text("Failed")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.destructive)
+                .help(error.shortSummary)
+        } else if let ms = node.lastLatencyMs {
+            if ms < 0 {
+                Text("Failed")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.destructive)
+            } else {
+                let prefix = node.lastCountryCode.map { "\($0) · " } ?? ""
+                Text("\(prefix)\(String(ms)) ms")
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(ms < 400 ? .green : .orange)
+                    .help(node.lastExitIP ?? "\(String(ms)) ms")
+            }
+        }
+    }
+}
+
+private struct ProxyChainListRow: View {
+    let chain: SavedProxyProfile
+    let entryLabel: String
+    let isTesting: Bool
+    let result: ProxyConnectionTestResult?
+    let error: ProxyDiagnosticError?
+    let onTest: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
 
     @Environment(\.theme) private var theme
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chain.name)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                    .frame(width: 20, height: 20)
+                    .foregroundStyle(theme.foreground)
 
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(entryLabel)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.mutedForeground)
 
-                Spacer(minLength: 0)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(theme.mutedForeground.opacity(0.65))
+
+                    Text("\(chain.primaryNode.protocolBadge) · \(chain.primaryNode.name)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.foreground.opacity(0.8))
+                }
+                .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 32)
-            .background(
-                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.invertedSolidWindowBackgroundColor.opacity(0.10)
-                            : (isHovered ? theme.invertedSolidWindowBackgroundColor.opacity(0.05) : Color.clear)
-                    )
-            )
-            .contentShape(ConditionallyConcentricRectangle(cornerRadius: 8))
+
+            Spacer(minLength: 8)
+
+            if isTesting {
+                ProgressView()
+                    .scaleEffect(0.55)
+                    .frame(width: 20, height: 20)
+            } else if let result {
+                Text("\(result.countryCode ?? "OK") · \(result.latencyMs) ms")
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(result.latencyMs < 400 ? .green : .orange)
+                    .help(result.exitIP)
+            } else if let error {
+                Text("Failed")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.destructive)
+                    .help(error.shortSummary)
+            }
+
+            HStack(spacing: 6) {
+                SettingsInlineIconButton(
+                    systemName: "antenna.radiowaves.left.and.right",
+                    helpText: "Test Chain",
+                    isDisabled: isTesting,
+                    action: onTest
+                )
+
+                Menu {
+                    Button(action: onEdit) {
+                        Label(L10n.string("Edit Chain"), systemImage: "pencil")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive, action: onDelete) {
+                        Label(L10n.string("Delete Chain"), systemImage: "trash")
+                    }
+                } label: {
+                    SettingsOverflowMenuLabel()
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L10n.string("More Actions"))
+            }
+            .opacity(isHovered || isTesting ? 1 : 0.85)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+private struct BypassRuleRow: View {
+    let rule: String
+    let onRemove: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(rule)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+
+            Spacer()
+
+            SettingsInlineIconButton(
+                systemName: "xmark",
+                helpText: "Remove",
+                action: onRemove
+            )
+            .opacity(isHovered ? 1 : 0.85)
+        }
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
     }

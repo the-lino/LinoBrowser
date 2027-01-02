@@ -12,6 +12,7 @@ struct GeneralSettingsView: View {
     @ObservedObject private var defaultBrowserManager = DefaultBrowserManager.shared
     @ObservedObject private var navigationState = SettingsNavigationState.shared
     @State private var newAlwaysActiveDomain: String = ""
+    @State private var initialLanguage: AppLanguage = LocalizationManager.shared.language
 
     private func cleanLabel(_ key: String) -> String {
         L10n.string(key).trimmingCharacters(in: CharacterSet(charactersIn: ":："))
@@ -36,7 +37,9 @@ struct GeneralSettingsView: View {
             SettingsCard(header: "Language") {
                 SettingsRow(
                     title: cleanLabel("Display language:"),
-                    subtitle: L10n.string("Menu bar items update fully after restarting Lino."),
+                    subtitle: localizationManager.language != initialLanguage
+                        ? L10n.string("Menu bar items update fully after restarting Lino.")
+                        : nil,
                     isLocalized: false
                 ) {
                     Picker("", selection: $localizationManager.language) {
@@ -154,9 +157,12 @@ struct GeneralSettingsView: View {
                         }
 
                         if updateService.updateAvailable {
-                            Text("Update available!")
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.accent)
+                            Text(
+                                L10n.string("Update available!")
+                                    .trimmingCharacters(in: CharacterSet(charactersIn: "!！"))
+                            )
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.accent)
                         }
 
                         LinoButton(
@@ -193,10 +199,7 @@ struct GeneralSettingsView: View {
 
     private var importDataSection: some View {
         SettingsCard(header: "Import Data") {
-            SettingsRow(
-                title: "Import Browser Data",
-                subtitle: "Import bookmarks, history, Spaces, or saved passwords from other browsers."
-            ) {
+            SettingsRow(title: "Import Browser Data") {
                 LinoButton(
                     label: "Import...",
                     variant: .secondary,
@@ -248,12 +251,6 @@ struct GeneralSettingsView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(theme.mutedForeground)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(theme.mutedBackground.opacity(0.6))
-                    )
                 } else {
                     LinoButton(label: "Set as Default", variant: .secondary, size: .sm) {
                         DefaultBrowserManager.requestSetAsDefault()
@@ -279,7 +276,7 @@ struct GeneralSettingsView: View {
                         .font(.system(size: 12, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
                         .padding(.horizontal, 10)
-                        .frame(height: 24)
+                        .frame(height: 26)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(isSelected ? theme.background : .clear)
@@ -312,10 +309,7 @@ struct GeneralSettingsView: View {
     private var alwaysActiveSitesSection: some View {
         let canAdd = SettingsStore.normalizedKeepAliveHost(from: newAlwaysActiveDomain) != nil
 
-        return SettingsCard(
-            header: "Always active sites",
-            description: "Sites in this list will never be frozen or unloaded in the background."
-        ) {
+        return SettingsCard(header: "Always active sites") {
             HStack(spacing: 8) {
                 LinoInput(
                     text: $newAlwaysActiveDomain,
@@ -340,35 +334,14 @@ struct GeneralSettingsView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(settings.alwaysActiveDomains.enumerated()), id: \.element) { index, host in
                         if index > 0 {
-                            Rectangle()
-                                .fill(theme.border.opacity(0.4))
-                                .frame(height: 0.5)
-                                .padding(.leading, 40)
+                            SettingsListDivider(leadingInset: 28)
                         }
 
-                        HStack(spacing: 10) {
-                            SiteFaviconView(host: host, size: 18, cornerRadius: 5)
-                            Text(host)
-                                .font(.system(size: 13))
-                                .foregroundStyle(theme.foreground)
-                                .lineLimit(1)
-                            Spacer()
-                            SettingsInlineIconButton(
-                                systemName: "xmark",
-                                helpText: "Remove"
-                            ) {
-                                settings.removeAlwaysActiveDomain(host)
-                            }
+                        AlwaysActiveSiteRow(host: host) {
+                            settings.removeAlwaysActiveDomain(host)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(theme.mutedBackground.opacity(0.35))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -383,5 +356,39 @@ struct GeneralSettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? L10n.string("Unknown")
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? L10n.string("Unknown")
         return "\(version) (\(build))"
+    }
+}
+
+private struct AlwaysActiveSiteRow: View {
+    let host: String
+    let onRemove: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SiteFaviconView(host: host, size: 18, cornerRadius: 4)
+            Text(host)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+            Spacer()
+            SettingsInlineIconButton(
+                systemName: "xmark",
+                helpText: "Remove",
+                action: onRemove
+            )
+            .opacity(isHovered ? 1 : 0.85)
+        }
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

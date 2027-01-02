@@ -7,6 +7,7 @@ struct AppearanceSelector: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var appearanceManager: AppearanceManager
     @State private var isCustomColorPopoverPresented = false
+    @State private var hoveredAppearance: AppAppearance?
 
     // Matches the exact width of the 3 appearance cards (116 * 3 + 16 * 2 = 380).
     private static let blockWidth: CGFloat = 380
@@ -36,6 +37,7 @@ struct AppearanceSelector: View {
                 HStack(spacing: 16) {
                     ForEach(options) { opt in
                         let isSelected = selection == opt.appearance
+                        let isHovered = hoveredAppearance == opt.appearance
 
                         Button {
                             selection = opt.appearance
@@ -49,17 +51,24 @@ struct AppearanceSelector: View {
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .stroke(
-                                                isSelected ? theme.accent : theme.foreground.opacity(0.12),
+                                                isSelected
+                                                    ? theme.accent
+                                                    : (isHovered ? theme.foreground.opacity(0.24) : surfaceHairline),
                                                 lineWidth: isSelected ? 2 : 1
                                             )
                                     )
 
                                 Text(opt.title)
                                     .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
+                                    .foregroundStyle(isSelected || isHovered ? theme.foreground : theme.mutedForeground)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(SettingsTactileButtonStyle())
+                        .onHover { hovering in
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                hoveredAppearance = hovering ? opt.appearance : (hoveredAppearance == opt.appearance ? nil : hoveredAppearance)
+                            }
+                        }
                     }
                 }
                 .frame(width: Self.blockWidth, alignment: .leading)
@@ -184,14 +193,6 @@ struct AppearanceSelector: View {
     }
 }
 
-private struct TactilePressButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
 private struct DiagonalSwatchDisc: View {
     let topLeft: Color
     let bottomRight: Color
@@ -288,7 +289,7 @@ private struct ThemeSwatchButton: View {
             )
             .contentShape(Circle())
         }
-        .buttonStyle(TactilePressButtonStyle())
+        .buttonStyle(SettingsTactileButtonStyle())
         .accessibilityLabel(accessibilityLabel)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
@@ -360,7 +361,7 @@ private struct CustomThemeColorPopover: View {
                                 .stroke(hairline, lineWidth: 0.5)
                         )
                 }
-                .buttonStyle(TactilePressButtonStyle())
+                .buttonStyle(SettingsTactileButtonStyle())
                 .help(L10n.string("Pick color from screen"))
                 .onHover { isEyedropperHovered = $0 }
             }

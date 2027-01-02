@@ -106,48 +106,51 @@ struct SpaceProxyPickerRow: View {
                 if canEditSelectedNode {
                     SettingsInlineIconButton(
                         systemName: "pencil",
-                        helpText: "Edit Proxy Node"
+                        helpText: "Edit Proxy Node",
+                        size: 28
                     ) {
                         openEditorForSelectedNode()
                     }
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(theme.mutedBackground.opacity(0.45))
-                    )
                     .fixedSize()
                     .layoutPriority(1)
+                }
+
+                if let result = connectionResult, !isTestingConnection {
+                    let prefix = result.countryCode.map { "\($0) · " } ?? ""
+                    Text("\(prefix)\(result.latencyMs) ms")
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(result.latencyMs < 400 ? .green : .orange)
+                        .help(connectionHelpText)
+                        .fixedSize()
+                        .layoutPriority(1)
                 }
 
                 if isTestingConnection {
                     ProgressView()
                         .scaleEffect(0.55)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 28, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(theme.mutedBackground.opacity(0.45))
+                            ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(theme.mutedBackground.opacity(0.8))
                         )
+                        .clipShape(ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous))
                         .fixedSize()
                         .layoutPriority(1)
                 } else {
                     SettingsInlineIconButton(
                         systemName: "antenna.radiowaves.left.and.right",
                         helpText: connectionHelpText,
-                        tint: connectionButtonTint
+                        tint: connectionButtonTint,
+                        size: 28
                     ) {
                         runConnectionTest()
                     }
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(theme.mutedBackground.opacity(0.45))
-                    )
                     .fixedSize()
                     .layoutPriority(1)
                 }
 
                 if showsManageButton {
-                    LinoButton(label: "Manage...", variant: .secondary, size: .sm, height: 26) {
+                    LinoButton(label: "Manage...", variant: .secondary, size: .sm, height: 28) {
                         openProxiesSettings()
                     }
                     .fixedSize()

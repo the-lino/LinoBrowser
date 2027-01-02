@@ -33,10 +33,11 @@ struct SpacesSettingsView: View {
         HStack(spacing: 0) {
             // Left spaces switcher
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(containers) { container in
-                        SpacePickerSidebarItem(
-                            container: container,
+                        SettingsSubRailItem(
+                            emoji: container.emoji,
+                            title: container.name,
                             isSelected: selectedContainer?.id == container.id
                         ) {
                             withAnimation(.easeOut(duration: 0.14)) {
@@ -47,7 +48,7 @@ struct SpacesSettingsView: View {
                 }
                 .padding(12)
             }
-            .frame(width: 174)
+            .frame(width: 176)
 
             Rectangle()
                 .fill(theme.foreground.opacity(0.07))
@@ -55,7 +56,7 @@ struct SpacesSettingsView: View {
 
             // Right details
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 24) {
                     if let container = selectedContainer {
                         SettingsCard(header: "Defaults") {
                             SettingsRow(title: "Search Engine") {
@@ -126,7 +127,6 @@ struct SpacesSettingsView: View {
 
                         SettingsCard(
                             header: "Clear Data",
-                            description: "Clear browsing data for this Space, or use shortcuts from Navigation → Clear Data.",
                             showDivider: false
                         ) {
                             HStack(spacing: 10) {
@@ -208,8 +208,9 @@ struct SpacesSettingsView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
+                .frame(maxWidth: 700, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -233,20 +234,13 @@ struct SpacesSettingsView: View {
             }
         )
 
-        SettingsCard(
-            header: "Network Proxy",
-            description: "Assign an independent proxy node or direct route for this Space without needing fingerprint isolation."
-        ) {
+        SettingsCard(header: "Network Proxy") {
             SpaceProxyPickerRow(settings: envBinding, showsManageButton: true)
         }
 
         SettingsCard(header: "Isolated Environment") {
             SettingsToggleRow(
                 title: L10n.string("Enable isolated hardware & fingerprint"),
-                subtitle: L10n.format(
-                    "Isolate hardware profile, timezone, language, and fonts so websites see %@ as a separate Mac.",
-                    container.name
-                ),
                 isLocalized: false,
                 isOn: Binding(
                     get: { envBinding.wrappedValue.isIsolationEnabled },
@@ -277,7 +271,6 @@ struct SpacesSettingsView: View {
         SettingsCard(header: "Privacy") {
             SettingsToggleRow(
                 title: "Block fingerprinting",
-                subtitle: "Reduces browser and device fingerprint surface for this space. This does not block cookies or other storage by itself.",
                 isOn: privacyBinding(for: container, keyPath: \.blockFingerprinting)
             )
 
@@ -294,7 +287,6 @@ struct SpacesSettingsView: View {
 
             SettingsToggleRow(
                 title: "Use bookmarks in Private windows",
-                subtitle: "Shows this space's favorites and pinned tabs in Private windows. Browsing history, cookies, and cache remain temporary and are not saved.",
                 isOn: Binding(
                     get: { settings.showInPrivateMode(for: container.id) },
                     set: { settings.setShowInPrivateMode($0, for: container.id) }
@@ -311,32 +303,27 @@ struct SpacesSettingsView: View {
         SettingsCard(header: "Ad Blocking") {
             SettingsToggleRow(
                 title: "Enable Ad Blocking",
-                subtitle: "Pure native WebKit content blocker with zero page JS overhead.",
                 isOn: privacyBinding(for: container, keyPath: \.adBlock.enabled)
             )
 
             if privacy.adBlock.enabled {
                 SettingsToggleRow(
                     title: "Block trackers & analytics",
-                    subtitle: "AdGuard Tracking Protection and EasyPrivacy.",
                     isOn: privacyBinding(for: container, keyPath: \.blockThirdPartyTrackers)
                 )
 
                 SettingsToggleRow(
                     title: "Chinese regional filters",
-                    subtitle: "AdGuard Chinese and EasyList China.",
                     isOn: privacyBinding(for: container, keyPath: \.adBlock.blockRegional)
                 )
 
                 SettingsToggleRow(
                     title: "Block annoyances & cookie popups",
-                    subtitle: "Hides cookie consent banners, overlays, and social widgets.",
                     isOn: privacyBinding(for: container, keyPath: \.adBlock.blockAnnoyances)
                 )
 
                 SettingsToggleRow(
                     title: "Advanced element blocking (JS)",
-                    subtitle: "Optional scriptlets and extended CSS. Off by default for smoother scrolling.",
                     isOn: privacyBinding(for: container, keyPath: \.adBlock.advancedBlocking)
                 )
 
@@ -380,56 +367,43 @@ struct SpacesSettingsView: View {
 
     @ViewBuilder
     private func allowedDomainsSection(for container: TabContainer, allowedDomains: [String]) -> some View {
+        let canAdd = SpaceAdBlockSettings.normalizeDomain(newAllowedDomainInput) != nil
+
         VStack(alignment: .leading, spacing: 8) {
             Text("Allowed Sites (Paused in this Space)")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(theme.foreground)
 
             HStack(spacing: 8) {
-                TextField("example.com", text: $newAllowedDomainInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5))
-                    .onSubmit {
-                        addAllowedDomain(for: container)
-                    }
+                LinoInput(
+                    text: $newAllowedDomainInput,
+                    placeholder: "example.com",
+                    size: .sm,
+                    leadingIcon: "globe",
+                    height: 30,
+                    onSubmit: { addAllowedDomain(for: container) }
+                )
 
                 LinoButton(
                     label: "Add",
-                    variant: .secondary,
+                    variant: canAdd ? .default : .secondary,
                     size: .sm,
-                    isDisabled: SpaceAdBlockSettings.normalizeDomain(newAllowedDomainInput) == nil
+                    isDisabled: !canAdd,
+                    height: 30
                 ) {
                     addAllowedDomain(for: container)
                 }
             }
 
-            if allowedDomains.isEmpty {
-                Text("No sites paused in this Space.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.mutedForeground)
-            } else {
-                VStack(spacing: 4) {
-                    ForEach(allowedDomains, id: \.self) { domain in
-                        HStack {
-                            Text(domain)
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.foreground)
-                            Spacer()
-                            Button {
-                                settings.setAdBlockDomainAllowed(false, host: domain, for: container.id, reloadTabs: false)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.mutedForeground)
-                            }
-                            .buttonStyle(.plain)
+            if !allowedDomains.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(allowedDomains.enumerated()), id: \.element) { index, domain in
+                        if index > 0 {
+                            SettingsListDivider(leadingInset: 28)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(theme.foreground.opacity(0.05))
-                        )
+                        SpaceAllowedDomainRow(domain: domain) {
+                            settings.setAdBlockDomainAllowed(false, host: domain, for: container.id, reloadTabs: false)
+                        }
                     }
                 }
             }
@@ -461,42 +435,35 @@ struct SpacesSettingsView: View {
     }
 }
 
-private struct SpacePickerSidebarItem: View {
-    let container: TabContainer
-    let isSelected: Bool
-    let action: () -> Void
+private struct SpaceAllowedDomainRow: View {
+    let domain: String
+    let onRemove: () -> Void
 
     @Environment(\.theme) private var theme
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(container.emoji)
-                    .font(.system(size: 14))
-                    .frame(width: 20, height: 20)
-
-                Text(container.name)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 32)
-            .background(
-                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.invertedSolidWindowBackgroundColor.opacity(0.10)
-                            : (isHovered ? theme.invertedSolidWindowBackgroundColor.opacity(0.05) : Color.clear)
-                    )
+        HStack(spacing: 10) {
+            SiteFaviconView(host: domain, size: 18, cornerRadius: 4)
+            Text(domain)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.foreground)
+                .lineLimit(1)
+            Spacer()
+            SettingsInlineIconButton(
+                systemName: "xmark",
+                helpText: "Remove",
+                action: onRemove
             )
-            .contentShape(ConditionallyConcentricRectangle(cornerRadius: 8))
+            .opacity(isHovered ? 1 : 0.85)
         }
-        .buttonStyle(.plain)
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
     }

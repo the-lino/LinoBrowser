@@ -32,12 +32,11 @@ struct ExtensionsHubSettingsView: View {
         HStack(spacing: 0) {
             // Left rail matching SpacesSettingsView
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(containers) { container in
                         let isSelected = selectedSubtab == .extensions && activeSpace?.id == container.id
-                        ExtensionsRailItem(
+                        SettingsSubRailItem(
                             emoji: container.emoji,
-                            systemImage: nil,
                             title: container.name,
                             isSelected: isSelected
                         ) {
@@ -48,14 +47,11 @@ struct ExtensionsHubSettingsView: View {
                         }
                     }
 
-                    Rectangle()
-                        .fill(theme.foreground.opacity(0.07))
-                        .frame(height: 1)
+                    SettingsHairline()
                         .padding(.vertical, 6)
                         .padding(.horizontal, 6)
 
-                    ExtensionsRailItem(
-                        emoji: nil,
+                    SettingsSubRailItem(
                         systemImage: "doc.text",
                         title: L10n.string("Userscripts"),
                         isSelected: selectedSubtab == .userscripts
@@ -67,7 +63,7 @@ struct ExtensionsHubSettingsView: View {
                 }
                 .padding(12)
             }
-            .frame(width: 174)
+            .frame(width: 176)
 
             Rectangle()
                 .fill(theme.foreground.opacity(0.07))
@@ -90,56 +86,6 @@ struct ExtensionsHubSettingsView: View {
                 selectedSpaceID = containers.first?.id
             }
         }
-    }
-}
-
-private struct ExtensionsRailItem: View {
-    let emoji: String?
-    let systemImage: String?
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let emoji {
-                    Text(emoji)
-                        .font(.system(size: 14))
-                        .frame(width: 20, height: 20)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                        .frame(width: 20, height: 20)
-                }
-
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 32)
-            .background(
-                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.invertedSolidWindowBackgroundColor.opacity(0.10)
-                            : (isHovered ? theme.invertedSolidWindowBackgroundColor.opacity(0.05) : Color.clear)
-                    )
-            )
-            .contentShape(ConditionallyConcentricRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
 
@@ -183,7 +129,7 @@ private struct WebExtensionsSpaceDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 if !isSupportedOS {
                     SettingsCard(
                         header: "macOS 15.4 Required",
@@ -199,7 +145,7 @@ private struct WebExtensionsSpaceDetailView: View {
                     SettingsCard(showDivider: false) {
                         HStack(alignment: .center, spacing: 12) {
                             Text(L10n.string("Installed Extensions"))
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(theme.foreground)
 
                             Spacer()
@@ -218,52 +164,25 @@ private struct WebExtensionsSpaceDetailView: View {
                         .frame(height: 30)
 
                         if spaceExtensions.isEmpty {
-                            VStack(spacing: 12) {
+                            VStack(spacing: 10) {
                                 Image(systemName: "puzzlepiece.extension")
-                                    .font(.system(size: 26, weight: .regular))
-                                    .foregroundStyle(theme.foreground.opacity(0.32))
+                                    .font(.system(size: 24, weight: .regular))
+                                    .foregroundStyle(theme.foreground.opacity(0.28))
 
-                                VStack(spacing: 4) {
-                                    Text(L10n.string("No extensions installed yet."))
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(theme.foreground)
-                                    Text(L10n.string("Add extensions from a store link, installed browser, or local file."))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(theme.mutedForeground)
-                                        .multilineTextAlignment(.center)
-                                }
-
-                                LinoButton(
-                                    label: "Add Extension",
-                                    variant: .secondary,
-                                    size: .sm,
-                                    isDisabled: !isSupportedOS,
-                                    leadingIcon: "plus",
-                                    height: 30
-                                ) {
-                                    presentAddExtensionDialog(for: container)
-                                }
-                                .padding(.top, 2)
+                                Text(L10n.string("No extensions installed yet."))
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.mutedForeground)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
+                            .frame(maxWidth: .infinity, minHeight: 200, alignment: .center)
                         } else {
                             VStack(spacing: 0) {
                                 ForEach(Array(spaceExtensions.enumerated()), id: \.element.id) { index, ext in
                                     if index > 0 {
-                                        Rectangle()
-                                            .fill(theme.border.opacity(0.4))
-                                            .frame(height: 0.5)
-                                            .padding(.leading, 56)
+                                        SettingsListDivider(leadingInset: 42)
                                     }
                                     extensionRow(for: ext)
                                 }
                             }
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(theme.mutedBackground.opacity(0.35))
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .padding(.top, 4)
                         }
                     }
                 } else {
@@ -274,8 +193,9 @@ private struct WebExtensionsSpaceDetailView: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .frame(maxWidth: 700, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .onChange(of: container?.id) { _, _ in
@@ -418,8 +338,8 @@ private struct WebExtensionsSpaceDetailView: View {
 
             if ext.isEnabled, expandedShortcutsExtID == ext.id, #available(macOS 15.4, *) {
                 shortcutsEditorPanel(for: ext)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
+                    .padding(.leading, 42)
+                    .padding(.bottom, 10)
             }
         }
     }
@@ -492,9 +412,13 @@ private struct WebExtensionsSpaceDetailView: View {
                 }
             }
         }
-        .padding(10)
-        .background(theme.background.opacity(0.65))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.leading, 12)
+        .padding(.vertical, 4)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(theme.foreground.opacity(0.10))
+                .frame(width: 1.5)
+        }
     }
 
     @available(macOS 15.4, *)
@@ -1040,7 +964,7 @@ private struct ExtensionListRowView: View {
                 ) {
                     isMenuPresented.toggle()
                 }
-                .opacity(isRowHovered || isMenuPresented ? 1 : 0.55)
+                .opacity(isRowHovered || isMenuPresented ? 1 : 0.85)
                 .popover(isPresented: $isMenuPresented, arrowEdge: .bottom) {
                     ExtensionRowActionsPopover(
                         isEnabled: ext.isEnabled,
@@ -1082,11 +1006,15 @@ private struct ExtensionListRowView: View {
                 .tint(theme.accent)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(isRowHovered ? theme.foreground.opacity(0.03) : Color.clear)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isRowHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
         .contentShape(Rectangle())
         .onHover { isRowHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isRowHovered)
     }
 
     @ViewBuilder
@@ -1109,12 +1037,12 @@ private struct ExtensionListRowView: View {
                 )
         } else {
             Image(systemName: "puzzlepiece.extension")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(theme.accent)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(theme.mutedForeground)
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(theme.accent.opacity(theme.colorScheme == .dark ? 0.18 : 0.12))
+                        .fill(theme.foreground.opacity(0.05))
                 )
         }
     }

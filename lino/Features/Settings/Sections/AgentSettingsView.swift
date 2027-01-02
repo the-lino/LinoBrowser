@@ -27,15 +27,11 @@ struct AgentSettingsView: View {
         SettingsCard(header: "AI Agent") {
             SettingsToggleRow(
                 title: "Allow AI Agents to control Lino",
-                subtitle: "Lets local AI agents interact with pages in an isolated Space.",
                 isOn: $settings.agentInterfaceEnabled
             )
 
             if settings.agentInterfaceEnabled {
-                SettingsRow(
-                    title: "Agent Workspace",
-                    subtitle: "Choose which Space AI agents connect to by default."
-                ) {
+                SettingsRow(title: "Agent Workspace") {
                     Picker("", selection: $settings.agentDefaultSpaceMode) {
                         Text("Ask Every Time (Recommended)").tag(AgentDefaultSpaceMode.ask)
                         Text("Follow Active Space").tag(AgentDefaultSpaceMode.active)
@@ -54,14 +50,10 @@ struct AgentSettingsView: View {
 
                 SettingsToggleRow(
                     title: "Show edge glow",
-                    subtitle: "Show a subtle glow around pages while an AI agent is active.",
                     isOn: $settings.agentEdgeGlowEnabled
                 )
 
-                SettingsRow(
-                    title: "Connect AI Assistant",
-                    subtitle: "Copy one message and send it to your AI assistant (such as Claude or Cursor) to connect automatically."
-                ) {
+                SettingsRow(title: "Connect AI Assistant") {
                     LinoButton(
                         label: copiedPrompt ? "Copied" : "Copy Setup Message",
                         variant: .secondary,
@@ -80,7 +72,6 @@ struct AgentSettingsView: View {
                     if tracker.activeSessions.count >= 2 {
                         SettingsRow(
                             title: "\(tracker.activeSessions.count) active AI sessions",
-                            subtitle: "Running in parallel with isolated tab leases.",
                             isLocalized: false
                         ) {
                             LinoButton(label: "Disconnect All", variant: .secondary, size: .sm) {

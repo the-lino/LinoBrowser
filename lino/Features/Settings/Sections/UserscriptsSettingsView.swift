@@ -69,10 +69,7 @@ struct UserscriptsSettingsView: View {
     // MARK: - Import Card
 
     private var importCard: some View {
-        SettingsCard(
-            header: "Install Userscript",
-            description: "Import a local .user.js file or fetch one from an http/https URL."
-        ) {
+        SettingsCard(header: "Install Userscript") {
             HStack(spacing: 8) {
                 LinoButton(
                     label: "Import File...",
@@ -132,40 +129,21 @@ struct UserscriptsSettingsView: View {
             showDivider: false
         ) {
             if store.scripts.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "puzzlepiece.extension")
-                        .font(.system(size: 26, weight: .regular))
-                        .foregroundStyle(theme.foreground.opacity(0.32))
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 24, weight: .regular))
+                        .foregroundStyle(theme.foreground.opacity(0.28))
 
-                    VStack(spacing: 4) {
-                        Text(L10n.string("No userscripts installed yet."))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(theme.foreground)
-                        Text(L10n.string("Import a .user.js file or URL above to get started."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.mutedForeground)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    LinoButton(
-                        label: "Import File...",
-                        variant: .secondary,
-                        size: .sm,
-                        leadingIcon: "folder",
-                        height: 30,
-                        action: pickLocalUserscriptFile
-                    )
-                    .padding(.top, 2)
+                    Text(L10n.string("No userscripts installed yet."))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.mutedForeground)
                 }
                 .frame(maxWidth: .infinity, minHeight: 168, alignment: .center)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(store.scripts.enumerated()), id: \.element.id) { index, record in
                         if index > 0 {
-                            Rectangle()
-                                .fill(theme.border.opacity(0.4))
-                                .frame(height: 0.5)
-                                .padding(.leading, 14)
+                            SettingsListDivider()
                         }
                         UserscriptRowView(
                             record: record,
@@ -174,11 +152,6 @@ struct UserscriptsSettingsView: View {
                         )
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(theme.mutedBackground.opacity(0.35))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -268,7 +241,7 @@ private struct UserscriptRowView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 6) {
                 SettingsInlineIconButton(
                     systemName: "doc.text",
                     helpText: "View Source",
@@ -280,14 +253,18 @@ private struct UserscriptRowView: View {
                     action: onDelete
                 )
             }
-            .opacity(isHovered ? 1 : 0.5)
+            .opacity(isHovered ? 1 : 0.85)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(isHovered ? theme.foreground.opacity(0.03) : Color.clear)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
         .contentShape(Rectangle())
         .help(record.metadata.matchDomainsSummary)
         .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
 
@@ -301,16 +278,17 @@ private struct UserscriptDeleteIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "trash")
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(isHovered ? theme.destructive : theme.mutedForeground)
-                .frame(width: 24, height: 24)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHovered ? theme.destructive : theme.foreground.opacity(0.82))
+                .frame(width: 26, height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? theme.destructive.opacity(0.1) : .clear)
+                    ConditionallyConcentricRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isHovered ? theme.destructive.opacity(0.14) : theme.mutedBackground.opacity(0.8))
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(ConditionallyConcentricRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(ConditionallyConcentricRectangle(cornerRadius: 7, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsTactileButtonStyle())
         .help(LocalizedStringKey(helpText))
         .onHover { isHovered = $0 }
         .animation(.easeInOut(duration: 0.12), value: isHovered)

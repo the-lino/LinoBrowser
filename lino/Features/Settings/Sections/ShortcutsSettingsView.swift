@@ -85,6 +85,8 @@ struct ShortcutRowView: View {
     let handler: Action.Handler
 
     @Environment(\.theme) private var theme
+    @State private var isHovered = false
+    @State private var isKeycapHovered = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -106,44 +108,35 @@ struct ShortcutRowView: View {
             Button(action: { handler(.editTapped) }) {
                 Text(item.display)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(isEditing ? theme.accent : theme.mutedForeground)
+                    .foregroundStyle(isEditing ? theme.accent : (isKeycapHovered ? theme.foreground : theme.mutedForeground))
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .frame(height: 24)
                     .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isEditing ? theme.accent.opacity(0.1) : theme.foreground.opacity(0.04))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .stroke(
-                                            isEditing ? theme.accent : theme.foreground.opacity(0.12),
-                                            lineWidth: isEditing ? 1.5 : 0.75
-                                        )
-                                )
-
-                            if isEditing {
-                                PulsingBorderView()
-                            }
-                        }
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isEditing ? theme.accent.opacity(0.10) : theme.foreground.opacity(isKeycapHovered ? 0.06 : 0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(
+                                isEditing
+                                    ? theme.accent
+                                    : theme.foreground.opacity(isKeycapHovered ? 0.22 : 0.11),
+                                lineWidth: isEditing ? 1.5 : 0.75
+                            )
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SettingsTactileButtonStyle())
+            .onHover { isKeycapHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isKeycapHovered)
         }
-        .frame(minHeight: 26)
-    }
-}
-
-struct PulsingBorderView: View {
-    @State private var isPulsing = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .stroke(Color.accentColor.opacity(0.4), lineWidth: 1.5)
-            .scaleEffect(isPulsing ? 1.6 : 1.0)
-            .opacity(isPulsing ? 0.0 : 0.8)
-            .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false), value: isPulsing)
-            .onAppear {
-                isPulsing = true
-            }
+        .frame(minHeight: 32)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? theme.foreground.opacity(0.035) : .clear)
+                .padding(.horizontal, -8)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
