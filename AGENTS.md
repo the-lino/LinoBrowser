@@ -45,7 +45,11 @@ Lino Browser is a native macOS Swift + WebKit fingerprint browser. Follow this s
   - Privacy / anti-fingerprinting edits must verify **both** fingerprint detection suites (**CreepJS** WebGL/Canvas 2d/Audio/Timezone/Intl green, **PixelScan** Browser/Location/Fingerprint/Bot green, **BrowserScan** 100%) **and** real Cloudflare Turnstile pass-through, with zero Speedometer 3.1 regression (`~35–36` on M1 8 GB, within ~1–2% of stock Safari).
   - Overlay / hit-test edits must verify native trackpad link clicks and Finder-to-page file drag-and-drop (including after fullscreen toggle).
 - **Live-app & user-data safety:** Never kill or restart the user's active `Lino.app` without consent, and always back up `~/Library/Application Support/Lino/LinoData.sqlite*` before destructive or clean-profile tests.
-- **Copy & visuals:** Write user-facing copy (README, release notes) in plain, restrained human language without AI-slop templates. Redact private screenshot areas with solid black bars (never blur/mosaic).
+- **Copy & visuals:** Write all user-facing copy (UI labels, Settings subtitles, README, release notes) in plain, restrained human language:
+  - **Use domain shorthand, don't unpack encyclopedia entries:** Say the familiar term directly (e.g. "指纹浏览器") instead of expanding it into a manual-style feature list.
+  - **Don't over-prove; leave whitespace:** Say only what the user needs right here. Never cram implementation details or every selling point into one sentence.
+  - **Ban AI summary templates:** Avoid `"Concept — explanation (Term A, Term B, Term C, Term D)"`, parenthetical lists of 3+ proper nouns, and redundant subtitles that repeat the rows below.
+  - Redact private screenshot areas with solid black bars (never blur/mosaic).
 
 ---
 

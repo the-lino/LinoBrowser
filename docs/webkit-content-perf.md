@@ -33,8 +33,9 @@ WebKit defaults this **on** to pace rAF/updates near 60 Hz. Turning it off degra
 
 ### 4. Autofill & Passkey Loaders Stay Lightweight
 
-- **Autofill (`duckduckgo-autofill@19.4.0`)**: eager-boot only on `input[type=password]` (guarded by O(1) `getElementsByTagName('input').length > 0`), skip `composedPath()` without `shadowRoot`, skip non-`INPUT`/`search` targets and `getComputedStyle` on `pointerdown`, memoize rejected non-login inputs in a `WeakSet`, skip challenge hosts (`challenges.cloudflare.com`, `hcaptcha.com`, etc.), scroll-gate `MutationObserver` callbacks, and cap `getParentForm` traversal.
-- **Passkey (`PasskeyScriptBuilder`, `LinoPasskeyAuthenticator`)**: gate on `window.isSecureContext`, reuse process-wide `WKUserScript` singletons, cache Touch ID availability off-main-thread (60 s TTL), and never patch `Function.prototype.toString` on non-isolated Spaces.
+- **Autofill (`duckduckgo-autofill@19.4.0`)**: eager-boot only on `input[type=password]` (guarded by O(1) `getElementsByTagName('input').length > 0`), skip `composedPath()` without `shadowRoot`, skip non-`INPUT`/`search` targets and `getComputedStyle` on `pointerdown`, memoize rejected non-login inputs in a `WeakSet`, skip challenge hosts (`challenges.cloudflare.com`, `hcaptcha.com`, etc.), scroll-gate `MutationObserver` callbacks, and cap `getParentForm` traversal. Switching `passwordManagerProvider` to `.externalExtension` skips injecting the autofill sentinel altogether.
+- **Passkey (`PasskeyScriptBuilder`, `LinoPasskeyAuthenticator`)**: gate on `window.isSecureContext`, reuse process-wide `WKUserScript` singletons, cache Touch ID availability off-main-thread (60 s TTL), and never patch `Function.prototype.toString` on non-isolated Spaces. Switching to `.externalExtension` yields Passkey interception by default (`effectivePasskeyInterceptionEnabled`) unless the user explicitly enables the built-in passkey override.
+- **External extensions (`WebExtensionManager`)**: keep `WKWebExtensionController` detached on Spaces with zero enabled page-interacting extensions (zero Speedometer impact), and offer one-click open-tab rebuild (`reattachWebExtensions`) preserving `interactionState` when a Space enables its first extension.
 
 ### 5. Native WebKit Isolation & Stealth DDG Fingerprint Bundle
 
