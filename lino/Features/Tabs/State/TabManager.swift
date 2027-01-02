@@ -1747,6 +1747,10 @@ class TabManager: ObservableObject {
     func shutdown() {
         cleanupTimer?.invalidate()
         cleanupTimer = nil
+        deferredCleanupWorkItem?.cancel()
+        deferredCleanupWorkItem = nil
+        deferredWarningPressureWorkItem?.cancel()
+        deferredWarningPressureWorkItem = nil
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         if let containersChangedObserver {
@@ -2163,7 +2167,28 @@ class TabManager: ObservableObject {
         return demotedCount
     }
 
+    private var deferredCleanupWorkItem: DispatchWorkItem?
+    private var deferredWarningPressureWorkItem: DispatchWorkItem?
+    private var consecutiveCleanupScrollDeferrals = 0
+
+    /// True while any currently visible tab is in an active scroll gesture or momentum tail.
+    private var isAnyVisibleTabScrolling: Bool {
+        visibleTabs.contains { $0.browserPage?.isActivelyScrolling == true }
+    }
+
     private func runPeriodicCleanup() {
+        deferredCleanupWorkItem?.cancel()
+        deferredCleanupWorkItem = nil
+        if isAnyVisibleTabScrolling && consecutiveCleanupScrollDeferrals < 2 {
+            consecutiveCleanupScrollDeferrals += 1
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.runPeriodicCleanup()
+            }
+            deferredCleanupWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: workItem)
+            return
+        }
+        consecutiveCleanupScrollDeferrals = 0
         let signpost = PerformanceSignposts.signposter.beginInterval("PeriodicCleanup")
         defer { PerformanceSignposts.signposter.endInterval("PeriodicCleanup", signpost) }
         let allContainers = cachedContainers ?? fetchContainers()
@@ -2747,9 +2772,23 @@ class TabManager: ObservableObject {
             let event = source.data
             let allContainers = self.fetchContainers()
             if event.contains(.critical) {
+                self.deferredWarningPressureWorkItem?.cancel()
+                self.deferredWarningPressureWorkItem = nil
                 self.handleMemoryPressure(level: .critical, containers: allContainers)
             } else if event.contains(.warning) {
-                self.handleMemoryPressure(level: .warning, containers: allContainers)
+                if self.isAnyVisibleTabScrolling {
+                    if self.deferredWarningPressureWorkItem == nil {
+                        let workItem = DispatchWorkItem { [weak self] in
+                            guard let self else { return }
+                            self.deferredWarningPressureWorkItem = nil
+                            self.handleMemoryPressure(level: .warning, containers: self.fetchContainers())
+                        }
+                        self.deferredWarningPressureWorkItem = workItem
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: workItem)
+                    }
+                } else {
+                    self.handleMemoryPressure(level: .warning, containers: allContainers)
+                }
             }
         }
         source.resume()
@@ -2758,6 +2797,8 @@ class TabManager: ObservableObject {
 
     deinit {
         cleanupTimer?.invalidate()
+        deferredCleanupWorkItem?.cancel()
+        deferredWarningPressureWorkItem?.cancel()
         postSwitchMaintenanceWorkItem?.cancel()
         memoryPressureSource?.cancel()
         if let containersChangedObserver {

@@ -87,7 +87,11 @@ private struct IsolatedSidebarContentView: View {
             }
         }
         .onReceive(services.tabManager.$orderedContainers) { nextContainers in
-            rawContainers = nextContainers
+            if rawContainers.count != nextContainers.count
+                || zip(rawContainers, nextContainers).contains(where: { $0.id != $1.id })
+            {
+                rawContainers = nextContainers
+            }
         }
         .onReceive(services.downloadManager.$isShowingDownloadsHistory.removeDuplicates()) { showing in
             if isShowingDownloads != showing {
