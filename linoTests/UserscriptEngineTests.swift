@@ -368,6 +368,7 @@ struct UserscriptEngineTests {
 
         // 1. Enabled by default in all Spaces -> matching URL injects 1 userscript.
         let profileA = BrowserEngineProfile(identifier: spaceA, isPrivate: false)
+        defer { WKWebsiteDataStore.remove(forIdentifier: spaceA) { _ in } }
         let pageA = BrowserPage(
             profile: profileA,
             configuration: config,
@@ -404,6 +405,7 @@ struct UserscriptEngineTests {
         // 4. Space B (explicitly disabled in Space B) -> 0 userscripts, Space A unaffected.
         store.setEnabled(false, scriptID: record.id, spaceID: spaceB)
         let profileB = BrowserEngineProfile(identifier: spaceB, isPrivate: false)
+        defer { WKWebsiteDataStore.remove(forIdentifier: spaceB) { _ in } }
         let pageB = BrowserPage(
             profile: profileB,
             configuration: config,

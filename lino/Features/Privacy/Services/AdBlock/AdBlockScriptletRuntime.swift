@@ -211,38 +211,6 @@ final class AdBlockScriptletRuntime {
         return !nonStandardTokens.contains(where: { lower.contains($0) })
     }
 
-    /// Rewrites pure visual `#$?# <selector> { remove: true; }` rules into native CSS hiding rules
-    /// so pages with no `:contains` / `:matches-css` rules skip loading `extended-css.min.js` completely.
-    static func promoteSimpleRemoveRule(_ rule: String) -> String? {
-        guard let openBrace = rule.firstIndex(of: "{"),
-              let closeBrace = rule.lastIndex(of: "}"),
-              openBrace < closeBrace
-        else {
-            return nil
-        }
-        let body = rule[rule.index(after: openBrace)..<closeBrace]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "")
-        guard body == "remove:true" || body == "remove:true;" else {
-            return nil
-        }
-        let selector = rule[..<openBrace].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !selector.isEmpty, isNativeCompatibleCSS(selector) else {
-            return nil
-        }
-        let nonVisualTags = ["style", "script", "link", "meta", "title", "base"]
-        for rawPart in selector.split(separator: ",") {
-            let part = rawPart.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if nonVisualTags.contains(where: { tag in
-                part == tag || part.hasPrefix("\(tag)[") || part.hasPrefix("\(tag)#") || part.hasPrefix("\(tag).")
-            }) {
-                return nil
-            }
-        }
-        return "\(selector) { display: none !important; }"
-    }
-
     func lookupScriptlet(named name: String) -> String? {
         ensureScriptletsLoaded().map[name]
     }

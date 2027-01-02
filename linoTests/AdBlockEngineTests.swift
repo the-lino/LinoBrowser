@@ -534,14 +534,7 @@ final class AdBlockEngineTests: XCTestCase {
         XCTAssertFalse(built.scripts[1].source.contains("__linoAbInteractUntil"))
     }
 
-    func testPromoteSimpleRemoveRulePromotesVisualSelectorsOnly() throws {
-        XCTAssertEqual(
-            AdBlockScriptletRuntime.promoteSimpleRemoveRule(".bili-feed-card:has(> .ad-tag) { remove: true; }"),
-            ".bili-feed-card:has(> .ad-tag) { display: none !important; }"
-        )
-        XCTAssertNil(AdBlockScriptletRuntime.promoteSimpleRemoveRule(#"style[id="anti-ad"] { remove: true; }"#))
-        XCTAssertNil(AdBlockScriptletRuntime.promoteSimpleRemoveRule("div:contains(Ad) { remove: true; }"))
-
+    func testExtendedCSSRemoveRulesStayOnMainFramePath() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lino-remove-promote-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

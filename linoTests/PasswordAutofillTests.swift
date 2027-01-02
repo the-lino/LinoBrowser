@@ -499,7 +499,12 @@ struct PasswordAutofillTests {
         tab.passwordCoordinator = coordinator
         let delegate = AutofillCaptureDelegate(coordinator: coordinator)
 
-        let profile = BrowserEngine.shared.makeProfile(identifier: UUID(), isPrivate: false)
+        let profileID = UUID()
+        let profile = BrowserEngine.shared.makeProfile(identifier: profileID, isPrivate: false)
+        defer {
+            BrowserEngine.shared.releaseProfile(identifier: profileID, isPrivate: false)
+            WKWebsiteDataStore.remove(forIdentifier: profileID) { _ in }
+        }
         let page = BrowserPage(
             profile: profile,
             configuration: BrowserPageConfiguration.linoDefault(
@@ -718,7 +723,12 @@ struct PasswordAutofillTests {
         tab.passwordCoordinator = coordinator
         let delegate = AutofillCaptureDelegate(coordinator: coordinator)
 
-        let profile = BrowserEngine.shared.makeProfile(identifier: UUID(), isPrivate: false)
+        let profileID = UUID()
+        let profile = BrowserEngine.shared.makeProfile(identifier: profileID, isPrivate: false)
+        defer {
+            BrowserEngine.shared.releaseProfile(identifier: profileID, isPrivate: false)
+            WKWebsiteDataStore.remove(forIdentifier: profileID) { _ in }
+        }
         let page = BrowserPage(
             profile: profile,
             configuration: BrowserPageConfiguration.linoDefault(
@@ -1027,7 +1037,12 @@ struct PasswordAutofillTests {
         tab.passwordCoordinator = coordinator
         let delegate = AutofillCaptureDelegate(coordinator: coordinator)
 
-        let profile = BrowserEngine.shared.makeProfile(identifier: UUID(), isPrivate: false)
+        let profileID = UUID()
+        let profile = BrowserEngine.shared.makeProfile(identifier: profileID, isPrivate: false)
+        defer {
+            BrowserEngine.shared.releaseProfile(identifier: profileID, isPrivate: false)
+            WKWebsiteDataStore.remove(forIdentifier: profileID) { _ in }
+        }
         let page = BrowserPage(
             profile: profile,
             configuration: BrowserPageConfiguration.linoDefault(
