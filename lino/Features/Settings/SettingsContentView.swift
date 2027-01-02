@@ -224,7 +224,7 @@ struct SettingsContentView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(selectedTab.title)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                     .frame(height: 24, alignment: .leading)
@@ -237,12 +237,10 @@ struct SettingsContentView: View {
                     .frame(height: 18, alignment: .leading)
             }
             .padding(.horizontal, 28)
-            .padding(.top, 24)
+            .padding(.top, 20)
             .padding(.bottom, 14)
 
-            Rectangle()
-                .fill(theme.foreground.opacity(0.08))
-                .frame(height: 1)
+            SettingsHairline()
         }
     }
 
@@ -283,7 +281,7 @@ private struct SettingsSidebarItem: View {
                     .frame(width: 16, height: 16)
 
                 Text(tab.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .lineLimit(1)
 
                 Spacer()
@@ -294,7 +292,7 @@ private struct SettingsSidebarItem: View {
                     : (isHovered ? theme.foreground : theme.mutedForeground)
             )
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .frame(height: 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
@@ -308,5 +306,6 @@ private struct SettingsSidebarItem: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

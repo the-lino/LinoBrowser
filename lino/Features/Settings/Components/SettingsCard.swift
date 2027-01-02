@@ -9,9 +9,9 @@ struct SettingsCard<Content: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             if header != nil || description != nil {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let header {
                         Text(verbatim: L10n.string(header))
                             .font(.system(size: 13, weight: .semibold))
@@ -25,18 +25,42 @@ struct SettingsCard<Content: View>: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 content()
             }
 
             if showDivider {
-                Rectangle()
-                    .fill(theme.foreground.opacity(0.08))
-                    .frame(height: 1)
-                    .padding(.top, 10)
+                SettingsHairline()
+                    .padding(.top, 12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsHairline: View {
+    var opacity: Double = 0.07
+    var thickness: CGFloat = 1
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Rectangle()
+            .fill(theme.foreground.opacity(opacity))
+            .frame(height: thickness)
+    }
+}
+
+struct SettingsListDivider: View {
+    var leadingInset: CGFloat = 0
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Rectangle()
+            .fill(theme.foreground.opacity(0.06))
+            .frame(height: 0.5)
+            .padding(.leading, leadingInset)
     }
 }
 
@@ -67,7 +91,7 @@ struct SettingsRow<Control: View>: View {
 
             control()
         }
-        .frame(minHeight: 24)
+        .frame(minHeight: 28)
     }
 }
 
@@ -92,11 +116,88 @@ struct SettingsToggleRow: View {
     }
 }
 
+struct SettingsTactileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct SettingsInlineIconButton: View {
     let systemName: String
     var helpText: String = ""
     var tint: Color?
+    var size: CGFloat = 26
     var isDisabled: Bool = false
+    let action: () -> Void
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    private var cornerRadius: CGFloat {
+        size >= 28 ? 8 : 7
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(
+                    tint ?? (isHovered ? theme.foreground : theme.foreground.opacity(0.82))
+                )
+                .frame(width: size, height: size)
+                .background(
+                    ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(
+                            isDisabled
+                                ? theme.disabledBackground
+                                : (isHovered ? theme.mutedBackground.opacity(0.5) : theme.mutedBackground.opacity(0.8))
+                        )
+                )
+                .clipShape(ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .contentShape(ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .opacity(isDisabled ? 0.5 : 1)
+        }
+        .buttonStyle(SettingsTactileButtonStyle())
+        .disabled(isDisabled)
+        .help(L10n.string(helpText))
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.12), value: isHovered)
+    }
+}
+
+struct SettingsOverflowMenuLabel: View {
+    var size: CGFloat = 26
+
+    @Environment(\.theme) private var theme
+    @State private var isHovered = false
+
+    private var cornerRadius: CGFloat {
+        size >= 28 ? 8 : 7
+    }
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isHovered ? theme.foreground : theme.foreground.opacity(0.82))
+            .frame(width: size, height: size)
+            .background(
+                ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(isHovered ? theme.mutedBackground.opacity(0.5) : theme.mutedBackground.opacity(0.8))
+            )
+            .clipShape(ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(ConditionallyConcentricRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onHover { isHovered = $0 }
+            .animation(.easeInOut(duration: 0.12), value: isHovered)
+    }
+}
+
+struct SettingsSubRailItem: View {
+    var emoji: String?
+    var systemImage: String?
+    let title: String
+    let isSelected: Bool
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -104,23 +205,40 @@ struct SettingsInlineIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(
-                    tint ?? (isHovered ? theme.foreground : theme.mutedForeground)
-                )
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? theme.mutedBackground.opacity(0.75) : .clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .opacity(isDisabled ? 0.4 : 1)
+            HStack(spacing: 8) {
+                if let emoji {
+                    Text(emoji)
+                        .font(.system(size: 14))
+                        .frame(width: 20, height: 20)
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
+                        .frame(width: 20, height: 20)
+                }
+
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? theme.foreground : theme.mutedForeground)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 32)
+            .background(
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? theme.invertedSolidWindowBackgroundColor.opacity(0.10)
+                            : (isHovered ? theme.invertedSolidWindowBackgroundColor.opacity(0.05) : Color.clear)
+                    )
+            )
+            .contentShape(ConditionallyConcentricRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .help(L10n.string(helpText))
         .onHover { isHovered = $0 }
-        .animation(.easeInOut(duration: 0.12), value: isHovered)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

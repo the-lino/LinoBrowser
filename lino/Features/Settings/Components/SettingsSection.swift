@@ -5,11 +5,11 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 content()
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 20)
+            .padding(.vertical, 24)
             .frame(maxWidth: 740, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
