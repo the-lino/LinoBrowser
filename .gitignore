@@ -24,11 +24,7 @@ Package.resolved
 .DS_Store
 .AppleDouble
 .LSOverride
-
-# Thumbnails
 ._*
-
-# Files that might appear in the root of a volume
 .DocumentRevisions-V100
 .fseventsd
 .Spotlight-V100
@@ -36,8 +32,6 @@ Package.resolved
 .Trashes
 .VolumeIcon.icns
 .com.apple.timemachine.donotpresent
-
-# Directories potentially created on remote AFP share
 .AppleDB
 .AppleDesktop
 Network Trash Folder
@@ -50,12 +44,10 @@ Temporary Items
 .zed/
 browser.wiki/
 
-# Build directory (allow directory but ignore contents)
+# Build artifacts & local releases
 build/*
 !build/
 !build/.gitkeep
-
-# Build artifacts and releases
 *.app
 *.dmg
 *.pkg
@@ -63,25 +55,20 @@ build/*
 *.tar.gz
 appcast.xml
 appcast.xml.bak
-dsa_priv.pem
-dsa_pub.pem
 exportOptions.plist
-Ora-Browser.dmg
-rw.*.Ora-Browser.dmg
 
-# Sparkle and signing (SECURITY: Never commit private keys!)
+# Sparkle & signing keys (SECURITY: never commit private keys)
 *_private.pem
 *_public.pem
-# *.pem
-dsa_priv.pem    # CRITICAL: Never commit this file!
-dsa_pub.pem     # Public key (safe to commit if needed)
+dsa_priv.pem
+dsa_pub.pem
 
-# Environment files (contains private keys!)
+# Environment files
 .env
 .env.local
 .env.*.local
 
-# Archives and temporary files
+# Archives & temporary logs
 *.xcarchive
 *.xctimeline
 *.trace
@@ -91,18 +78,8 @@ codesign*
 *.backup
 *.provisionprofile
 
-# Release artifacts (keep in build/ folder)
-# Uncomment these if you want to commit release artifacts:
-# !build/*.dmg
-# !build/appcast.xml
-# !build/dsa_pub.pem
-
-Vendor/CEF
-Vendor/Extensions
-
 # Rust build artifacts
 rust/*/target/
 
-# Local agent instructions/skills
-AGENTS.md
+# Local private agent skills (AGENTS.md itself is tracked as the repo convention)
 .agents/
