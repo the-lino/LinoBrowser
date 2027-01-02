@@ -173,6 +173,31 @@ fn remove_session(handle: u64) {
     }
 }
 
+struct SessionGuard(u64);
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        remove_session(self.0);
+    }
+}
+
+fn spawn_session<F>(future: F) -> u64
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let rt = runtime();
+    // Hold SESSIONS across spawn + insert so a fast-exiting task cannot
+    // run remove_session(handle) before its AbortHandle is registered.
+    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let task = rt.spawn(async move {
+        let _guard = SessionGuard(handle);
+        future.await;
+    });
+    map.insert(handle, task.abort_handle());
+    handle
+}
+
 fn decode_b64url(s: &str) -> Result<Vec<u8>, String> {
     B64URL
         .decode(s.trim().trim_end_matches('='))
@@ -375,8 +400,7 @@ pub unsafe extern "C" fn lino_cable_start_make_credential(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| user_name.clone());
 
-    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    let task = runtime().spawn(async move {
+    spawn_session(async move {
         let observer = FfiObserver { sink: sink.clone() };
         let req_kind = CableRequestKind::MakeCredential { discoverable };
 
@@ -422,13 +446,7 @@ pub unsafe extern "C" fn lino_cable_start_make_credential(
             }
             Err(e) => sink.emit(&map_error(e)),
         }
-        remove_session(handle);
-    });
-
-    if let Ok(mut map) = sessions().lock() {
-        map.insert(handle, task.abort_handle());
-    }
-    handle
+    })
 }
 
 #[no_mangle]
@@ -509,8 +527,7 @@ pub unsafe extern "C" fn lino_cable_start_get_assertion(
     );
     let rp_id = input.rp_id.trim().to_ascii_lowercase();
 
-    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    let task = runtime().spawn(async move {
+    spawn_session(async move {
         let observer = FfiObserver { sink: sink.clone() };
 
         let res = async {
@@ -542,13 +559,7 @@ pub unsafe extern "C" fn lino_cable_start_get_assertion(
             }
             Err(e) => sink.emit(&map_error(e)),
         }
-        remove_session(handle);
-    });
-
-    if let Ok(mut map) = sessions().lock() {
-        map.insert(handle, task.abort_handle());
-    }
-    handle
+    })
 }
 
 #[no_mangle]
@@ -718,5 +729,35 @@ mod tests {
         assert!(ios_info.supports_rk);
         assert!(ios_info.supports_uv);
         assert_eq!(ios_info.transports, vec!["internal", "hybrid"]);
+    }
+
+    #[test]
+    fn spawn_session_fast_exit_does_not_leak_abort_handles() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        use std::time::{Duration, Instant};
+
+        let count = 200usize;
+        let completed = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::with_capacity(count);
+
+        for _ in 0..count {
+            let done = completed.clone();
+            handles.push(spawn_session(async move {
+                done.fetch_add(1, AtomicOrdering::Release);
+            }));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while completed.load(AtomicOrdering::Acquire) < count
+            || handles
+                .iter()
+                .any(|h| sessions().lock().unwrap().contains_key(h))
+        {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for fast-exiting sessions to drain from SESSIONS map"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
