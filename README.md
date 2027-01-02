@@ -75,7 +75,7 @@ open Lino.xcodeproj
 - Developer ID signed & notarized build: `./scripts/build.sh` (requires `.env`; see `.env.example`)
 - AI Agent CLI/MCP setup: `"/Applications/Lino.app/Contents/Helpers/lino-agent" setup` ([docs](https://thelino.org/agent/))
 - Official website source lives on the standalone `website` branch (Astro 5 on Cloudflare Pages)
-- Engineering docs and invariants: [docs/README.md](docs/README.md)
+- Engineering docs, architecture, and repo conventions: [docs/README.md](docs/README.md), [docs/architecture.md](docs/architecture.md), [AGENTS.md](AGENTS.md)
 
 ## License
 

@@ -75,7 +75,7 @@ open Lino.xcodeproj
 - Developer ID 签名与公证打包：`./scripts/build.sh`（需配置 `.env`，参见 `.env.example`）
 - AI Agent CLI/MCP 初始化：`"/Applications/Lino.app/Contents/Helpers/lino-agent" setup`（[文档](https://thelino.org/zh/agent/)）
 - 官网源码独立维护在 `website` 分支（Astro 5 静态站，由 Cloudflare Pages 构建部署）
-- 工程文档与不变量索引：[docs/README.md](docs/README.md)
+- 工程文档、架构与仓库规范：[docs/README.md](docs/README.md)、[docs/architecture.md](docs/architecture.md)、[AGENTS.md](AGENTS.md)
 
 ## 许可证
 

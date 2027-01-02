@@ -1,24 +1,27 @@
-# 文档索引与规则
+# Documentation Index & Rules
 
-## 索引
+## Index
 
-| 文档 | 内容 | 何时必读 |
+| Document | Scope | When to read |
 | --- | --- | --- |
-| [README.md](../README.md) / [README.zh-CN.md](../README.zh-CN.md) | 产品介绍、安装、快速开始 | — |
-| [release-and-auto-update.md](release-and-auto-update.md) | 无签名发布、Sparkle 2 增量更新、EdDSA 密钥 | 改发布脚本、CI、Sparkle、`Info.plist`、entitlements 前 |
-| [webkit-content-perf.md](webkit-content-perf.md) | WebKit 内容进程性能、滚动/内存与点击路径不变量 | 改 `WKWebView`/`BrowserPage`、`LinoBrowserScripts`、AdBlock 注入、自动填充、环境脚本、多标签内存前 |
-| [app-shell-perf.md](app-shell-perf.md) | 应用壳层、SwiftUI 响应式隔离、启动预热、Launcher/历史检索与标签主链路性能不变量 | 改启动流程、`BrowserShell`/`ContentPane`、`SidebarView`/`URLBar`/`TabItem`、`TabManager`、`HistoryManager`、Launcher 搜索、`L10n`/`Theme`/Favicon 解码前 |
-| [long-session-endurance-and-profiling.md](long-session-endurance-and-profiling.md) | 长时间/多日使用防越用越卡不变量、防回归清单与 macOS 底层抓日志/Profiling 手册 | 改窗口/标签/Space 生命周期、内存回收、SQLite/缓存持久化、AdBlock 更新、代理、Userscript 或排查卡顿前 |
-| [benchmarks/browser-benchmark/README.md](benchmarks/browser-benchmark/README.md) | Lino Agent 自动化基准测试（`browser-benchmark`）原始数据、未修改 PNG 与独立复现/验证脚本 | 复现或更新 Agent 自动化基准数据时 |
-| [release-notes/](release-notes/) | Sparkle 更新弹窗的中英文更新说明 | 发版时 |
-| `website` 分支 `README.md` | 官网源码（Astro 5）、本地预览、Cloudflare Pages 构建与 Release 自动同步 | 修改或部署官网时 |
-| [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 第三方许可证声明 | 新增/升级依赖时 |
+| [AGENTS.md](../AGENTS.md) | **Unified repository standard**: layout, open-source-first rules, coding/testing/doc/commit conventions, invariant routing | Before any task in this repo |
+| [architecture.md](architecture.md) | Module map, AppKit/SwiftUI/WebKit layers, Space isolation, proxy daemon, vendored OSS scripts | Navigating the codebase or adding/refactoring modules |
+| [webkit-content-perf.md](webkit-content-perf.md) | WebKit content process, click/scroll path, TrackerRadarKit + AdBlock, autofill, stealth isolation, multi-tab memory | Changing `BrowserEngine`/`BrowserPage`, `LinoBrowserScripts`, AdBlock, autofill, isolation scripts, or tab memory |
+| [app-shell-perf.md](app-shell-perf.md) | Main-process launch, SwiftUI isolation, Sidebar/URLBar/Launcher, `TabManager`, `HistoryManager`, `L10n`/`Theme`/Favicon | Changing app startup, shell view controllers, SwiftUI chrome, tab/history/launcher hot paths |
+| [long-session-endurance-and-profiling.md](long-session-endurance-and-profiling.md) | Multi-day endurance guardrails, leak prevention, bounded caches/SQLite, and macOS Release profiling runbook | Changing window/tab/Space lifecycles, caches, persistence, `SingBoxManager`, or diagnosing lag/memory growth |
+| [release-and-auto-update.md](release-and-auto-update.md) | Unsigned ad-hoc Release packaging, Sparkle 2 `.delta` updates, EdDSA keys, CI workflow | Changing `project.yml` versions, signing, entitlements, Sparkle, or release scripts |
+| [benchmarks/browser-benchmark/README.md](benchmarks/browser-benchmark/README.md) | `lino-agent` automation benchmark data and independent verification scripts | Reproducing or updating agent benchmark figures |
+| [release-notes/](release-notes/) | Sparkle in-app update notes (`v<version>.en.html`, `v<version>.zh-Hans.html`) | Cutting a release |
+| [README.md](../README.md) / [README.zh-CN.md](../README.zh-CN.md) | User-facing overview, installation, and quick start | Updating user-facing product info |
+| [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Third-party open-source attributions & licenses | Adding or upgrading any dependency |
 
-## 规则
+> Website source (`thelino.org`, Astro 5 on Cloudflare Pages) lives exclusively on the standalone `website` branch — never duplicate website source into `main`.
 
-1. **放哪里**：根目录只放 `README*`、`LICENSE`、`THIRD_PARTY_NOTICES.md`；其余文档一律放 `docs/`，文件名用 `kebab-case.md`。
-2. **先改再加**：同一主题只保留一篇；能补进现有文档就不新建。新增文档必须登记到上面的索引。
-3. **只写代码看不出的东西**：不变量、原因、流程、排错。不写实现细节复述、过程日志、临时调研笔记（这些放 PR 描述或 commit message）。
-4. **与代码同步**：改了文档描述的行为，同一个提交里更新文档；过时内容直接删，不留"已废弃"段落。
-5. **双语**：只有面向用户的 README 和 release notes 维护中英双份，且两份内容必须一致；工程文档只写一份。
-6. **Release notes**：命名 `release-notes/v<MARKETING_VERSION>.<lang>.html`（`en`、`zh-Hans`），CI 会自动注入 appcast。
+## Documentation Rules
+
+1. **Placement**: Root holds only `AGENTS.md`, `README.md`, `README.zh-CN.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. All engineering docs live in `docs/` with `kebab-case.md` filenames.
+2. **Single owner per topic**: Never copy-paste the same invariant paragraph into multiple docs; keep it in its owning doc and cross-link from others. Update existing docs before creating new ones, and register any new doc in the index above.
+3. **Record only what code cannot show**: Invariants, trade-offs, traps, runbooks, and verified Release baselines. Never commit scratch notes, session logs, or speculative benchmarks.
+4. **Update in the same commit**: Changing behavior described by a doc requires updating that doc in the same commit. Delete obsolete sections outright instead of leaving "deprecated" blocks.
+5. **Bilingual scope**: Only user-facing `README*` and `docs/release-notes/*` maintain EN + ZH pairs (kept in sync). Engineering docs are single-language.
+6. **Release notes naming**: `docs/release-notes/v<MARKETING_VERSION>.<lang>.html` (`en`, `zh-Hans`); CI injects them into `appcast*.xml` automatically.
