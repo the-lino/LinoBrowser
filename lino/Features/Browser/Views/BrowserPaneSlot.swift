@@ -258,6 +258,7 @@ final class BrowserPaneSlot {
             )
         )
         transientOverlayHostingView.safeAreaRegions = []
+        transientOverlayHostingView.sizingOptions = []
         transientOverlayHostingView.wantsLayer = true
         transientOverlayHostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -265,9 +266,12 @@ final class BrowserPaneSlot {
             rootView: buildAgentCursorRoot(tabID: nil, hostWindow: hostWindow)
         )
         agentCursorHostingView.safeAreaRegions = []
+        agentCursorHostingView.sizingOptions = []
         agentCursorHostingView.isHidden = true
 
-        pageHostView.maxWarmAttachedViews = ProcessInfo.processInfo.physicalMemory <= 8 * 1024 * 1024 * 1024 ? 2 : 3
+        // Keep 4 warm siblings (+1 active = 5 tabs) on 8 GB Macs and 6 on >8 GB so cycling
+        // across active working tabs avoids `addSubview` / `viewDidMoveToWindow` IPC stalls.
+        pageHostView.maxWarmAttachedViews = ProcessInfo.processInfo.physicalMemory <= 8 * 1024 * 1024 * 1024 ? 4 : 6
         webViewportView.addSubview(pageHostView)
         webViewportView.addSubview(linkPreviewView)
         webViewportView.addSubview(agentEdgeGlowView)
@@ -291,6 +295,9 @@ final class BrowserPaneSlot {
     private func makeHostingView(_ rootView: AnyView) -> NSHostingView<AnyView> {
         let hosting = NSHostingView(rootView: rootView)
         hosting.safeAreaRegions = []
+        // AppKit owns exact frames; disabling SwiftUI sizingOptions avoids window-wide
+        // `_willUpdateConstraintsForSubtree` / `minSize()` storms on URL/title updates.
+        hosting.sizingOptions = []
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         return hosting

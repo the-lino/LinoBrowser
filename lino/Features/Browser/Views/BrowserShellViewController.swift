@@ -194,6 +194,8 @@ final class BrowserShellViewController: NSViewController {
 
         sidebarHostingController = NSHostingController(rootView: buildSidebarRoot())
         sidebarHostingController.safeAreaRegions = []
+        // SplitViewItem owns min/max thickness; avoid SwiftUI intrinsic-size constraint invalidations on tab title/URL changes.
+        sidebarHostingController.sizingOptions = []
         sidebarHostingController.view.wantsLayer = true
         sidebarHostingController.view.layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -230,12 +232,14 @@ final class BrowserShellViewController: NSViewController {
 
         windowOverlayHostingView = PassThroughHostingView(rootView: buildWindowOverlayRoot())
         windowOverlayHostingView.safeAreaRegions = []
+        windowOverlayHostingView.sizingOptions = []
         windowOverlayHostingView.wantsLayer = true
         windowOverlayHostingView.layer?.backgroundColor = NSColor.clear.cgColor
         windowOverlayHostingView.isHidden = true
 
         toastOverlayHostingView = PassThroughHostingView(rootView: buildToastOverlayRoot())
         toastOverlayHostingView.safeAreaRegions = []
+        toastOverlayHostingView.sizingOptions = []
         toastOverlayHostingView.wantsLayer = true
         toastOverlayHostingView.layer?.backgroundColor = NSColor.clear.cgColor
         toastOverlayHostingView.isHidden = true
@@ -414,6 +418,7 @@ final class BrowserShellViewController: NSViewController {
             )
         )
         host.safeAreaRegions = []
+        host.sizingOptions = []
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
         host.isHidden = true

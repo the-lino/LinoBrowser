@@ -256,6 +256,24 @@ private final class SessionWindowController: NSObject, NSWindowDelegate, WKNavig
 
     // MARK: - WKUIDelegate
 
+    @objc(_webView:getWindowFrameWithCompletionHandler:)
+    func _webView(
+        _ webView: WKWebView,
+        getWindowFrameWithCompletionHandler completionHandler: @escaping (CGRect) -> Void
+    ) {
+        let candidate = webView.window?.frame ?? window.frame
+        if candidate.width > 0, candidate.height > 0 {
+            completionHandler(candidate)
+            return
+        }
+        completionHandler(CGRect(
+            x: 0,
+            y: 0,
+            width: max(webView.bounds.width, 500),
+            height: max(webView.bounds.height, 660)
+        ))
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,

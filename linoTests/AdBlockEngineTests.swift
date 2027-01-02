@@ -821,4 +821,56 @@ final class AdBlockEngineTests: XCTestCase {
             XCTAssertNil(syntaxErr, "Scriptlet \(entry.names.first ?? "?") failed JS parse: \(syntaxErr ?? "")")
         }
     }
+
+    func testPrewarmSkipsAdvancedFilterEngineWhenAdvancedBlockingDisabled() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-adblock-prewarm-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = try XCTUnwrap(WKContentRuleListStore(url: tmpDir.appendingPathComponent("RuleLists", isDirectory: true)))
+        let engine = AdBlockEngine(storage: AdBlockStorage(rootURL: tmpDir), ruleListStore: store)
+
+        var settings = SpacePrivacySettings()
+        settings.adBlock.enabled = true
+        settings.adBlock.advancedBlocking = false
+        let mask = AdBlockCategoryMask(privacySettings: settings)
+
+        engine.prewarm(for: [settings])
+        let exp = expectation(description: "wait for prewarm settle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { exp.fulfill() }
+        wait(for: [exp], timeout: 2.0)
+
+        XCTAssertFalse(
+            engine.hasCachedWebExtension(for: mask),
+            "AdBlockEngine.prewarm must not eagerly build/cache WebExtension FilterEngine when advancedBlocking is false"
+        )
+    }
+
+    func testOptimizeSafariRulesJSONIsDeterministicAndActiveMasksSkipsStaleMetadata() throws {
+        let raw = """
+        [
+          {"action":{"type":"block"},"trigger":{"url-filter":"^https?://ads\\\\.example\\\\.com/"}},
+          {"action":{"type":"css-display-none","selector":".banner"},"trigger":{"url-filter":".*","if-domain":["*example.org"]}}
+        ]
+        """
+        let first = AdBlockFilterUpdater.optimizeSafariRulesJSON(raw)
+        let second = AdBlockFilterUpdater.optimizeSafariRulesJSON(raw)
+        XCTAssertEqual(first.json, second.json)
+        XCTAssertEqual(AdBlockStorage.shortHash(of: first.json), AdBlockStorage.shortHash(of: second.json))
+
+        var spaceA = SpacePrivacySettings()
+        spaceA.adBlock.enabled = true
+        spaceA.adBlock.blockRegional = true
+        spaceA.adBlock.blockAnnoyances = false
+        let expectedMask = AdBlockCategoryMask(privacySettings: spaceA)
+
+        let staleMeta = AdBlockMetadata(
+            compilerVersion: AdBlockMetadata.currentCompilerVersion,
+            maskHashes: ["mask-5": "stalehash", expectedMask.storageKey: "livehash"]
+        )
+        let masks = AdBlockEngine.activeMasks(from: [spaceA], fallbackMetadata: staleMeta)
+        XCTAssertEqual(Set(masks), Set([expectedMask]))
+        XCTAssertFalse(masks.contains(AdBlockCategoryMask(rawValue: 5)))
+    }
 }

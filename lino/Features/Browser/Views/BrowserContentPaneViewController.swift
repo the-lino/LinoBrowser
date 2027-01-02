@@ -709,6 +709,7 @@ final class BrowserContentPaneViewController: NSViewController {
 
         homeHostingView = NSHostingView(rootView: buildHomeRoot())
         homeHostingView.safeAreaRegions = []
+        homeHostingView.sizingOptions = []
         homeHostingView.wantsLayer = true
         homeHostingView.layer?.backgroundColor = NSColor.clear.cgColor
 

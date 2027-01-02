@@ -445,7 +445,7 @@ final class AdBlockFilterUpdater {
 
         guard let encodedData = try? JSONSerialization.data(
             withJSONObject: coalesced,
-            options: [.withoutEscapingSlashes]
+            options: [.sortedKeys, .withoutEscapingSlashes]
         ),
             let encoded = String(data: encodedData, encoding: .utf8)
         else {

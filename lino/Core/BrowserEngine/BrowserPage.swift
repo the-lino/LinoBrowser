@@ -4205,6 +4205,29 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: - WKUIDelegate
 
+    /// Reports the host NSWindow frame to WebKit (`WebChromeClient::windowRect`) just like Safari so
+    /// `window.outerWidth`, `window.outerHeight`, `screenX`, and `screenY` stay non-zero instead of
+    /// returning `0` (which bot detectors such as BrowserScan flag as "Headless browser detected").
+    @objc(_webView:getWindowFrameWithCompletionHandler:)
+    func _webView(
+        _ webView: WKWebView,
+        getWindowFrameWithCompletionHandler completionHandler: @escaping (CGRect) -> Void
+    ) {
+        let candidate = webView.window?.frame
+            ?? NSApp.keyWindow?.frame
+            ?? NSApp.mainWindow?.frame
+        if let candidate, candidate.width > 0, candidate.height > 0 {
+            completionHandler(candidate)
+            return
+        }
+        completionHandler(CGRect(
+            x: 0,
+            y: 0,
+            width: max(webView.bounds.width, 1280),
+            height: max(webView.bounds.height, 800)
+        ))
+    }
+
     @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
     func _webView(
         _ webView: WKWebView,
@@ -4580,10 +4603,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(webView:resourceLoad:didReceiveResponse:)
     func webView(_ webView: WKWebView, resourceLoad: AnyObject, didReceiveResponse response: URLResponse) {
         guard !isTornDown, freezeState == .active else { return }
+        // Fast integer reject before String/MIME inspection so XHR/JSON/JS/CSS responses never allocate.
+        guard Self.resourceLoadType(of: resourceLoad) == AnimatedSVGImageGuard.resourceTypeImage else { return }
         guard let mime = response.mimeType,
               mime.caseInsensitiveCompare("image/svg+xml") == .orderedSame
         else { return }
-        guard Self.resourceLoadType(of: resourceLoad) == AnimatedSVGImageGuard.resourceTypeImage else { return }
         guard let url = response.url,
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https"
@@ -4593,9 +4617,20 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func inspectAnimatedSVGURLIfNeeded(_ url: URL) {
         let urlString = url.absoluteString
-        guard inspectedSVGURLsForCurrentNav.count < Self.maxInspectedSVGURLsPerNav,
-              inspectedSVGURLsForCurrentNav.insert(urlString).inserted
-        else { return }
+        guard inspectedSVGURLsForCurrentNav.count < Self.maxInspectedSVGURLsPerNav else {
+            if isResourceLoadDelegateAttached {
+                isResourceLoadDelegateAttached = false
+                Self.setResourceLoadDelegate(nil, on: webView)
+            }
+            return
+        }
+        guard inspectedSVGURLsForCurrentNav.insert(urlString).inserted else { return }
+        if inspectedSVGURLsForCurrentNav.count >= Self.maxInspectedSVGURLsPerNav,
+           isResourceLoadDelegateAttached
+        {
+            isResourceLoadDelegateAttached = false
+            Self.setResourceLoadDelegate(nil, on: webView)
+        }
 
         let proxyBinding = pageConfiguration.environmentSettings.proxyBinding
         let socks5Port: Int?

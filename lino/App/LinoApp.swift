@@ -106,7 +106,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             FaviconService.shared.prewarmDiskFilenameCache()
             AgentBridgeServer.shared.startIfEnabled()
             DispatchQueue.main.async {
-                AdBlockEngine.shared.prewarm()
+                AdBlockEngine.shared.prewarm(for: SettingsStore.shared.configuredSpacePrivacySettings())
             }
         }
         #if DEBUG

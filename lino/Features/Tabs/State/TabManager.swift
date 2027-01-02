@@ -1660,8 +1660,12 @@ class TabManager: ObservableObject {
         for previousTab in previousVisibleTabs where !nextVisibleIDs.contains(previousTab.id) {
             if !previousTab.isPlayingMedia,
                tab.openerTab?.id != previousTab.id,
-               !hasActivePopupTab(for: previousTab.id)
+               !hasActivePopupTab(for: previousTab.id),
+               !(previousTab.browserPage?.contentView.superview is BrowserPageHostView)
             {
+                // When hosted in a `BrowserPageHostView`, let `host(page:)` hide the old view
+                // after transferring first responder so AppKit doesn't trigger a premature
+                // nil-responder IME deactivate roundtrip on every tab switch.
                 previousTab.browserPage?.setHidden(true)
             }
         }

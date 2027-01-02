@@ -2928,6 +2928,43 @@ struct BrowserPageHostViewTests {
         pageB.teardown()
     }
 
+    @Test func browserPageReportsNonZeroWindowOuterDimensionsViaNativeUIDelegate() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 120, y: 140, width: 1180, height: 760),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.close() }
+
+        let profile = BrowserEngineProfile(identifier: UUID(), isPrivate: true)
+        let config = BrowserPageConfiguration.linoDefault(userScripts: [], privacySettings: SpacePrivacySettings())
+        let page = BrowserPage(profile: profile, configuration: config, delegate: nil)
+        defer { page.teardown() }
+
+        let webView = try #require(page.contentView as? WKWebView)
+        webView.frame = window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1180, height: 760)
+        window.contentView?.addSubview(webView)
+        webView.loadHTMLString("<!doctype html><html><body>ok</body></html>", baseURL: URL(string: "https://example.com"))
+
+        var result: [String: Double]?
+        for _ in 0..<80 {
+            if let dict = try? await webView.evaluateJavaScript(
+                "({ outerW: window.outerWidth, outerH: window.outerHeight, innerW: window.innerWidth, innerH: window.innerHeight })"
+            ) as? [String: Double],
+               (dict["outerW"] ?? 0) > 0
+            {
+                result = dict
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let metrics = try #require(result)
+        #expect((metrics["outerW"] ?? 0) >= 1180)
+        #expect((metrics["outerH"] ?? 0) >= 760)
+    }
+
     private func makeHost() -> BrowserPageHostView {
         BrowserPageHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     }

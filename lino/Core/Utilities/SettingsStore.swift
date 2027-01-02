@@ -786,6 +786,23 @@ class SettingsStore: ObservableObject {
         return resolved
     }
 
+    /// Returns persisted privacy settings across configured Spaces so AdBlock launch prewarm only
+    /// maps rule lists and advanced engines that the user's Spaces actually enable.
+    func configuredSpacePrivacySettings() -> [SpacePrivacySettings] {
+        let prefix = "settings.container."
+        let suffix = ".privacy"
+        var results: [SpacePrivacySettings] = []
+        for (key, value) in defaults.dictionaryRepresentation() {
+            guard key.hasPrefix(prefix), key.hasSuffix(suffix), let data = value as? Data else {
+                continue
+            }
+            if let decoded = try? JSONDecoder().decode(SpacePrivacySettings.self, from: data) {
+                results.append(decoded)
+            }
+        }
+        return results.isEmpty ? [legacyPrivacySettings] : results
+    }
+
     func setPrivacySettings(_ value: SpacePrivacySettings, for containerId: UUID) {
         cacheLock.lock()
         privacySettingsCache[containerId] = value

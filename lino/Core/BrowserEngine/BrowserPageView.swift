@@ -113,16 +113,10 @@ final class BrowserPageHostView: NSView {
 
         let shouldRestoreFirstResponder = shouldTransferFirstResponder(from: previousContentView)
 
-        if let previousContentView, previousContentView !== newContentView {
-            previousContentView.isHidden = true
-            if !keepPreviousCompositing {
-                if newContentView != nil, maxWarmAttachedViews > 0, previousContentView.superview === self {
-                    // Keep recently used views attached (hidden, zero pointer events) so switching
-                    // between active working tabs avoids `viewDidMoveToWindow` IPC stalls and
-                    // preserves inner SPA scroll containers natively.
-                    warmMRUViews.removeAll { $0 === previousContentView }
-                    warmMRUViews.append(previousContentView)
-                } else {
+        guard let newContentView else {
+            if let previousContentView {
+                previousContentView.isHidden = true
+                if !keepPreviousCompositing {
                     if previousContentView.superview === self {
                         previousContentView.removeFromSuperview()
                     }
@@ -130,9 +124,6 @@ final class BrowserPageHostView: NSView {
                     mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousContentView))
                 }
             }
-        }
-
-        guard let newContentView else {
             if !keepPreviousCompositing {
                 for subview in subviews {
                     subview.isHidden = true
@@ -173,6 +164,31 @@ final class BrowserPageHostView: NSView {
             addSubview(newContentView)
         }
 
+        // Transfer first responder directly from previousContentView -> newContentView BEFORE
+        // hiding previousContentView, avoiding an intermediate nil-responder IME deactivate stall.
+        if shouldRestoreFirstResponder, window?.firstResponder !== newContentView {
+            window?.makeFirstResponder(newContentView)
+        }
+
+        if let previousContentView, previousContentView !== newContentView {
+            previousContentView.isHidden = true
+            if !keepPreviousCompositing {
+                if maxWarmAttachedViews > 0, previousContentView.superview === self {
+                    // Keep recently used views attached (hidden, zero pointer events) so switching
+                    // between active working tabs avoids `viewDidMoveToWindow` IPC stalls and
+                    // preserves inner SPA scroll containers natively.
+                    warmMRUViews.removeAll { $0 === previousContentView }
+                    warmMRUViews.append(previousContentView)
+                } else {
+                    if previousContentView.superview === self {
+                        previousContentView.removeFromSuperview()
+                    }
+                    warmMRUViews.removeAll { $0 === previousContentView }
+                    mountedPagesByViewID.removeValue(forKey: ObjectIdentifier(previousContentView))
+                }
+            }
+        }
+
         if !keepPreviousCompositing {
             pruneWarmViewsIfNeeded()
             let retainedWarmIDs = Set(warmMRUViews.map { ObjectIdentifier($0) })
@@ -192,10 +208,6 @@ final class BrowserPageHostView: NSView {
         if frameChanged {
             needsLayout = true
             newContentView.needsLayout = true
-        }
-
-        if shouldRestoreFirstResponder, window?.firstResponder !== newContentView {
-            window?.makeFirstResponder(newContentView)
         }
     }
 

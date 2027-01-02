@@ -31,10 +31,12 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
 
     private let cacheLock = NSLock()
     private var cachedRuleLists: [String: WKContentRuleList] = [:]
+    private var cachedRuleListsByMask: [AdBlockCategoryMask: WKContentRuleList] = [:]
     private var pendingCallbacks: [String: [(WKContentRuleList?) -> Void]] = [:]
     private var cachedWebExtensions: [AdBlockCategoryMask: WebExtension] = [:]
     private var warmingWebExtensionMasks: Set<AdBlockCategoryMask> = []
     private var warmingScriptKeys: Set<String> = []
+    private var isUpdatingFilters = false
     private let advancedScriptCache: NSCache<NSString, CachedAdvancedScriptsBox> = {
         let cache = NSCache<NSString, CachedAdvancedScriptsBox>()
         cache.countLimit = 512
@@ -73,7 +75,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         return body()
     }
 
-    func prewarm(masks: [AdBlockCategoryMask]? = nil) {
+    func prewarm(masks: [AdBlockCategoryMask]? = nil, advancedMasks: [AdBlockCategoryMask]? = nil) {
         let metadata = storage.loadMetadata()
         var targetMasks: [AdBlockCategoryMask] = masks ?? []
         if targetMasks.isEmpty {
@@ -87,6 +89,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         }
 
         let uniqueMasks = Array(Set(targetMasks))
+        let uniqueAdvancedMasks = Array(Set((advancedMasks ?? []).filter { !$0.isEmpty }))
         let group = DispatchGroup()
         for mask in uniqueMasks {
             group.enter()
@@ -97,10 +100,12 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
 
         group.notify(queue: filterEngineQueue) { [weak self] in
             guard let self else { return }
-            AdBlockScriptletRuntime.shared.prewarm()
-            self.withFilterEngine {
-                for mask in uniqueMasks {
-                    _ = self.webExtensionUnlocked(for: mask)
+            if !uniqueAdvancedMasks.isEmpty {
+                AdBlockScriptletRuntime.shared.prewarm()
+                self.withFilterEngine {
+                    for mask in uniqueAdvancedMasks {
+                        _ = self.webExtensionUnlocked(for: mask)
+                    }
                 }
             }
             self.pruneStaleRuleLists(keeping: self.storage.loadMetadata())
@@ -109,19 +114,48 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         scheduleAutoUpdateIfNeeded()
     }
 
+    func prewarm(for privacySettingsList: [SpacePrivacySettings]) {
+        var masks: [AdBlockCategoryMask] = []
+        var advancedMasks: [AdBlockCategoryMask] = []
+        for settings in privacySettingsList {
+            guard settings.adBlock.enabled else { continue }
+            let mask = AdBlockCategoryMask(privacySettings: settings)
+            guard !mask.isEmpty else { continue }
+            masks.append(mask)
+            if settings.adBlock.advancedBlocking {
+                advancedMasks.append(mask)
+            }
+        }
+        guard !masks.isEmpty else {
+            scheduleAutoUpdateIfNeeded()
+            return
+        }
+        prewarm(masks: masks, advancedMasks: advancedMasks)
+    }
+
     func prewarm(for privacySettings: SpacePrivacySettings) {
+        guard privacySettings.adBlock.enabled else { return }
         let mask = AdBlockCategoryMask(privacySettings: privacySettings)
         guard !mask.isEmpty else { return }
+        let shouldPrewarmAdvanced = privacySettings.adBlock.advancedBlocking
         loadOrCompileMask(mask) { [weak self] _ in
             guard let self else { return }
             self.filterEngineQueue.async {
-                AdBlockScriptletRuntime.shared.prewarm()
-                self.withFilterEngine {
-                    _ = self.webExtensionUnlocked(for: mask)
+                if shouldPrewarmAdvanced {
+                    AdBlockScriptletRuntime.shared.prewarm()
+                    self.withFilterEngine {
+                        _ = self.webExtensionUnlocked(for: mask)
+                    }
                 }
                 self.pruneStaleRuleLists(keeping: self.storage.loadMetadata())
             }
         }
+    }
+
+    internal func hasCachedWebExtension(for mask: AdBlockCategoryMask) -> Bool {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cachedWebExtensions[mask] != nil
     }
 
     func scheduleAutoUpdateIfNeeded() {
@@ -137,7 +171,27 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         }
     }
 
-    func updateFilters(force: Bool) async {
+    internal static func activeMasks(
+        from privacySettingsList: [SpacePrivacySettings],
+        fallbackMetadata: AdBlockMetadata
+    ) -> [AdBlockCategoryMask] {
+        if !privacySettingsList.isEmpty {
+            let configured = privacySettingsList.compactMap { settings -> AdBlockCategoryMask? in
+                guard settings.adBlock.enabled else { return nil }
+                let mask = AdBlockCategoryMask(privacySettings: settings)
+                return mask.isEmpty ? nil : mask
+            }
+            return Array(Set(configured))
+        }
+        let priorMasks: [AdBlockCategoryMask] = fallbackMetadata.maskHashes.keys.compactMap { key in
+            guard key.hasPrefix("mask-"), let raw = Int(key.dropFirst(5)) else { return nil }
+            let mask = AdBlockCategoryMask(rawValue: raw)
+            return mask.isEmpty ? nil : mask
+        }
+        return Array(Set(priorMasks.isEmpty ? [.default] : priorMasks))
+    }
+
+    func updateFilters(force: Bool, privacySettingsList: [SpacePrivacySettings]? = nil) async {
         let shouldStart: Bool = await MainActor.run {
             if isUpdating { return false }
             isUpdating = true
@@ -145,42 +199,53 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             return true
         }
         guard shouldStart else { return }
+        cacheLock.withLock { isUpdatingFilters = true }
+        defer { cacheLock.withLock { isUpdatingFilters = false } }
 
         let priorMetadata = storage.loadMetadata()
-        let priorMasks: [AdBlockCategoryMask] = priorMetadata.maskHashes.keys.compactMap { key in
-            guard key.hasPrefix("mask-"), let raw = Int(key.dropFirst(5)) else { return nil }
-            let mask = AdBlockCategoryMask(rawValue: raw)
-            return mask.isEmpty ? nil : mask
-        }
-        let targetMasks = Array(Set(priorMasks.isEmpty ? [.default] : priorMasks))
+        let resolvedPrivacySettings = privacySettingsList ?? SettingsStore.shared.configuredSpacePrivacySettings()
+        let targetMasks = Self.activeMasks(from: resolvedPrivacySettings, fallbackMetadata: priorMetadata)
 
         let outcome = await updater.performUpdate(force: force)
         var latestMetadata = outcome.metadata
 
         if !outcome.changedBuckets.isEmpty {
-            clearCachedRuleLists()
+            let loadedAdvancedMasks = cacheLock.withLock { Array(cachedWebExtensions.keys) }
+
             storage.clearFilterEngines()
             clearCachedWebExtensions()
 
-            // Recompile merged single-DFA masks directly instead of per-bucket lists so 24h auto-updates
-            // never silently fall back from 1 merged DFA to 3–4 separate DFAs until restart.
+            // Recompile only masks active across configured Spaces, keeping existing cached rule
+            // lists readable while recompiling so interactive tab loads never race with a duplicate
+            // main-thread WKContentRuleListStore compile.
+            var rebuiltRuleLists: [String: WKContentRuleList] = [:]
+            var rebuiltByMask: [AdBlockCategoryMask: WKContentRuleList] = [:]
             var fallbackBuckets: Set<AdBlockBucket> = []
             for mask in targetMasks {
                 if let (json, updatedMeta) = updater.ensureCombinedMaskCompiledIfNeeded(mask) {
                     latestMetadata = updatedMeta
                     let maskID = updatedMeta.ruleListIdentifier(forMask: mask)
-                    await compileAndCacheRuleList(identifier: maskID, json: json)
+                    if let compiled = await compileRuleList(identifier: maskID, json: json) {
+                        rebuiltRuleLists[maskID] = compiled
+                        rebuiltByMask[mask] = compiled
+                    }
                 } else {
                     fallbackBuckets.formUnion(mask.buckets)
                 }
             }
             for bucket in fallbackBuckets {
                 let identifier = latestMetadata.ruleListIdentifier(for: bucket)
-                if let json = storage.loadCompiledJSON(for: bucket) {
-                    await compileAndCacheRuleList(identifier: identifier, json: json)
+                if let json = storage.loadCompiledJSON(for: bucket),
+                   let compiled = await compileRuleList(identifier: identifier, json: json)
+                {
+                    rebuiltRuleLists[identifier] = compiled
                 }
             }
-            for mask in targetMasks {
+            cacheLock.withLock {
+                cachedRuleLists = rebuiltRuleLists
+                cachedRuleListsByMask = rebuiltByMask
+            }
+            for mask in loadedAdvancedMasks where targetMasks.contains(mask) {
                 _ = webExtension(for: mask)
             }
             pruneStaleRuleLists(keeping: latestMetadata)
@@ -449,6 +514,11 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             completion(cached)
             return
         }
+        if isUpdatingFilters, let existingMaskList = cachedRuleListsByMask[mask] {
+            cacheLock.unlock()
+            completion(existingMaskList)
+            return
+        }
         if pendingCallbacks[identifier] != nil {
             pendingCallbacks[identifier, default: []].append(completion)
             cacheLock.unlock()
@@ -461,7 +531,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             guard let self else { return }
             self.compilationQueue.async {
                 guard let (json, updatedMeta) = self.updater.ensureCombinedMaskCompiledIfNeeded(mask) else {
-                    self.finishLoadingRuleList(identifier: identifier, ruleList: nil)
+                    self.finishLoadingRuleList(identifier: identifier, mask: mask, ruleList: nil)
                     return
                 }
 
@@ -478,6 +548,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
                         self?.finishLoadingRuleList(
                             identifier: identifier,
                             alternateIdentifier: targetIdentifier,
+                            mask: mask,
                             ruleList: compiled
                         )
                     }
@@ -495,7 +566,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             self.ruleListStore.lookUpContentRuleList(forIdentifier: identifier) { [weak self] existingList, _ in
                 guard let self else { return }
                 if let existingList {
-                    self.finishLoadingRuleList(identifier: identifier, ruleList: existingList)
+                    self.finishLoadingRuleList(identifier: identifier, mask: mask, ruleList: existingList)
                     return
                 }
                 compileFromSource()
@@ -585,6 +656,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     private func finishLoadingRuleList(
         identifier: String,
         alternateIdentifier: String? = nil,
+        mask: AdBlockCategoryMask? = nil,
         ruleList: WKContentRuleList?
     ) {
         cacheLock.lock()
@@ -593,6 +665,9 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
             if let alternateIdentifier {
                 cachedRuleLists[alternateIdentifier] = ruleList
             }
+            if let mask {
+                cachedRuleListsByMask[mask] = ruleList
+            }
         }
         let callbacks = pendingCallbacks.removeValue(forKey: identifier) ?? []
         cacheLock.unlock()
@@ -600,22 +675,17 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         callbacks.forEach { $0(ruleList) }
     }
 
-    private func compileAndCacheRuleList(identifier: String, json: String) async {
+    private func compileRuleList(identifier: String, json: String) async -> WKContentRuleList? {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async {
                 self.ruleListStore.compileContentRuleList(
                     forIdentifier: identifier,
                     encodedContentRuleList: json
-                ) { [weak self] compiled, error in
+                ) { compiled, error in
                     if let error {
                         print("Failed to compile updated AdBlock list \(identifier): \(error.localizedDescription)")
                     }
-                    if let self, let compiled {
-                        self.cacheLock.lock()
-                        self.cachedRuleLists[identifier] = compiled
-                        self.cacheLock.unlock()
-                    }
-                    continuation.resume()
+                    continuation.resume(returning: compiled)
                 }
             }
         }
@@ -624,6 +694,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     private func clearCachedRuleLists() {
         cacheLock.lock()
         cachedRuleLists.removeAll()
+        cachedRuleListsByMask.removeAll()
         cacheLock.unlock()
     }
 
