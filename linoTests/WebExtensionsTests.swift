@@ -770,6 +770,51 @@ struct WebExtensionsTests {
         #expect(secondReady.contains(#""safariApi":"false""#))
     }
 
+    @Test func unpackArchiveWithLargeStderrDoesNotDeadlock() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storeDir = root.appendingPathComponent("store", isDirectory: true)
+        let badZipURL = root.appendingPathComponent("corrupt-many.zip")
+
+        // Build a zip with 1500 deflated files and flip each local header's CRC32 so
+        // `/usr/bin/unzip -qq -o` emits >200 KB on stderr (>64 KB macOS pipe buffer).
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let payload = Data(repeating: 0x41, count: 120)
+        for i in 0..<1500 {
+            let name = String(format: "file_%04d_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt", i)
+            try payload.write(to: srcDir.appendingPathComponent(name))
+        }
+        let zipProc = Process()
+        zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zipProc.currentDirectoryURL = srcDir
+        zipProc.arguments = ["-q", "-r", badZipURL.path, "."]
+        zipProc.standardOutput = FileHandle.nullDevice
+        zipProc.standardError = FileHandle.nullDevice
+        try zipProc.run()
+        zipProc.waitUntilExit()
+        #expect(zipProc.terminationStatus == 0)
+
+        var raw = try Data(contentsOf: badZipURL)
+        let sig: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
+        var idx = 0
+        while idx + 18 <= raw.count {
+            if raw[idx] == sig[0], raw[idx + 1] == sig[1], raw[idx + 2] == sig[2], raw[idx + 3] == sig[3] {
+                raw[idx + 14] ^= 0xFF
+                idx += 18
+            } else {
+                idx += 1
+            }
+        }
+        try raw.write(to: badZipURL)
+
+        let store = WebExtensionStore(baseDirectory: storeDir)
+        #expect(throws: WebExtensionError.self) {
+            _ = try store.prepareInstallCandidate(from: badZipURL, spaceID: UUID())
+        }
+    }
+
     @Test @MainActor func popupOnlyExtensionSkipsPageWebViewControllerAttachment() async throws {
         guard #available(macOS 15.4, *) else { return }
 

@@ -380,10 +380,13 @@ final class WebExtensionStore: ObservableObject {
         process.arguments = ["-qq", "-o", zipFileURL.path, "-d", extractedDir.path]
         let errPipe = Pipe()
         process.standardError = errPipe
-        process.standardOutput = Pipe()
+        process.standardOutput = FileHandle.nullDevice
 
+        let errData: Data
         do {
             try process.run()
+            // Drain stderr before waiting so >64 KB error output cannot deadlock the pipe.
+            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
         } catch {
             throw WebExtensionError.invalidPackage(error.localizedDescription)
@@ -391,7 +394,6 @@ final class WebExtensionStore: ObservableObject {
 
         // unzip exit code 0 = ok, 1 = non-fatal warning (common in third-party XPI/CRX archives)
         if process.terminationStatus > 1 {
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             throw WebExtensionError.invalidPackage(errText?.isEmpty == false ? errText! : "unzip exited with status \(process.terminationStatus).")
         }
@@ -1263,7 +1265,7 @@ final class WebExtensionStore: ObservableObject {
         process.arguments = ["-p", archiveURL.path, entryPath]
         let outPipe = Pipe()
         process.standardOutput = outPipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
             let data = outPipe.fileHandleForReading.readDataToEndOfFile()
