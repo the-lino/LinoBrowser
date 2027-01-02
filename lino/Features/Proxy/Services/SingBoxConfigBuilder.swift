@@ -316,6 +316,243 @@ enum SingBoxConfigBuilder {
         return try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
     }
 
+    struct SpaceInboundSpec {
+        let spaceId: UUID
+        let listenPort: Int
+        let binding: SpaceProxyBinding
+        let physicalInterface: String?
+    }
+
+    /// Builds a single unified `sing-box` configuration hosting one dedicated loopback `mixed`
+    /// inbound per active Space and routing each inbound to its own outbound/DNS resolver via
+    /// `sing-box`'s native `route.rules` (`inbound -> outbound`) inside one shared OS process.
+    static func buildUnifiedConfigData(
+        spaces: [SpaceInboundSpec],
+        customNodes: [ProxyNode] = [],
+        savedProxies: [SavedProxyProfile] = [],
+        bypassLocalNetworks: Bool = true,
+        bypassRules: [String] = [],
+        clashAPIPort: Int? = nil
+    ) throws -> Data {
+        let sortedSpaces = spaces.sorted { $0.spaceId.uuidString < $1.spaceId.uuidString }
+
+        var inbounds: [[String: Any]] = []
+        var outbounds: [[String: Any]] = [
+            ["type": "direct", "tag": "direct"],
+            ["type": "block", "tag": "block"]
+        ]
+        var seenOutboundTags: Set<String> = ["direct", "block"]
+        var dnsServers: [[String: Any]] = [
+            ["tag": "local-dns", "type": "local"]
+        ]
+        var dnsRules: [[String: Any]] = [
+            [
+                "domain": ["localhost"],
+                "domain_suffix": [".localhost"],
+                "server": "local-dns"
+            ]
+        ]
+        var routeRules: [[String: Any]] = [
+            [
+                "ip_cidr": ["127.0.0.0/8", "::1/128"],
+                "outbound": "direct"
+            ],
+            [
+                "domain": ["localhost"],
+                "domain_suffix": [".localhost"],
+                "outbound": "direct"
+            ]
+        ]
+
+        var proxiedInboundTags: [String] = []
+        var perSpaceRouteRules: [[String: Any]] = []
+        var perSpaceDNSRules: [[String: Any]] = []
+
+        for spec in sortedSpaces {
+            let sid = spec.spaceId.uuidString
+            let inboundTag = "in-\(sid)"
+            inbounds.append([
+                "type": "mixed",
+                "tag": inboundTag,
+                "listen": "127.0.0.1",
+                "listen_port": spec.listenPort
+            ])
+
+            let targetOutboundTag: String
+            var isProxiedSpace = false
+
+            switch spec.binding {
+            case .system:
+                targetOutboundTag = "direct"
+
+            case .direct(let bypassSystemProxy):
+                if bypassSystemProxy {
+                    if let iface = spec.physicalInterface, !iface.isEmpty {
+                        let physTag = "direct-phys-\(iface)"
+                        if seenOutboundTags.insert(physTag).inserted {
+                            outbounds.append([
+                                "type": "direct",
+                                "tag": physTag,
+                                "bind_interface": iface
+                            ])
+                        }
+                        targetOutboundTag = physTag
+                    } else {
+                        // Fail-closed: no physical interface available -> block this Space's traffic.
+                        targetOutboundTag = "block"
+                    }
+                } else {
+                    targetOutboundTag = "direct"
+                }
+
+            case .node(let node):
+                let tag = "proxy-\(sid)"
+                outbounds.append(try buildOutbound(from: node, tag: tag, detourTag: nil))
+                seenOutboundTags.insert(tag)
+                targetOutboundTag = tag
+                isProxiedSpace = true
+
+            case .customNode(let nodeId):
+                if let node = customNodes.first(where: { $0.id == nodeId }) {
+                    let tag = "proxy-\(sid)"
+                    outbounds.append(try buildOutbound(from: node, tag: tag, detourTag: nil))
+                    seenOutboundTags.insert(tag)
+                    targetOutboundTag = tag
+                    isProxiedSpace = true
+                } else {
+                    targetOutboundTag = "block"
+                }
+
+            case .savedProxy(let profileId):
+                if let profile = savedProxies.first(where: { $0.id == profileId }) {
+                    let tag = "proxy-\(sid)"
+                    if let preHop = profile.preHop {
+                        let preTag = "pre-hop-\(sid)"
+                        let preHopOutbound = try buildPreHopOutbound(
+                            preHop,
+                            tag: preTag,
+                            customNodes: customNodes,
+                            savedProxies: savedProxies,
+                            excludingProfileId: profile.id
+                        )
+                        outbounds.append(try buildOutbound(from: profile.primaryNode, tag: tag, detourTag: preTag))
+                        outbounds.append(preHopOutbound)
+                        seenOutboundTags.insert(preTag)
+                    } else {
+                        outbounds.append(try buildOutbound(from: profile.primaryNode, tag: tag, detourTag: nil))
+                    }
+                    seenOutboundTags.insert(tag)
+                    targetOutboundTag = tag
+                    isProxiedSpace = true
+                } else {
+                    targetOutboundTag = "block"
+                }
+            }
+
+            if isProxiedSpace {
+                proxiedInboundTags.append(inboundTag)
+                let dnsTag = "remote-dns-\(sid)"
+                dnsServers.append([
+                    "tag": dnsTag,
+                    "type": "https",
+                    "server": "1.1.1.1",
+                    "detour": targetOutboundTag
+                ])
+                perSpaceDNSRules.append([
+                    "inbound": [inboundTag],
+                    "server": dnsTag
+                ])
+            }
+
+            perSpaceRouteRules.append([
+                "inbound": [inboundTag],
+                "outbound": targetOutboundTag
+            ])
+        }
+
+        if !proxiedInboundTags.isEmpty {
+            if bypassLocalNetworks {
+                dnsRules.append([
+                    "inbound": proxiedInboundTags,
+                    "domain_suffix": [".local"],
+                    "server": "local-dns"
+                ])
+                routeRules.append([
+                    "inbound": proxiedInboundTags,
+                    "ip_cidr": localNetworkCIDRs,
+                    "outbound": "direct"
+                ])
+                routeRules.append([
+                    "inbound": proxiedInboundTags,
+                    "domain_suffix": [".local"],
+                    "outbound": "direct"
+                ])
+            }
+
+            let parsedBypass = parseBypassRules(bypassRules)
+            if !parsedBypass.domains.isEmpty || !parsedBypass.domainSuffixes.isEmpty {
+                var customDNSRule: [String: Any] = [
+                    "inbound": proxiedInboundTags,
+                    "server": "local-dns"
+                ]
+                var customRouteRule: [String: Any] = [
+                    "inbound": proxiedInboundTags,
+                    "outbound": "direct"
+                ]
+                if !parsedBypass.domains.isEmpty {
+                    customDNSRule["domain"] = parsedBypass.domains
+                    customRouteRule["domain"] = parsedBypass.domains
+                }
+                if !parsedBypass.domainSuffixes.isEmpty {
+                    customDNSRule["domain_suffix"] = parsedBypass.domainSuffixes
+                    customRouteRule["domain_suffix"] = parsedBypass.domainSuffixes
+                }
+                dnsRules.append(customDNSRule)
+                routeRules.append(customRouteRule)
+            }
+            if !parsedBypass.ipCIDRs.isEmpty {
+                routeRules.append([
+                    "inbound": proxiedInboundTags,
+                    "ip_cidr": parsedBypass.ipCIDRs,
+                    "outbound": "direct"
+                ])
+            }
+        }
+
+        dnsRules.append(contentsOf: perSpaceDNSRules)
+        routeRules.append(contentsOf: perSpaceRouteRules)
+
+        let dnsConfig: [String: Any] = [
+            "servers": dnsServers,
+            "rules": dnsRules,
+            "final": "local-dns",
+            "strategy": "prefer_ipv4",
+            "cache_capacity": 4096
+        ]
+        let routeConfig: [String: Any] = [
+            "rules": routeRules,
+            "final": "block",
+            "default_domain_resolver": "local-dns"
+        ]
+
+        var config: [String: Any] = [
+            "log": ["level": "warn"],
+            "dns": dnsConfig,
+            "inbounds": inbounds,
+            "outbounds": outbounds,
+            "route": routeConfig
+        ]
+        if let clashAPIPort {
+            config["experimental"] = [
+                "clash_api": [
+                    "external_controller": "127.0.0.1:\(clashAPIPort)"
+                ]
+            ]
+        }
+
+        return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])
+    }
+
     /// Builds a single sing-box config with all nodes as outbounds and Clash API enabled
     /// so batch latency testing uses sing-box's native `/proxies/{tag}/delay` engine in one process.
     static func buildBatchDelayTestConfigData(

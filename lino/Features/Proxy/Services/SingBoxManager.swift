@@ -73,26 +73,32 @@ private final class BoundedStderrCapture {
 final class SingBoxManager {
     static let shared = SingBoxManager()
 
-    private struct RunningInstance {
-        let generation: UInt64
-        let process: Process
-        let port: Int
-        let configURL: URL
-        let binding: SpaceProxyBinding
-        let configFingerprint: Data
+    private struct RegisteredSpaceRoute {
+        let spaceId: UUID
+        var port: Int
+        var binding: SpaceProxyBinding
+        var configFingerprint: Data
         var savedProxies: [SavedProxyProfile]
         var customNodes: [ProxyNode]
-        let bypassLocalNetworks: Bool
-        let bypassRules: [String]
-        let physicalInterface: String?
+        var bypassLocalNetworks: Bool
+        var bypassRules: [String]
+        var physicalInterface: String?
+    }
+
+    private struct SharedDaemon {
+        let generation: UInt64
+        let process: Process
+        let configURL: URL
+        let unifiedFingerprint: Data
         let stderrCapture: BoundedStderrCapture
     }
 
     private let lock = NSLock()
     private let spawnLock = NSRecursiveLock()
-    private var instances: [UUID: RunningInstance] = [:]
+    private var registeredSpaces: [UUID: RegisteredSpaceRoute] = [:]
+    private var sharedDaemon: SharedDaemon?
     private var nextGeneration: UInt64 = 1
-    private var restartHistory: [UUID: [CFAbsoluteTime]] = [:]
+    private var daemonRestartHistory: [CFAbsoluteTime] = []
     private var isTerminatingApp = false
     private var didCleanupOrphans = false
     private var cachedPhysicalInterface: String?
@@ -102,6 +108,13 @@ final class SingBoxManager {
     private let spawnQueue = DispatchQueue(label: "com.linobrowser.singbox-spawn", qos: .userInitiated)
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.linobrowser.singbox-netmon", qos: .utility)
+
+    /// Number of active Space-proxy `sing-box` daemons currently running (always 0 or 1 in shared multi-inbound mode).
+    internal var runningDaemonCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return (sharedDaemon?.process.isRunning == true) ? 1 : 0
+    }
 
     private init() {
         NotificationCenter.default.addObserver(
@@ -254,43 +267,74 @@ final class SingBoxManager {
     private func reconcileRunningInstances(reason: String, forceFlushConnections: Bool = false) {
         spawnQueue.async { [weak self] in
             guard let self else { return }
+            self.spawnLock.lock()
+            defer { self.spawnLock.unlock() }
+
             self.lock.lock()
-            let snapshot = self.instances
+            let snapshot = self.registeredSpaces
+            let daemon = self.sharedDaemon
             let terminating = self.isTerminatingApp
             self.lock.unlock()
             guard !terminating, !snapshot.isEmpty else { return }
 
-            for (spaceId, instance) in snapshot {
-                let latestCustomNodes = SettingsStore.shared.customProxyNodes
-                let latestProxies = SettingsStore.shared.savedProxies
-                let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
-                let bypassRules = SettingsStore.shared.proxyBypassRules
+            let latestCustomNodes = SettingsStore.shared.customProxyNodes
+            let latestProxies = SettingsStore.shared.savedProxies
+            let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
+            let bypassRules = SettingsStore.shared.proxyBypassRules
+            let currentPhysIface = self.activePhysicalInterface()
+
+            var anyIfaceChanged = false
+            var anyPortDown = false
+            for (_, route) in snapshot {
                 let expectedIface: String?
-                if case .direct(let bypass) = instance.binding, bypass {
-                    expectedIface = self.activePhysicalInterface()
+                if case .direct(let bypass) = route.binding, bypass {
+                    expectedIface = currentPhysIface
                 } else {
                     expectedIface = nil
                 }
-
-                let isAlive = instance.process.isRunning && self.canConnectLoopback(port: instance.port)
-                let ifaceChanged = expectedIface != instance.physicalInterface
-                let needsRestart = !isAlive || ifaceChanged || forceFlushConnections
-                if needsRestart {
-                    if let newPort = self.ensureProxyPort(
-                        for: spaceId,
-                        binding: instance.binding,
-                        customNodes: latestCustomNodes,
-                        savedProxies: latestProxies,
-                        bypassLocalNetworks: bypassLocal,
-                        bypassRules: bypassRules,
-                        preferredPort: instance.port,
-                        forceRestart: true
-                    ) {
-                        self.postRestartNotification(spaceId: spaceId, port: newPort)
-                    } else {
-                        self.postRestartNotification(spaceId: spaceId, port: nil)
-                    }
+                if expectedIface != route.physicalInterface {
+                    anyIfaceChanged = true
                 }
+                if !self.canConnectLoopback(port: route.port) {
+                    anyPortDown = true
+                }
+            }
+
+            let isAlive = daemon?.process.isRunning == true && !anyPortDown
+            guard !isAlive || anyIfaceChanged || forceFlushConnections else { return }
+
+            // Refresh per-Space specs and restart the ONE shared sing-box daemon once.
+            self.lock.lock()
+            for (spaceId, var route) in self.registeredSpaces {
+                if case .direct(let bypass) = route.binding, bypass {
+                    route.physicalInterface = currentPhysIface
+                }
+                route.customNodes = latestCustomNodes
+                route.savedProxies = latestProxies
+                route.bypassLocalNetworks = bypassLocal
+                route.bypassRules = bypassRules
+                if let fp = try? SingBoxConfigBuilder.buildConfigData(
+                    listenPort: 0,
+                    binding: route.binding,
+                    customNodes: latestCustomNodes,
+                    savedProxies: latestProxies,
+                    physicalInterface: route.physicalInterface,
+                    bypassLocalNetworks: bypassLocal,
+                    bypassRules: bypassRules
+                ) {
+                    route.configFingerprint = fp
+                }
+                self.registeredSpaces[spaceId] = route
+            }
+            let updatedSpaceIds = Array(self.registeredSpaces.keys)
+            self.lock.unlock()
+
+            let ok = self.rebuildAndRestartSharedDaemonLocked(forceRestart: true)
+            for spaceId in updatedSpaceIds {
+                self.lock.lock()
+                let port = ok ? self.registeredSpaces[spaceId]?.port : nil
+                self.lock.unlock()
+                self.postRestartNotification(spaceId: spaceId, port: port)
             }
         }
     }
@@ -315,7 +359,7 @@ final class SingBoxManager {
         return Bundle.main.url(forResource: "sing-box", withExtension: nil)
     }
 
-    // MARK: - Per-Workspace Lifecycle
+    // MARK: - Single Shared Multi-Inbound Daemon Lifecycle
 
     func runningPortIfMatching(
         for spaceId: UUID,
@@ -326,7 +370,8 @@ final class SingBoxManager {
         bypassRules: [String]? = nil
     ) -> Int? {
         lock.lock()
-        let existing = instances[spaceId]
+        let daemonRunning = sharedDaemon?.process.isRunning == true
+        let existing = registeredSpaces[spaceId]
         let cachedIface = cachedPhysicalInterface
         lock.unlock()
 
@@ -337,8 +382,8 @@ final class SingBoxManager {
             physicalIface = nil
         }
 
-        guard let existing,
-              existing.process.isRunning,
+        guard daemonRunning,
+              let existing,
               existing.binding == binding,
               existing.physicalInterface == physicalIface
         else {
@@ -371,13 +416,11 @@ final class SingBoxManager {
             guard existing.configFingerprint == expectedFingerprint else {
                 return nil
             }
-            // Config still matches (e.g. an unrelated proxy node was edited): refresh cached inputs
-            // so subsequent navigations take the O(1) fast path without re-serializing JSON.
             lock.lock()
-            if var current = instances[spaceId], current.generation == existing.generation {
+            if var current = registeredSpaces[spaceId] {
                 current.customNodes = resolvedCustomNodes
                 current.savedProxies = resolvedSavedProxies
-                instances[spaceId] = current
+                registeredSpaces[spaceId] = current
             }
             lock.unlock()
         } else if let savedProxies, existing.savedProxies != savedProxies {
@@ -389,7 +432,7 @@ final class SingBoxManager {
 
     func latestError(for spaceId: UUID) -> ProxyDiagnosticError? {
         lock.lock()
-        let errText = instances[spaceId]?.stderrCapture.text() ?? ""
+        let errText = sharedDaemon?.stderrCapture.text() ?? ""
         lock.unlock()
         guard !errText.isEmpty else { return nil }
         return Self.classifyError(urlError: nil, httpStatus: nil, stderr: errText)
@@ -471,14 +514,8 @@ final class SingBoxManager {
             return existingPort
         }
 
-        stopInstance(for: spaceId)
-
-        guard let binURL = binaryURL else {
+        guard binaryURL != nil else {
             updateRuntimeStatus(for: spaceId, status: .failed(.missingBinary))
-            return nil
-        }
-        guard let port = allocatePort(preferring: preferredPort) else {
-            updateRuntimeStatus(for: spaceId, status: .failed(.unknown(L10n.string("Failed to allocate local proxy port"))))
             return nil
         }
 
@@ -489,10 +526,9 @@ final class SingBoxManager {
             physicalIface = nil
         }
 
-        let stderrCapture = BoundedStderrCapture()
-        var tempConfigURL: URL?
+        let fingerprint: Data
         do {
-            let fingerprint = try SingBoxConfigBuilder.buildConfigData(
+            fingerprint = try SingBoxConfigBuilder.buildConfigData(
                 listenPort: 0,
                 binding: binding,
                 customNodes: resolvedCustomNodes,
@@ -501,15 +537,153 @@ final class SingBoxManager {
                 bypassLocalNetworks: resolvedBypassLocal,
                 bypassRules: resolvedBypassRules
             )
-            let configData = try SingBoxConfigBuilder.buildConfigData(
-                listenPort: port,
-                binding: binding,
-                customNodes: resolvedCustomNodes,
-                savedProxies: savedProxies,
-                physicalInterface: physicalIface,
-                bypassLocalNetworks: resolvedBypassLocal,
-                bypassRules: resolvedBypassRules
+        } catch {
+            updateRuntimeStatus(for: spaceId, status: .failed(.invalidConfig(error.localizedDescription)))
+            return nil
+        }
+
+        lock.lock()
+        let existingPortForSpace = registeredSpaces[spaceId]?.port
+        let usedPorts = Set(registeredSpaces.values.filter { $0.spaceId != spaceId }.map(\.port))
+        lock.unlock()
+
+        let assignedPort: Int
+        if let keep = existingPortForSpace, !usedPorts.contains(keep) {
+            assignedPort = keep
+        } else if let pref = preferredPort, !usedPorts.contains(pref), let p = allocatePort(preferring: pref) {
+            assignedPort = p
+        } else if let p = allocatePortAvoiding(usedPorts) {
+            assignedPort = p
+        } else {
+            updateRuntimeStatus(for: spaceId, status: .failed(.unknown(L10n.string("Failed to allocate local proxy port"))))
+            return nil
+        }
+
+        let route = RegisteredSpaceRoute(
+            spaceId: spaceId,
+            port: assignedPort,
+            binding: binding,
+            configFingerprint: fingerprint,
+            savedProxies: savedProxies,
+            customNodes: resolvedCustomNodes,
+            bypassLocalNetworks: resolvedBypassLocal,
+            bypassRules: resolvedBypassRules,
+            physicalInterface: physicalIface
+        )
+
+        lock.lock()
+        let previousRoute = registeredSpaces[spaceId]
+        registeredSpaces[spaceId] = route
+        lock.unlock()
+
+        guard rebuildAndRestartSharedDaemonLocked(
+            forceRestart: forceRestart,
+            probeSpaceId: spaceId
+        ) else {
+            lock.lock()
+            if let previousRoute {
+                registeredSpaces[spaceId] = previousRoute
+            } else {
+                registeredSpaces.removeValue(forKey: spaceId)
+            }
+            lock.unlock()
+            return nil
+        }
+
+        if case .direct(let bypass) = binding {
+            if bypass && (physicalIface == nil || physicalIface?.isEmpty == true) {
+                updateRuntimeStatus(for: spaceId, status: .failed(.noPhysicalInterface))
+            } else {
+                updateRuntimeStatus(for: spaceId, status: .direct)
+            }
+        } else {
+            updateRuntimeStatus(for: spaceId, status: .connected(exitIP: nil, countryCode: nil, latencyMs: nil))
+        }
+
+        return assignedPort
+    }
+
+    /// Rebuilds the single unified multi-inbound config and restarts the ONE shared `sing-box` daemon.
+    /// Caller must hold `spawnLock`.
+    @discardableResult
+    private func rebuildAndRestartSharedDaemonLocked(
+        forceRestart: Bool,
+        probeSpaceId: UUID? = nil
+    ) -> Bool {
+        lock.lock()
+        let routesSnapshot = Array(registeredSpaces.values)
+        let currentDaemon = sharedDaemon
+        lock.unlock()
+
+        guard !routesSnapshot.isEmpty else {
+            terminateDaemonSyncLocked()
+            return true
+        }
+
+        guard let binURL = binaryURL else {
+            if let probeSpaceId {
+                updateRuntimeStatus(for: probeSpaceId, status: .failed(.missingBinary))
+            }
+            return false
+        }
+
+        // Merge customNodes & savedProxies across registered spaces so tests passing explicit arrays
+        // alongside live SettingsStore nodes all resolve cleanly in the unified config.
+        var customNodesByID: [UUID: ProxyNode] = [:]
+        for node in SettingsStore.shared.customProxyNodes { customNodesByID[node.id] = node }
+        for route in routesSnapshot {
+            for node in route.customNodes { customNodesByID[node.id] = node }
+        }
+        var savedProxiesByID: [UUID: SavedProxyProfile] = [:]
+        for profile in SettingsStore.shared.savedProxies { savedProxiesByID[profile.id] = profile }
+        for route in routesSnapshot {
+            for profile in route.savedProxies { savedProxiesByID[profile.id] = profile }
+        }
+
+        let probeRoute = probeSpaceId.flatMap { id in routesSnapshot.first(where: { $0.spaceId == id }) }
+        let bypassLocal = probeRoute?.bypassLocalNetworks ?? SettingsStore.shared.proxyBypassLocalNetworks
+        let bypassRules = probeRoute?.bypassRules ?? SettingsStore.shared.proxyBypassRules
+
+        let specs = routesSnapshot.map {
+            SingBoxConfigBuilder.SpaceInboundSpec(
+                spaceId: $0.spaceId,
+                listenPort: $0.port,
+                binding: $0.binding,
+                physicalInterface: $0.physicalInterface
             )
+        }
+
+        let configData: Data
+        do {
+            configData = try SingBoxConfigBuilder.buildUnifiedConfigData(
+                spaces: specs,
+                customNodes: Array(customNodesByID.values),
+                savedProxies: Array(savedProxiesByID.values),
+                bypassLocalNetworks: bypassLocal,
+                bypassRules: bypassRules
+            )
+        } catch {
+            if let probeSpaceId {
+                updateRuntimeStatus(for: probeSpaceId, status: .failed(.invalidConfig(error.localizedDescription)))
+            }
+            return false
+        }
+
+        if !forceRestart,
+           let currentDaemon,
+           currentDaemon.process.isRunning,
+           currentDaemon.unifiedFingerprint == configData
+        {
+            return true
+        }
+
+        // Terminate previous shared daemon synchronously off-main-thread so its loopback ports
+        // are released cleanly before the single replacement daemon binds them.
+        terminateDaemonSyncLocked()
+
+        let stderrCapture = BoundedStderrCapture()
+        var tempConfigURL: URL?
+        do {
             lock.lock()
             let generation = nextGeneration
             nextGeneration += 1
@@ -518,7 +692,7 @@ final class SingBoxManager {
             let configDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lino-singbox", isDirectory: true)
             try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-            let configURL = configDir.appendingPathComponent("pid-\(getpid())-\(spaceId.uuidString)-\(generation).json")
+            let configURL = configDir.appendingPathComponent("pid-\(getpid())-shared-\(generation).json")
             tempConfigURL = configURL
             try configData.write(to: configURL, options: .atomic)
 
@@ -529,14 +703,13 @@ final class SingBoxManager {
             process.standardError = stderrCapture.fileHandleForWriting
 
             process.terminationHandler = { [weak self] _ in
-                self?.handleUnexpectedTermination(spaceId: spaceId, generation: generation)
+                self?.handleUnexpectedDaemonTermination(generation: generation)
             }
 
             try process.run()
 
-            // Actively probe loopback readiness instead of a blind fixed sleep (typically ready in 10-25ms,
-            // up to ~4s on cold macOS XProtect/syspolicyd verification of the bundled binary).
-            let isReady = waitForLoopbackPortReady(port: port, process: process, timeout: 4.0)
+            let portToProbe = probeRoute?.port ?? routesSnapshot[0].port
+            let isReady = waitForLoopbackPortReady(port: portToProbe, process: process, timeout: 4.0)
 
             guard isReady, process.isRunning else {
                 process.terminationHandler = nil
@@ -546,46 +719,66 @@ final class SingBoxManager {
                 let diag = Self.classifyError(urlError: nil, httpStatus: nil, stderr: stderrCapture.text())
                 stderrCapture.close()
                 try? FileManager.default.removeItem(at: configURL)
-                updateRuntimeStatus(for: spaceId, status: .failed(diag))
-                return nil
+                if let probeSpaceId {
+                    updateRuntimeStatus(for: probeSpaceId, status: .failed(diag))
+                }
+                return false
             }
 
             lock.lock()
-            instances[spaceId] = RunningInstance(
+            sharedDaemon = SharedDaemon(
                 generation: generation,
                 process: process,
-                port: port,
                 configURL: configURL,
-                binding: binding,
-                configFingerprint: fingerprint,
-                savedProxies: savedProxies,
-                customNodes: resolvedCustomNodes,
-                bypassLocalNetworks: resolvedBypassLocal,
-                bypassRules: resolvedBypassRules,
-                physicalInterface: physicalIface,
+                unifiedFingerprint: configData,
                 stderrCapture: stderrCapture
             )
             lock.unlock()
-
-            if case .direct(let bypass) = binding {
-                if bypass && (physicalIface == nil || physicalIface?.isEmpty == true) {
-                    updateRuntimeStatus(for: spaceId, status: .failed(.noPhysicalInterface))
-                } else {
-                    updateRuntimeStatus(for: spaceId, status: .direct)
-                }
-            } else {
-                updateRuntimeStatus(for: spaceId, status: .connected(exitIP: nil, countryCode: nil, latencyMs: nil))
-            }
-
-            return port
+            return true
         } catch {
             stderrCapture.close()
             if let tempConfigURL {
                 try? FileManager.default.removeItem(at: tempConfigURL)
             }
-            updateRuntimeStatus(for: spaceId, status: .failed(.invalidConfig(error.localizedDescription)))
-            return nil
+            if let probeSpaceId {
+                updateRuntimeStatus(for: probeSpaceId, status: .failed(.invalidConfig(error.localizedDescription)))
+            }
+            return false
         }
+    }
+
+    private func terminateDaemonSyncLocked() {
+        lock.lock()
+        let daemon = sharedDaemon
+        sharedDaemon = nil
+        lock.unlock()
+
+        guard let daemon else { return }
+        daemon.process.terminationHandler = nil
+        if daemon.process.isRunning {
+            daemon.process.terminate()
+            let deadline = CFAbsoluteTimeGetCurrent() + 0.35
+            while daemon.process.isRunning && CFAbsoluteTimeGetCurrent() < deadline {
+                usleep(10_000)
+            }
+            if daemon.process.isRunning {
+                let pid = daemon.process.processIdentifier
+                if pid > 0 {
+                    kill(pid, SIGKILL)
+                }
+            }
+        }
+        daemon.stderrCapture.close()
+        try? FileManager.default.removeItem(at: daemon.configURL)
+    }
+
+    private func allocatePortAvoiding(_ excluded: Set<Int>) -> Int? {
+        for _ in 0 ..< 16 {
+            if let candidate = allocatePort(preferring: nil), !excluded.contains(candidate) {
+                return candidate
+            }
+        }
+        return allocatePort(preferring: nil)
     }
 
     private func updateRuntimeStatus(for spaceId: UUID, status: SpaceProxyRuntimeStatus) {
@@ -594,55 +787,49 @@ final class SingBoxManager {
         }
     }
 
-    private func handleUnexpectedTermination(spaceId: UUID, generation: UInt64) {
+    private func handleUnexpectedDaemonTermination(generation: UInt64) {
         lock.lock()
         guard !isTerminatingApp,
-              let current = instances[spaceId],
+              let current = sharedDaemon,
               current.generation == generation
         else {
             lock.unlock()
             return
         }
+        let affectedSpaces = Array(registeredSpaces.keys)
         let now = CFAbsoluteTimeGetCurrent()
-        var recent = (restartHistory[spaceId] ?? []).filter { now - $0 < 60.0 }
+        var recent = daemonRestartHistory.filter { now - $0 < 60.0 }
         if recent.count >= 5 {
-            instances.removeValue(forKey: spaceId)
-            restartHistory[spaceId] = recent
+            sharedDaemon = nil
+            daemonRestartHistory = recent
             lock.unlock()
+            current.stderrCapture.close()
             try? FileManager.default.removeItem(at: current.configURL)
-            postRestartNotification(spaceId: spaceId, port: nil)
+            for sid in affectedSpaces {
+                postRestartNotification(spaceId: sid, port: nil)
+            }
             return
         }
         recent.append(now)
-        restartHistory[spaceId] = recent
-        let binding = current.binding
-        let preferredPort = current.port
+        daemonRestartHistory = recent
         lock.unlock()
 
         spawnQueue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self else { return }
+            self.spawnLock.lock()
+            defer { self.spawnLock.unlock() }
             self.lock.lock()
-            let stillSame = !self.isTerminatingApp && self.instances[spaceId]?.generation == generation
+            let stillSame = !self.isTerminatingApp && self.sharedDaemon?.generation == generation
+            let spaceIds = Array(self.registeredSpaces.keys)
             self.lock.unlock()
-            guard stillSame else { return }
+            guard stillSame, !spaceIds.isEmpty else { return }
 
-            let latestCustomNodes = SettingsStore.shared.customProxyNodes
-            let latestProxies = SettingsStore.shared.savedProxies
-            let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
-            let bypassRules = SettingsStore.shared.proxyBypassRules
-            if let newPort = self.ensureProxyPort(
-                for: spaceId,
-                binding: binding,
-                customNodes: latestCustomNodes,
-                savedProxies: latestProxies,
-                bypassLocalNetworks: bypassLocal,
-                bypassRules: bypassRules,
-                preferredPort: preferredPort,
-                forceRestart: true
-            ) {
-                self.postRestartNotification(spaceId: spaceId, port: newPort)
-            } else {
-                self.postRestartNotification(spaceId: spaceId, port: nil)
+            let ok = self.rebuildAndRestartSharedDaemonLocked(forceRestart: true)
+            for sid in spaceIds {
+                self.lock.lock()
+                let port = ok ? self.registeredSpaces[sid]?.port : nil
+                self.lock.unlock()
+                self.postRestartNotification(spaceId: sid, port: port)
             }
         }
     }
@@ -678,52 +865,49 @@ final class SingBoxManager {
 
     func stopInstance(for spaceId: UUID) {
         lock.lock()
-        let instance = instances.removeValue(forKey: spaceId)
+        let removed = registeredSpaces.removeValue(forKey: spaceId)
+        let remainingEmpty = registeredSpaces.isEmpty
         lock.unlock()
 
-        guard let instance else { return }
-        instance.process.terminationHandler = nil
-        let finishCleanup = {
-            if instance.process.isRunning {
-                // Wait briefly off the main thread for sing-box to release its loopback listen socket.
-                let deadline = CFAbsoluteTimeGetCurrent() + 0.25
-                while instance.process.isRunning && CFAbsoluteTimeGetCurrent() < deadline {
-                    usleep(10_000)
-                }
-                if instance.process.isRunning {
-                    let pid = instance.process.processIdentifier
-                    if pid > 0 {
-                        kill(pid, SIGKILL)
-                    }
-                }
+        guard removed != nil else { return }
+
+        let performStopOrReconcile = { [weak self] in
+            guard let self else { return }
+            self.spawnLock.lock()
+            defer { self.spawnLock.unlock() }
+            self.lock.lock()
+            let nowEmpty = self.registeredSpaces.isEmpty
+            self.lock.unlock()
+            if nowEmpty {
+                self.terminateDaemonSyncLocked()
+            } else {
+                _ = self.rebuildAndRestartSharedDaemonLocked(forceRestart: false)
             }
-            instance.stderrCapture.close()
-            try? FileManager.default.removeItem(at: instance.configURL)
         }
-        if instance.process.isRunning {
-            instance.process.terminate()
-        }
-        if Thread.isMainThread {
-            DispatchQueue.global(qos: .utility).async(execute: finishCleanup)
+
+        if remainingEmpty, !Thread.isMainThread {
+            performStopOrReconcile()
+        } else if Thread.isMainThread {
+            spawnQueue.async(execute: performStopOrReconcile)
         } else {
-            finishCleanup()
+            performStopOrReconcile()
         }
     }
 
     func stopAll() {
         lock.lock()
-        let all = instances
-        instances.removeAll()
+        registeredSpaces.removeAll()
+        let daemon = sharedDaemon
+        sharedDaemon = nil
         lock.unlock()
 
-        for (_, instance) in all {
-            instance.process.terminationHandler = nil
-            if instance.process.isRunning {
-                instance.process.terminate()
-            }
-            instance.stderrCapture.close()
-            try? FileManager.default.removeItem(at: instance.configURL)
+        guard let daemon else { return }
+        daemon.process.terminationHandler = nil
+        if daemon.process.isRunning {
+            daemon.process.terminate()
         }
+        daemon.stderrCapture.close()
+        try? FileManager.default.removeItem(at: daemon.configURL)
     }
 
     private func waitForLoopbackPortReadyAsync(port: Int, process: Process, timeout: TimeInterval) async -> Bool {
@@ -754,12 +938,14 @@ final class SingBoxManager {
         }
 
         lock.lock()
-        let snapshot = Array(instances.values)
+        let daemonRunning = sharedDaemon?.process.isRunning == true
+        let snapshot = Array(registeredSpaces.values)
         lock.unlock()
 
-        for instance in snapshot where instance.process.isRunning && instance.configFingerprint == expectedFingerprint {
-            if canConnectLoopback(port: instance.port) {
-                return instance.port
+        guard daemonRunning else { return nil }
+        for route in snapshot where route.configFingerprint == expectedFingerprint {
+            if canConnectLoopback(port: route.port) {
+                return route.port
             }
         }
         return nil
