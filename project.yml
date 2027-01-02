@@ -20,6 +20,9 @@ packages:
   FaviconFinder:
     url: https://github.com/will-lumley/FaviconFinder
     from: 5.1.5
+  TrackerRadarKit:
+    url: https://github.com/duckduckgo/TrackerRadarKit
+    from: 4.1.0
 
 targets:
   lino:
@@ -54,6 +57,7 @@ targets:
       - package: SafariConverterLib
         product: ContentBlockerConverter
       - package: FaviconFinder
+      - package: TrackerRadarKit
       - sdk: WebKit.framework
       - sdk: AuthenticationServices.framework
       - sdk: Network.framework

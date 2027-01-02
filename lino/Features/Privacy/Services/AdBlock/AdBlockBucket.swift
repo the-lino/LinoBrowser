@@ -62,7 +62,9 @@ enum AdBlockBucket: String, CaseIterable, Codable, Hashable, Identifiable {
     static func activeBuckets(for settings: SpacePrivacySettings) -> [AdBlockBucket] {
         guard settings.adBlock.enabled else { return [] }
         var buckets: [AdBlockBucket] = [.ads]
-        if settings.blockThirdPartyTrackers {
+        // Default Fast mode delegates 3P tracker blocking to DuckDuckGo TrackerRadarKit (~2-3 MB DFA);
+        // AdGuard Tracking/EasyPrivacy bucket only stacks on top in Strict/Advanced mode.
+        if settings.blockThirdPartyTrackers && settings.adBlock.advancedBlocking {
             buckets.append(.privacy)
         }
         if settings.adBlock.blockRegional {
@@ -88,7 +90,7 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
     static let regional = AdBlockCategoryMask(rawValue: 1 << 2)
     static let annoyances = AdBlockCategoryMask(rawValue: 1 << 3)
 
-    static let `default`: AdBlockCategoryMask = [.ads, .privacy, .regional]
+    static let `default`: AdBlockCategoryMask = [.ads, .regional]
 
     init(rawValue: Int) {
         self.rawValue = rawValue
@@ -98,7 +100,7 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
         var mask: AdBlockCategoryMask = []
         if privacySettings.adBlock.enabled {
             mask.insert(.ads)
-            if privacySettings.blockThirdPartyTrackers {
+            if privacySettings.blockThirdPartyTrackers && privacySettings.adBlock.advancedBlocking {
                 mask.insert(.privacy)
             }
             if privacySettings.adBlock.blockRegional {
@@ -126,8 +128,9 @@ struct AdBlockCategoryMask: OptionSet, Hashable, Codable {
 }
 
 struct AdBlockMetadata: Codable, Equatable {
-    /// v14: v13 + losslessly coalesce contiguous `if-domain` `block` / `ignore-previous-rules` rules.
-    static let currentCompilerVersion = 14
+    /// v15: Network-first lean AdBlock DFA (drops 10k+ domain-trie CSS triggers from subresource DFA
+    /// & delegates default 3P tracker blocking to DuckDuckGo TrackerRadarKit ~2-3 MB DFA).
+    static let currentCompilerVersion = 15
 
     var compilerVersion: Int
     var lastUpdated: Date?

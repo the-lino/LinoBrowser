@@ -233,7 +233,11 @@ final class BrowserEngine {
         LinoPasskeyAuthenticator.prewarmPlatformAuthenticatorAvailability()
         if let spaceID {
             _ = makeProfile(identifier: spaceID, isPrivate: false)
-            AdBlockEngine.shared.prewarm(for: SettingsStore.shared.privacySettings(for: spaceID))
+            let privacy = SettingsStore.shared.privacySettings(for: spaceID)
+            if privacy.blockThirdPartyTrackers {
+                TrackerRadarEngine.shared.prewarm()
+            }
+            AdBlockEngine.shared.prewarm(for: privacy)
         }
     }
 

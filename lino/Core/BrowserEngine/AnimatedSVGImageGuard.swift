@@ -16,14 +16,17 @@ final class AnimatedSVGImageGuard {
     /// Maximum SVG payload size fetched/scanned (8 MB safety ceiling).
     private static let maxSVGBytes = 8 * 1024 * 1024
     /// Minimum byte size for an animated SVG to be treated as heavy on its own.
-    private static let heavyAnimatedByteThreshold = 16_384
+    private static let heavyAnimatedByteThreshold = 8_192
     /// Minimum `@keyframes` count for frame-by-frame CSS-as-GIF animated SVGs.
-    private static let heavyKeyframeThreshold = 4
+    private static let heavyKeyframeThreshold = 2
     /// Minimum shape + `<use>` element count for an animated SVG to be treated as heavy.
-    private static let heavyShapeAndUseThreshold = 30
+    private static let heavyShapeAndUseThreshold = 16
     private static let maxCachedURLs = 256
     private static let maxCachedHosts = 64
+    private static let maxCleanProbeHosts = 256
+    private static let maxPersistedMonitoredHosts = 32
     private static let maxURLsPerHost = 64
+    private static let persistedMonitoredHostsKey = "lino.animatedSVGMonitoredHosts"
 
     private enum CacheEntry {
         case staticSafe
@@ -38,6 +41,9 @@ final class AnimatedSVGImageGuard {
     private var hostOrder: [String] = []
     private var monitoredHosts: Set<String> = []
     private var monitoredHostOrder: [String] = []
+    private var persistedMonitoredHostOrder: [String] = []
+    private var checkedCleanHosts: Set<String> = []
+    private var checkedCleanHostOrder: [String] = []
     private var scopedSessions: [String: URLSession] = [:]
 
     private let defaultSession: URLSession = {
@@ -51,68 +57,206 @@ final class AnimatedSVGImageGuard {
         return URLSession(configuration: config)
     }()
 
-    private init() {}
+    private init() {
+        if let saved = UserDefaults.standard.stringArray(forKey: Self.persistedMonitoredHostsKey) {
+            for raw in saved.prefix(Self.maxPersistedMonitoredHosts) {
+                let host = raw.lowercased()
+                if !host.isEmpty, monitoredHosts.insert(host).inserted {
+                    monitoredHostOrder.append(host)
+                    persistedMonitoredHostOrder.append(host)
+                }
+            }
+        }
+    }
 
     /// Pure heuristic: returns `true` only when `data` is an animated SVG heavy enough to trigger
     /// WebKit's `SVGImage` / `WebKit.GPU` repaint and stroking stalls.
+    /// Uses zero-allocation ASCII UTF-8 byte scanning so 600 KB+ SVGs never allocate lowercased Strings.
     nonisolated static func isHeavyAnimatedSVG(_ data: Data) -> Bool {
         guard !data.isEmpty, data.count <= maxSVGBytes else { return false }
-        guard let text = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .isoLatin1)
-        else { return false }
+        return data.withUnsafeBytes { rawBuf -> Bool in
+            let bytes = rawBuf.bindMemory(to: UInt8.self)
+            guard !bytes.isEmpty else { return false }
+            guard containsASCIIFolded(bytes, needle: svgTagBytes) else { return false }
 
-        let lower = text.lowercased()
-        guard lower.contains("<svg") else { return false }
+            let keyframeCount = countASCIIFolded(bytes, needle: keyframesBytes, limit: heavyKeyframeThreshold)
+            let hasSMILAnimate = containsASCIIFolded(bytes, needle: animateTagBytes)
+                || containsTagWithDelimiter(bytes, needle: setTagBytes, allowSlashOrClose: false)
 
-        let keyframeCount = countOccurrences(of: "@keyframes", in: lower)
-        let hasSMILAnimate = lower.contains("<animate")
-            || lower.contains("<set ")
-            || lower.contains("<set\t")
-            || lower.contains("<set\n")
-            || lower.contains("<set\r")
+            guard keyframeCount > 0 || hasSMILAnimate else {
+                return false
+            }
 
-        guard keyframeCount > 0 || hasSMILAnimate else {
-            return false
+            if data.count >= heavyAnimatedByteThreshold || keyframeCount >= heavyKeyframeThreshold {
+                return true
+            }
+
+            let shapeAndUseCount = countShapeAndUseTags(in: bytes)
+            return shapeAndUseCount >= heavyShapeAndUseThreshold
         }
-
-        if data.count >= heavyAnimatedByteThreshold || keyframeCount >= heavyKeyframeThreshold {
-            return true
-        }
-
-        let shapeAndUseCount = countShapeAndUseTags(in: lower)
-        return shapeAndUseCount >= heavyShapeAndUseThreshold
     }
 
-    private nonisolated static func countOccurrences(of needle: String, in haystack: String) -> Int {
+    private static let svgTagBytes: [UInt8] = Array("<svg".utf8)
+    private static let keyframesBytes: [UInt8] = Array("@keyframes".utf8)
+    private static let animateTagBytes: [UInt8] = Array("<animate".utf8)
+    private static let setTagBytes: [UInt8] = Array("<set".utf8)
+    private static let shapeTagByteArrays: [[UInt8]] = [
+        Array("<path".utf8),
+        Array("<circle".utf8),
+        Array("<rect".utf8),
+        Array("<ellipse".utf8),
+        Array("<polygon".utf8),
+        Array("<polyline".utf8),
+        Array("<line".utf8),
+        Array("<use".utf8),
+    ]
+
+    @inline(__always)
+    private nonisolated static func asciiLower(_ b: UInt8) -> UInt8 {
+        (b >= 65 && b <= 90) ? (b &+ 32) : b
+    }
+
+    @inline(__always)
+    private nonisolated static func isTagDelimiter(_ b: UInt8, allowSlashOrClose: Bool) -> Bool {
+        if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { return true }
+        return allowSlashOrClose && (b == 0x2F || b == 0x3E)
+    }
+
+    private nonisolated static func containsASCIIFolded(_ bytes: UnsafeBufferPointer<UInt8>, needle: [UInt8]) -> Bool {
+        countASCIIFolded(bytes, needle: needle, limit: 1) > 0
+    }
+
+    private nonisolated static func countASCIIFolded(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        needle: [UInt8],
+        limit: Int
+    ) -> Int {
+        let nCount = needle.count
+        guard nCount > 0, bytes.count >= nCount else { return 0 }
+        let firstLower = needle[0]
+        let firstUpper = (firstLower >= 97 && firstLower <= 122) ? (firstLower &- 32) : firstLower
+        let end = bytes.count - nCount
         var count = 0
-        var searchStart = haystack.startIndex
-        while let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
-            count += 1
-            searchStart = range.upperBound
+        var i = 0
+        while i <= end {
+            let b = bytes[i]
+            if b == firstLower || b == firstUpper {
+                var matched = true
+                var j = 1
+                while j < nCount {
+                    if asciiLower(bytes[i + j]) != needle[j] {
+                        matched = false
+                        break
+                    }
+                    j += 1
+                }
+                if matched {
+                    count += 1
+                    if count >= limit { return count }
+                    i += nCount
+                    continue
+                }
+            }
+            i += 1
         }
         return count
     }
 
-    private nonisolated static func countShapeAndUseTags(in lower: String) -> Int {
-        let tags = ["<path", "<circle", "<rect", "<ellipse", "<polygon", "<polyline", "<line", "<use"]
+    private nonisolated static func containsTagWithDelimiter(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        needle: [UInt8],
+        allowSlashOrClose: Bool
+    ) -> Bool {
+        let nCount = needle.count
+        guard nCount > 0, bytes.count > nCount else { return false }
+        let first = needle[0]
+        let end = bytes.count - nCount - 1
+        var i = 0
+        while i <= end {
+            if bytes[i] == first {
+                var matched = true
+                var j = 1
+                while j < nCount {
+                    if asciiLower(bytes[i + j]) != needle[j] {
+                        matched = false
+                        break
+                    }
+                    j += 1
+                }
+                if matched && isTagDelimiter(bytes[i + nCount], allowSlashOrClose: allowSlashOrClose) {
+                    return true
+                }
+            }
+            i += 1
+        }
+        return false
+    }
+
+    private nonisolated static func countShapeAndUseTags(in bytes: UnsafeBufferPointer<UInt8>) -> Int {
+        let count = bytes.count
+        guard count > 5 else { return 0 }
         var total = 0
-        for tag in tags {
-            var searchStart = lower.startIndex
-            while let range = lower.range(of: tag, range: searchStart..<lower.endIndex) {
-                let nextIdx = range.upperBound
-                if nextIdx < lower.endIndex {
-                    let ch = lower[nextIdx]
-                    if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" || ch == "/" || ch == ">" {
-                        total += 1
-                        if total >= heavyShapeAndUseThreshold {
-                            return total
+        var i = 0
+        while i < count - 4 {
+            if bytes[i] == 0x3C { // '<'
+                let second = asciiLower(bytes[i + 1])
+                if second == 0x70 || second == 0x63 || second == 0x72 || second == 0x65 || second == 0x6C || second == 0x75 {
+                    for tag in shapeTagByteArrays {
+                        let tLen = tag.count
+                        guard i + tLen < count, asciiLower(bytes[i + 1]) == tag[1] else { continue }
+                        var matched = true
+                        var j = 2
+                        while j < tLen {
+                            if asciiLower(bytes[i + j]) != tag[j] {
+                                matched = false
+                                break
+                            }
+                            j += 1
+                        }
+                        if matched && isTagDelimiter(bytes[i + tLen], allowSlashOrClose: true) {
+                            total += 1
+                            if total >= heavyShapeAndUseThreshold {
+                                return total
+                            }
+                            i += tLen
+                            break
                         }
                     }
                 }
-                searchStart = nextIdx
             }
+            i += 1
         }
         return total
+    }
+
+    /// Returns `true` if `host` was already probed clean this session (non-Discourse, no SVG avatars)
+    /// so subsequent navigations skip `didFinish` `evaluateJavaScript(pageProbeScript)` completely.
+    /// Loopback hosts (`127.0.0.1`, `localhost`) are never skipped so local dev & tests always probe.
+    func shouldSkipPageProbe(forHost host: String?) -> Bool {
+        guard let host = host?.lowercased(), !host.isEmpty else { return true }
+        if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+            return false
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return checkedCleanHosts.contains(host)
+    }
+
+    func markHostCheckedClean(_ host: String?) {
+        guard let host = host?.lowercased(), !host.isEmpty else { return }
+        if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+            return
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard !monitoredHosts.contains(host) else { return }
+        if checkedCleanHosts.insert(host).inserted {
+            checkedCleanHostOrder.append(host)
+            while checkedCleanHostOrder.count > Self.maxCleanProbeHosts {
+                let evicted = checkedCleanHostOrder.removeFirst()
+                checkedCleanHosts.remove(evicted)
+            }
+        }
     }
 
     /// Returns `true` if `host` is known to serve SVG `<img>` resources (or Discourse animated
@@ -125,16 +269,30 @@ final class AnimatedSVGImageGuard {
     }
 
     /// Marks `host` for `_WKResourceLoadDelegate` monitoring across subsequent navigations/scrolls.
-    func markHostForMonitoring(_ host: String?) {
+    /// Non-private hosts are persisted (bounded FIFO) so Discourse/animated-SVG hosts attach
+    /// `_WKResourceLoadDelegate` before the very first avatar loads on subsequent app launches.
+    func markHostForMonitoring(_ host: String?, isPrivate: Bool = false) {
         guard let host = host?.lowercased(), !host.isEmpty else { return }
+        var persistedSnapshot: [String]?
         lock.lock()
-        defer { lock.unlock() }
+        checkedCleanHosts.remove(host)
         if monitoredHosts.insert(host).inserted {
             monitoredHostOrder.append(host)
             while monitoredHostOrder.count > Self.maxCachedHosts {
                 let evicted = monitoredHostOrder.removeFirst()
                 monitoredHosts.remove(evicted)
             }
+        }
+        if !isPrivate, !persistedMonitoredHostOrder.contains(host) {
+            persistedMonitoredHostOrder.append(host)
+            while persistedMonitoredHostOrder.count > Self.maxPersistedMonitoredHosts {
+                persistedMonitoredHostOrder.removeFirst()
+            }
+            persistedSnapshot = persistedMonitoredHostOrder
+        }
+        lock.unlock()
+        if let persistedSnapshot {
+            UserDefaults.standard.set(persistedSnapshot, forKey: Self.persistedMonitoredHostsKey)
         }
     }
 
@@ -147,7 +305,7 @@ final class AnimatedSVGImageGuard {
       try {
         var isDiscourse = !!document.querySelector('meta[name="generator" i][content*="Discourse" i]');
         var imgs = document.images;
-        var limit = Math.min(imgs ? imgs.length : 0, 64);
+        var limit = Math.min(imgs ? imgs.length : 0, 256);
         var urls = [];
         var seen = new Set();
         var hasSvgHint = isDiscourse;
@@ -160,7 +318,7 @@ final class AnimatedSVGImageGuard {
           if ((isDiscourse || isHint) && !seen.has(src)) {
             seen.add(src);
             urls.push(src);
-            if (urls.length >= 24) break;
+            if (urls.length >= 120) break;
           }
         }
         if (!hasSvgHint) return null;
@@ -193,7 +351,8 @@ final class AnimatedSVGImageGuard {
         url: URL,
         pageHost: String?,
         isPrivate: Bool,
-        socks5Port: Int?
+        socks5Port: Int?,
+        knownSVGResponse: Bool = true
     ) async -> String? {
         let key = url.absoluteString
         let cacheKey = isPrivate ? "private|\(key)" : key
@@ -224,6 +383,13 @@ final class AnimatedSVGImageGuard {
                     self.lock.unlock()
                 }
                 let session = self.makeSession(socks5Port: socks5Port)
+                if !knownSVGResponse {
+                    let probeResult = await self.headCheckIsSVG(url: url, session: session)
+                    if probeResult == .definitelyNotSVG {
+                        self.storeCache(key: cacheKey, entry: .staticSafe)
+                        return nil
+                    }
+                }
                 guard let svgData = await self.fetchSVGData(url: url, session: session) else {
                     return nil
                 }
@@ -294,9 +460,37 @@ final class AnimatedSVGImageGuard {
         return created
     }
 
+    private enum HeadCheckResult {
+        case isSVG
+        case definitelyNotSVG
+        case unknown
+    }
+
+    private func headCheckIsSVG(url: URL, session: URLSession) async -> HeadCheckResult {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue(MacDevicePreset.defaultSafariUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("image/svg+xml,image/*;q=0.8,*/*;q=0.5", forHTTPHeaderField: "Accept")
+        do {
+            let (_, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return .unknown }
+            guard (200..<300).contains(http.statusCode) else { return .unknown }
+            guard let mime = response.mimeType, !mime.isEmpty else { return .unknown }
+            let lowerMime = mime.lowercased()
+            if lowerMime == "image/svg+xml" { return .isSVG }
+            // Only fast-reject confirmed non-SVG raster images; servers/proxies that ignore HEAD
+            // and return text/html or octet-stream fall through to GET.
+            return lowerMime.hasPrefix("image/") ? .definitelyNotSVG : .unknown
+        } catch {
+            return .unknown
+        }
+    }
+
     private func fetchSVGData(url: URL, session: URLSession) async -> Data? {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue(MacDevicePreset.defaultSafariUA, forHTTPHeaderField: "User-Agent")
         request.setValue("image/svg+xml,image/*;q=0.8,*/*;q=0.5", forHTTPHeaderField: "Accept")
         do {
             let (data, response) = try await session.data(for: request)

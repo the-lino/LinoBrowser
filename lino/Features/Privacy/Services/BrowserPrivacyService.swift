@@ -79,21 +79,31 @@ struct FingerprintingProtectionProfile: Equatable {
             "languages": languages,
             "maxTouchPoints": maxTouchPoints,
             "mediaDeviceKinds": mediaDeviceKinds,
+            "normalizeSurface": true,
             "pixelDepth": pixelDepth,
             "platform": platform,
+            "preventWebRTCLeak": false,
             "screenHeight": screenHeight,
             "screenWidth": screenWidth,
             "vendor": vendor,
-            "webdriver": webdriver,
             "webGLRenderer": webGLRenderer,
             "webGLRendererName": webGLRendererName,
             "webGLShadingLanguageVersion": webGLShadingLanguageVersion,
             "webGLVendor": webGLVendor,
-            "webGLVersion": webGLVersion
+            "webGLVersion": webGLVersion,
+            "webdriver": webdriver,
+            "wrapWebGL": true
         ]
 
+        return Self.renderBundledScript(profileObject: profileObject)
+    }
+
+    static func renderBundledScript(profileObject: [String: Any]) -> String {
         guard JSONSerialization.isValidJSONObject(profileObject),
-              let data = try? JSONSerialization.data(withJSONObject: profileObject, options: [.sortedKeys]),
+              let data = try? JSONSerialization.data(
+                  withJSONObject: profileObject,
+                  options: [.sortedKeys, .withoutEscapingSlashes]
+              ),
               let profileJSON = String(data: data, encoding: .utf8),
               let template = Self.cachedBundleTemplate,
               template.contains(Self.profilePlaceholder)
@@ -143,8 +153,18 @@ final class BrowserPrivacyService {
     }
 
     func needsContentRuleLists(for privacySettings: SpacePrivacySettings, liteMode: Bool) -> Bool {
-        !AdBlockBucket.activeBuckets(for: privacySettings).isEmpty
+        privacySettings.blockThirdPartyTrackers
+            || !AdBlockBucket.activeBuckets(for: privacySettings).isEmpty
             || !auxiliaryRuleListIdentifiers(for: privacySettings, liteMode: liteMode).isEmpty
+    }
+
+    /// Identifiers of non-AdBlock rule lists (e.g. `blockAll` cookies or agent lite mode)
+    /// that must remain active even when a domain is allowlisted for AdBlock/TrackerRadar.
+    func auxiliaryRuleListIdentifiersToPreserveOnAllowlist(
+        for privacySettings: SpacePrivacySettings,
+        liteMode: Bool
+    ) -> Set<String> {
+        Set(auxiliaryRuleListIdentifiers(for: privacySettings, liteMode: liteMode))
     }
 
     /// Synchronous 0ms rule-list swap when all required rule lists are already cached in memory.
@@ -155,11 +175,27 @@ final class BrowserPrivacyService {
         to contentController: WKUserContentController,
         privacySettings: SpacePrivacySettings,
         url: URL?,
-        liteMode: Bool
+        liteMode: Bool,
+        usePerNavigationAllowlist: Bool = BrowserPage.supportsPerNavigationContentRuleListExceptions
     ) -> Bool {
-        guard let adBlockLists = AdBlockEngine.shared.cachedRuleListsIfReady(for: privacySettings, url: url) else {
+        let domainAllowed = !usePerNavigationAllowlist && privacySettings.adBlock.isDomainAllowed(for: url)
+        var combinedLists: [WKContentRuleList] = []
+
+        if privacySettings.blockThirdPartyTrackers && !domainAllowed {
+            guard let trackerList = TrackerRadarEngine.shared.cachedRuleListIfReady() else {
+                return false
+            }
+            combinedLists.append(trackerList)
+        }
+
+        guard let adBlockLists = AdBlockEngine.shared.cachedRuleListsIfReady(
+            for: privacySettings,
+            url: url,
+            ignoreDomainAllowlist: usePerNavigationAllowlist
+        ) else {
             return false
         }
+        combinedLists.append(contentsOf: adBlockLists)
 
         let auxIDs = auxiliaryRuleListIdentifiers(for: privacySettings, liteMode: liteMode)
         var auxLists: [WKContentRuleList] = []
@@ -174,7 +210,7 @@ final class BrowserPrivacyService {
         cacheLock.unlock()
 
         contentController.removeAllContentRuleLists()
-        for ruleList in adBlockLists + auxLists {
+        for ruleList in combinedLists + auxLists {
             contentController.add(ruleList)
         }
         return true
@@ -185,6 +221,7 @@ final class BrowserPrivacyService {
         privacySettings: SpacePrivacySettings,
         url: URL? = nil,
         liteMode: Bool,
+        usePerNavigationAllowlist: Bool = BrowserPage.supportsPerNavigationContentRuleListExceptions,
         shouldApply: (() -> Bool)? = nil,
         completion: @escaping () -> Void
     ) {
@@ -199,7 +236,8 @@ final class BrowserPrivacyService {
                    to: contentController,
                    privacySettings: privacySettings,
                    url: url,
-                   liteMode: liteMode
+                   liteMode: liteMode,
+                   usePerNavigationAllowlist: usePerNavigationAllowlist
                )
            })
         {
@@ -207,14 +245,30 @@ final class BrowserPrivacyService {
             return
         }
 
+        let domainAllowed = !usePerNavigationAllowlist && privacySettings.adBlock.isDomainAllowed(for: url)
         let auxIDs = auxiliaryRuleListIdentifiers(for: privacySettings, liteMode: liteMode)
         let group = DispatchGroup()
         let listsLock = NSLock()
+        var trackerList: WKContentRuleList?
         var adBlockLists: [WKContentRuleList] = []
         var auxLists = [WKContentRuleList?](repeating: nil, count: auxIDs.count)
 
+        if privacySettings.blockThirdPartyTrackers && !domainAllowed {
+            group.enter()
+            TrackerRadarEngine.shared.ruleList { list in
+                listsLock.lock()
+                trackerList = list
+                listsLock.unlock()
+                group.leave()
+            }
+        }
+
         group.enter()
-        AdBlockEngine.shared.ruleLists(for: privacySettings, url: url) { lists in
+        AdBlockEngine.shared.ruleLists(
+            for: privacySettings,
+            url: url,
+            ignoreDomainAllowlist: usePerNavigationAllowlist
+        ) { lists in
             listsLock.lock()
             adBlockLists = lists
             listsLock.unlock()
@@ -237,7 +291,13 @@ final class BrowserPrivacyService {
                 return
             }
             contentController.removeAllContentRuleLists()
-            for ruleList in adBlockLists + auxLists.compactMap({ $0 }) {
+            var finalLists: [WKContentRuleList] = []
+            if let trackerList {
+                finalLists.append(trackerList)
+            }
+            finalLists.append(contentsOf: adBlockLists)
+            finalLists.append(contentsOf: auxLists.compactMap({ $0 }))
+            for ruleList in finalLists {
                 contentController.add(ruleList)
             }
             completion()

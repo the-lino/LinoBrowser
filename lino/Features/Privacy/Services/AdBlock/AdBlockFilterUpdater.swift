@@ -209,7 +209,9 @@ final class AdBlockFilterUpdater {
             return nil
         }
 
-        let optimized = Self.optimizeSafariRulesJSON(compiled.safariRulesJSON)
+        // Default combined masks stay lean & network-first so WebKit's subresource DFA stays compact
+        // (~3-6 MB instead of 40-56 MB); per-domain cosmetic CSS runs on demand via FilterEngine when advancedBlocking is on.
+        let optimized = Self.optimizeSafariRulesJSON(compiled.safariRulesJSON, includeCosmeticCSS: false)
         // Stay safely below WebKit's 150,000-rule ceiling per WKContentRuleList.
         guard optimized.ruleCount <= 145_000 else {
             return nil
@@ -247,11 +249,10 @@ final class AdBlockFilterUpdater {
         for bucket in buckets {
             for source in bucket.sources {
                 guard let text = storage.loadSourceText(for: source.id) else { continue }
-                let pruneCNAMEBloat = (bucket == .privacy)
                 text.enumerateLines { rawLine, _ in
                     let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty, !trimmed.hasPrefix("!") else { return }
-                    if pruneCNAMEBloat, Self.isBareSubdomainCNAMETrackerRule(trimmed) {
+                    if Self.isBareSubdomainCNAMETrackerRule(trimmed) {
                         return
                     }
                     if seen.insert(trimmed).inserted {
@@ -280,7 +281,10 @@ final class AdBlockFilterUpdater {
     /// 3. Strips lossless trailing `.*`/`.*$` and prunes remaining non-exact mid-`.*` rules that force WebKit to split
     ///    into hundreds of linear `DFACheckpoint` fallback sub-DFAs per subresource load.
     /// 4. Coalesces contiguous `.*` + `if-domain`-only `ignore-previous-rules` entries into one rule.
-    static func optimizeSafariRulesJSON(_ rawJSON: String) -> (json: String, ruleCount: Int) {
+    static func optimizeSafariRulesJSON(
+        _ rawJSON: String,
+        includeCosmeticCSS: Bool = true
+    ) -> (json: String, ruleCount: Int) {
         guard let data = rawJSON.data(using: .utf8),
               let rules = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         else {
@@ -333,6 +337,9 @@ final class AdBlockFilterUpdater {
             }
 
             if actionType == "css-display-none" {
+                if !includeCosmeticCSS {
+                    continue
+                }
                 // Drop unscoped global `css-display-none` rules (4,000+ selectors dumped into every page's StyleResolver).
                 // Keep only domain-scoped, non-`:has()` CSS rules so fast scrolling & virtualized DOM remounts stay smooth.
                 guard let domains = trigger["if-domain"] as? [String], !domains.isEmpty else {
@@ -410,6 +417,9 @@ final class AdBlockFilterUpdater {
             }
 
             if actionType == "ignore-previous-rules" && !seenNonCSSAction {
+                if !includeCosmeticCSS {
+                    continue
+                }
                 if trigger["resource-type"] == nil {
                     trigger["resource-type"] = ["document"]
                     rule["trigger"] = trigger

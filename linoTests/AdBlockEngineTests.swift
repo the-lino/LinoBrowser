@@ -867,10 +867,68 @@ final class AdBlockEngineTests: XCTestCase {
 
         let staleMeta = AdBlockMetadata(
             compilerVersion: AdBlockMetadata.currentCompilerVersion,
-            maskHashes: ["mask-5": "stalehash", expectedMask.storageKey: "livehash"]
+            maskHashes: ["mask-15": "stalehash", expectedMask.storageKey: "livehash"]
         )
         let masks = AdBlockEngine.activeMasks(from: [spaceA], fallbackMetadata: staleMeta)
         XCTAssertEqual(Set(masks), Set([expectedMask]))
-        XCTAssertFalse(masks.contains(AdBlockCategoryMask(rawValue: 5)))
+        XCTAssertFalse(masks.contains(AdBlockCategoryMask(rawValue: 15)))
+    }
+
+    func testTrackerRadarAndLeanAdCoreCompileCompactDFAs() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lino-phase1-dfa-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let ruleStoreDir = tmpDir.appendingPathComponent("RuleLists", isDirectory: true)
+        let store = try XCTUnwrap(WKContentRuleListStore(url: ruleStoreDir))
+
+        // 1. DuckDuckGo TrackerRadarKit compiles bundled macos-tds.json.gz into a compact DFA
+        let tdsGZ = try XCTUnwrap(AdBlockStorage.loadBundledAdBlockResource(named: "macos-tds.json", extension: "gz"))
+        let tdsData = try XCTUnwrap(AdBlockStorage.gunzip(tdsGZ))
+        let builtTDS = try TrackerRadarEngine.buildSafariRulesJSON(from: tdsData)
+        XCTAssertGreaterThan(builtTDS.ruleCount, 1000)
+
+        let trackerEngine = TrackerRadarEngine(rootURL: tmpDir.appendingPathComponent("tr", isDirectory: true), ruleListStore: store)
+        let tdsExp = expectation(description: "Compile TrackerRadar rule list")
+        var tdsList: WKContentRuleList?
+        trackerEngine.ruleList { list in
+            tdsList = list
+            tdsExp.fulfill()
+        }
+        wait(for: [tdsExp], timeout: 30)
+        XCTAssertNotNil(tdsList)
+
+        // 2. Lean network-first AdBlock default mask ([.ads, .regional]) excludes heavy CSS triggers
+        let storage = AdBlockStorage(rootURL: tmpDir.appendingPathComponent("ab", isDirectory: true))
+        let updater = AdBlockFilterUpdater(storage: storage)
+        let compiledAds = try XCTUnwrap(updater.ensureCombinedMaskCompiledIfNeeded(.default))
+        XCTAssertFalse(compiledAds.json.contains("\"css-display-none\""), "Default fast combined mask must be network-first")
+
+        let adsExp = expectation(description: "Compile lean AdBlock default mask")
+        var adsList: WKContentRuleList?
+        DispatchQueue.main.async {
+            store.compileContentRuleList(
+                forIdentifier: "lean-ads-default",
+                encodedContentRuleList: compiledAds.json
+            ) { list, _ in
+                adsList = list
+                adsExp.fulfill()
+            }
+        }
+        wait(for: [adsExp], timeout: 30)
+        XCTAssertNotNil(adsList)
+
+        // Measure total compiled DFA bytecode size on disk (target: drastically below old 40-56 MB!)
+        let files = (try? FileManager.default.contentsOfDirectory(at: ruleStoreDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        var totalBytes: Int64 = 0
+        for file in files {
+            let sz = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            totalBytes += sz
+            print("[Phase1 DFA] \(file.lastPathComponent): \(String(format: "%.2f", Double(sz) / (1024 * 1024))) MB")
+        }
+        let totalMB = Double(totalBytes) / (1024 * 1024)
+        print("[Phase1 DFA] TOTAL default TrackerRadar + Lean Ads DFA: \(String(format: "%.2f", totalMB)) MB (was 40.1-55.9 MB)")
+        XCTAssertLessThan(totalMB, 25.0, "Combined TrackerRadar + lean AdCore DFA must be far smaller than legacy 40-56 MB")
     }
 }

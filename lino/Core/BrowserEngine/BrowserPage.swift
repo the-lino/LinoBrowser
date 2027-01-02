@@ -481,7 +481,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let webProcessIdentifierSelector = NSSelectorFromString("_webProcessIdentifier")
     private static let webProcessIsResponsiveSelector = NSSelectorFromString("_webProcessIsResponsive")
     private static let networkRequestsInProgressSelector = NSSelectorFromString("_networkRequestsInProgress")
-    private static let globalPrivacyControlSelector = NSSelectorFromString("setGlobalPrivacyControlEnabled:")
 
     private struct StaticUserScriptKey: Hashable {
         let source: String
@@ -494,9 +493,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     let processTimeZoneOverride: String?
     private let spaceID: UUID
-    private let profile: BrowserEngineProfile
-    private var pageConfiguration: BrowserPageConfiguration
-    private let webView: WKWebView
+    let profile: BrowserEngineProfile
+    var pageConfiguration: BrowserPageConfiguration
+    let webView: WKWebView
     private let ownsUserContentController: Bool
     private let isPopupPage: Bool
     private let autofillSecret = UUID().uuidString
@@ -532,7 +531,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var isNavigationInFlight = false
     private weak var activeNavigation: WKNavigation?
     private var isLiteRuleListDesired = false
-    private var isTornDown = false
+    var isTornDown = false
     private(set) var freezeState: PageFreezeState = .active
     private var resumeRequestedDuringSuspend = false
     private var pendingResumeActions: [() -> Void] = []
@@ -546,7 +545,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         userAgent: String?
     )?
     private var pendingUserscriptRebuild = false
-    private static let maxInspectedSVGURLsPerNav = 512
+    static let maxInspectedSVGURLsPerNav = 512
     private struct AgentFrameEntry {
         let frameID: String
         let frameInfo: WKFrameInfo
@@ -598,10 +597,10 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var scrollSettledCallbacks: [() -> Void] = []
     private var lastNativeHoveredURL: String?
     private var hasCapturedScrollForCurrentHide = false
-    private var pendingStaticSVGReplacements: [String: String] = [:]
-    private var staticSVGFlushTask: Task<Void, Never>?
-    private var isResourceLoadDelegateAttached = false
-    private var inspectedSVGURLsForCurrentNav: Set<String> = []
+    var pendingStaticSVGReplacements: [String: String] = [:]
+    var staticSVGFlushTask: Task<Void, Never>?
+    var isResourceLoadDelegateAttached = false
+    var inspectedSVGURLsForCurrentNav: Set<String> = []
 
     // Find-in-page state
     private var activeFindQuery: String = ""
@@ -1693,6 +1692,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// when this page's zero-IPC process footprint crosses the active or background threshold.
     @discardableResult
     func trimMemoryIfHeavy(isActive: Bool) -> Bool {
+        if isActive && isActivelyScrolling {
+            return false
+        }
         let threshold = isActive ? Self.activeBFCacheTrimFootprintBytes : Self.backgroundBFCacheTrimFootprintBytes
         guard let footprint = webContentFootprintBytes, footprint >= threshold else {
             return false
@@ -3679,6 +3681,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             privacySettings: pageConfiguration.privacySettings,
             to: preferences
         )
+        if navigationAction.targetFrame?.isMainFrame != false {
+            Self.applyContentRuleListAllowlistPolicy(
+                for: navigationAction.request.url,
+                privacySettings: pageConfiguration.privacySettings,
+                liteMode: isLiteRuleListDesired,
+                to: preferences
+            )
+        }
 
         if navigationAction.targetFrame?.isMainFrame != false,
            let url = navigationAction.request.url,
@@ -3815,7 +3825,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         let bypassed = !privacy.adBlock.enabled || privacy.adBlock.isDomainAllowed(for: targetURL)
         let contentController = webView.configuration.userContentController
 
-        if lastAppliedAdBlockBypass != bypassed {
+        // When WebKit supports native per-navigation `_setContentRuleListsEnabled:exceptions:`,
+        // rule lists remain attached to the controller with 0 IPC churn across allowlist switches.
+        if !Self.supportsPerNavigationContentRuleListExceptions, lastAppliedAdBlockBypass != bypassed {
             lastAppliedAdBlockBypass = bypassed
             let rulesGen = nextContentRuleListGeneration()
             if !BrowserPrivacyService.shared.applyCachedContentRuleListsIfReady(
@@ -3834,6 +3846,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     }
                 ) {}
             }
+        } else {
+            lastAppliedAdBlockBypass = bypassed
         }
 
         return AdBlockEngine.shared.cachedAdvancedUserScriptsIfReady(
@@ -4287,146 +4301,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
     }
 
-    /// Applies Safari-parity timer throttling, off-main-thread AX isolation, idle scheduling, and
-    /// WebKit rendering optimizations that avoid root-layer fixed-position repaints and main-thread
-    /// CSS animation stalls while keeping AppKit gestures, 60fps pacing, and Safari's default
-    /// (non-experimental) SVG engine intact.
-    static func applyPerformancePreferences(to preferences: WKPreferences) {
-        invokeBoolSetter("_setHiddenPageDOMTimerThrottlingAutoIncreases:", value: true, on: preferences)
-        invokeBoolSetter("_setPageVisibilityBasedProcessSuppressionEnabled:", value: true, on: preferences)
-        invokeBoolSetter("_setInvisibleMediaAutoplayNotPermitted:", value: true, on: preferences)
-        invokeBoolSetter("_setAccessibilityIsolatedTreeEnabled:", value: true, on: preferences)
-        setWebKitFeature("AcceleratedCompositingForFixedPositionEnabled", enabled: true, on: preferences)
-        setWebKitFeature("ThreadedTimeBasedAnimationsEnabled", enabled: true, on: preferences)
-        setWebKitFeature("RequestIdleCallbackEnabled", enabled: true, on: preferences)
-        setWebKitFeature("EventHandlerDrivenSmoothKeyboardScrollingEnabled", enabled: true, on: preferences)
-        setWebKitFeature("AsynchronousSpellCheckingEnabled", enabled: true, on: preferences)
-        setWebKitFeature("MultiProcessBackForwardCacheEnabled", enabled: true, on: preferences)
-    }
-
-    static func applyStorageBlockingPolicy(for policy: CookiesPolicy, to preferences: WKPreferences) {
-        let rawPolicy: Int
-        switch policy {
-        case .allowAll:
-            rawPolicy = 0 // WKStorageBlockingPolicyAllowAll
-        case .blockThirdParty:
-            rawPolicy = 1 // WKStorageBlockingPolicyBlockThirdParty
-        case .blockAll:
-            rawPolicy = 2 // WKStorageBlockingPolicyBlockAll
-        }
-        let selector = NSSelectorFromString("_setStorageBlockingPolicy:")
-        guard let method = class_getInstanceMethod(type(of: preferences), selector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, Int) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(preferences, selector, rawPolicy)
-    }
-
-    private static let webKitFeaturesByKey: [String: AnyObject] = {
-        let featuresSelector = NSSelectorFromString("_features")
-        guard WKPreferences.responds(to: featuresSelector),
-              let raw = WKPreferences.perform(featuresSelector)?.takeUnretainedValue() as? [AnyObject]
-        else {
-            return [:]
-        }
-        var map: [String: AnyObject] = [:]
-        let keySelector = NSSelectorFromString("key")
-        for feature in raw {
-            guard feature.responds(to: keySelector),
-                  let key = feature.perform(keySelector)?.takeUnretainedValue() as? String
-            else { continue }
-            map[key] = feature
-        }
-        return map
-    }()
-
-    private static func invokeBoolSetter(_ selectorName: String, value: Bool, on target: AnyObject) {
-        let selector = NSSelectorFromString(selectorName)
-        guard let method = class_getInstanceMethod(type(of: target), selector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, Bool) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(target, selector, value)
-    }
-
-    private static func invokeDoubleSetter(_ selectorName: String, value: Double, on target: AnyObject) {
-        let selector = NSSelectorFromString(selectorName)
-        guard let method = class_getInstanceMethod(type(of: target), selector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, Double) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(target, selector, value)
-    }
-
-    private static func setWebKitFeature(_ key: String, enabled: Bool, on preferences: WKPreferences) {
-        guard let feature = webKitFeaturesByKey[key] else { return }
-        let selector = NSSelectorFromString("_setEnabled:forFeature:")
-        guard let method = class_getInstanceMethod(type(of: preferences), selector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(preferences, selector, enabled, feature)
-    }
-
-    static func shouldEnableGlobalPrivacyControl(
-        environmentSettings: SpaceEnvironmentSettings,
-        privacySettings: SpacePrivacySettings
-    ) -> Bool {
-        privacySettings.blockThirdPartyTrackers || environmentSettings.isIsolationEnabled
-    }
-
-    static func applyGlobalPrivacyControlPolicy(
-        environmentSettings: SpaceEnvironmentSettings,
-        privacySettings: SpacePrivacySettings,
-        to webpagePreferences: WKWebpagePreferences
-    ) {
-        let selector = globalPrivacyControlSelector
-        guard let method = class_getInstanceMethod(type(of: webpagePreferences), selector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, Bool) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(
-            webpagePreferences,
-            selector,
-            shouldEnableGlobalPrivacyControl(
-                environmentSettings: environmentSettings,
-                privacySettings: privacySettings
-            )
-        )
-    }
-
-    /// Native WebKit font visibility: hides user-installed fonts but keeps macOS-bundled ones, like stock Safari.
-    static func applyUserInstalledFontsPolicy(for settings: SpaceEnvironmentSettings, to preferences: WKPreferences) {
-        let allow = !(settings.isIsolationEnabled && settings.fontIsolationEnabled)
-        invokeBoolSetter("_setShouldAllowUserInstalledFonts:", value: allow, on: preferences)
-    }
-
-    /// Applies zero-JS native WebKit privacy hardening (fonts, ICE filtering, speculative DNS prefetch,
-    /// Safari Link Tracking Protection, and Global Privacy Control) with runtime selector guards.
-    static func applyNativePrivacyPolicies(
-        environmentSettings: SpaceEnvironmentSettings,
-        privacySettings: SpacePrivacySettings,
-        to preferences: WKPreferences,
-        webpagePreferences: WKWebpagePreferences? = nil
-    ) {
-        applyUserInstalledFontsPolicy(for: environmentSettings, to: preferences)
-
-        let filterICECandidates = !environmentSettings.isIsolationEnabled || environmentSettings.preventWebRTCLeak
-        invokeBoolSetter("_setICECandidateFilteringEnabled:", value: filterICECandidates, on: preferences)
-
-        let allowDNSPrefetch = !environmentSettings.isIsolationEnabled && environmentSettings.proxyBinding == .system
-        invokeBoolSetter("_setDNSPrefetchingEnabled:", value: allowDNSPrefetch, on: preferences)
-        setWebKitFeature("LinkPrefetchEnabled", enabled: allowDNSPrefetch, on: preferences)
-        setWebKitFeature("SpeculationRulesPrefetchEnabled", enabled: allowDNSPrefetch, on: preferences)
-
-        let stripLinkTrackers = privacySettings.blockThirdPartyTrackers
-        setWebKitFeature("FilterLinkDecorationByDefaultEnabled", enabled: stripLinkTrackers, on: preferences)
-        setWebKitFeature("LinkSanitizerEnabled", enabled: stripLinkTrackers, on: preferences)
-
-        if let webpagePreferences {
-            applyGlobalPrivacyControlPolicy(
-                environmentSettings: environmentSettings,
-                privacySettings: privacySettings,
-                to: webpagePreferences
-            )
-        }
-    }
-
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -4538,174 +4412,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             runJavaScriptPrompt: prompt,
             defaultText: defaultText,
             completion: completionHandler
-        )
-    }
-
-    // MARK: - Animated SVG Image Guard (_WKResourceLoadDelegate)
-
-    private static let setResourceLoadDelegateSelector = NSSelectorFromString("_setResourceLoadDelegate:")
-    private static let resourceLoadTypeSelector = NSSelectorFromString("resourceType")
-
-    private static func setResourceLoadDelegate(_ delegate: AnyObject?, on webView: WKWebView) {
-        guard let method = class_getInstanceMethod(type(of: webView), setResourceLoadDelegateSelector) else { return }
-        typealias SetterFn = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
-        let fn = unsafeBitCast(method_getImplementation(method), to: SetterFn.self)
-        fn(webView, setResourceLoadDelegateSelector, delegate)
-    }
-
-    /// Attaches `_WKResourceLoadDelegate` only for hosts known to serve `image/svg+xml` images
-    /// (e.g. Discourse forums / animated SVG avatars), eliminating per-subresource NetworkProcess
-    /// to UIProcess IPC across all other websites.
-    private func syncResourceLoadDelegate(for url: URL?) {
-        let shouldAttach = AnimatedSVGImageGuard.shared.shouldMonitorHost(url?.host)
-        guard shouldAttach != isResourceLoadDelegateAttached else { return }
-        isResourceLoadDelegateAttached = shouldAttach
-        Self.setResourceLoadDelegate(shouldAttach ? self : nil, on: webView)
-    }
-
-    private func probePageForAnimatedSVGMonitoringIfNeeded() {
-        guard !isTornDown, freezeState == .active, !isResourceLoadDelegateAttached else { return }
-        guard let pageURL = webView.url,
-              let scheme = pageURL.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = pageURL.host, !host.isEmpty
-        else { return }
-        let startGen = navigationGeneration
-        webView.evaluateJavaScript(AnimatedSVGImageGuard.pageProbeScript) { [weak self] result, _ in
-            guard let self,
-                  !self.isTornDown,
-                  self.freezeState == .active,
-                  self.navigationGeneration == startGen,
-                  let dict = result as? [String: Any],
-                  (dict["monitor"] as? Bool) == true
-            else { return }
-            AnimatedSVGImageGuard.shared.markHostForMonitoring(host)
-            self.syncResourceLoadDelegate(for: self.webView.url)
-            if let urls = dict["urls"] as? [String] {
-                for raw in urls {
-                    if let candidateURL = URL(string: raw) {
-                        self.inspectAnimatedSVGURLIfNeeded(candidateURL)
-                    }
-                }
-            }
-        }
-    }
-
-    private static func resourceLoadType(of resourceLoad: AnyObject) -> Int? {
-        guard let method = class_getInstanceMethod(type(of: resourceLoad), resourceLoadTypeSelector) else {
-            return nil
-        }
-        typealias GetterFn = @convention(c) (AnyObject, Selector) -> Int
-        let fn = unsafeBitCast(method_getImplementation(method), to: GetterFn.self)
-        return fn(resourceLoad, resourceLoadTypeSelector)
-    }
-
-    @objc(webView:resourceLoad:didReceiveResponse:)
-    func webView(_ webView: WKWebView, resourceLoad: AnyObject, didReceiveResponse response: URLResponse) {
-        guard !isTornDown, freezeState == .active else { return }
-        // Fast integer reject before String/MIME inspection so XHR/JSON/JS/CSS responses never allocate.
-        guard Self.resourceLoadType(of: resourceLoad) == AnimatedSVGImageGuard.resourceTypeImage else { return }
-        guard let mime = response.mimeType,
-              mime.caseInsensitiveCompare("image/svg+xml") == .orderedSame
-        else { return }
-        guard let url = response.url,
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https"
-        else { return }
-        inspectAnimatedSVGURLIfNeeded(url)
-    }
-
-    private func inspectAnimatedSVGURLIfNeeded(_ url: URL) {
-        let urlString = url.absoluteString
-        guard inspectedSVGURLsForCurrentNav.count < Self.maxInspectedSVGURLsPerNav else {
-            if isResourceLoadDelegateAttached {
-                isResourceLoadDelegateAttached = false
-                Self.setResourceLoadDelegate(nil, on: webView)
-            }
-            return
-        }
-        guard inspectedSVGURLsForCurrentNav.insert(urlString).inserted else { return }
-        if inspectedSVGURLsForCurrentNav.count >= Self.maxInspectedSVGURLsPerNav,
-           isResourceLoadDelegateAttached
-        {
-            isResourceLoadDelegateAttached = false
-            Self.setResourceLoadDelegate(nil, on: webView)
-        }
-
-        let proxyBinding = pageConfiguration.environmentSettings.proxyBinding
-        let socks5Port: Int?
-        if proxyBinding == .system {
-            socks5Port = nil
-        } else if proxyBinding.requiresSingBox {
-            guard let port = SingBoxManager.shared.runningPortIfMatching(
-                for: profile.identifier,
-                binding: proxyBinding,
-                customNodes: SettingsStore.shared.customProxyNodes,
-                savedProxies: SettingsStore.shared.savedProxies,
-                bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
-                bypassRules: SettingsStore.shared.proxyBypassRules
-            ) else {
-                return
-            }
-            socks5Port = port
-        } else {
-            return
-        }
-
-        let startGen = navigationGeneration
-        let pageHost = webView.url?.host
-        let isPrivate = profile.isPrivate
-        Task { [weak self] in
-            guard let dataURL = await AnimatedSVGImageGuard.shared.inspectAndRasterizeIfHeavyAnimated(
-                url: url,
-                pageHost: pageHost,
-                isPrivate: isPrivate,
-                socks5Port: socks5Port
-            ) else { return }
-            await MainActor.run {
-                guard let self,
-                      !self.isTornDown,
-                      self.freezeState == .active,
-                      self.navigationGeneration == startGen
-                else { return }
-                self.enqueueStaticSVGReplacement(originalURL: urlString, dataURL: dataURL)
-            }
-        }
-    }
-
-    private func replayCachedStaticSVGReplacementsIfNeeded() {
-        guard !isTornDown, freezeState == .active, !profile.isPrivate else { return }
-        guard let host = webView.url?.host, !host.isEmpty else { return }
-        let cached = AnimatedSVGImageGuard.shared.cachedReplacements(forHost: host)
-        guard !cached.isEmpty else { return }
-        for (urlString, dataURL) in cached {
-            pendingStaticSVGReplacements[urlString] = dataURL
-        }
-        flushStaticSVGReplacementsNow()
-    }
-
-    private func enqueueStaticSVGReplacement(originalURL: String, dataURL: String) {
-        pendingStaticSVGReplacements[originalURL] = dataURL
-        guard staticSVGFlushTask == nil else { return }
-        staticSVGFlushTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard let self, !Task.isCancelled else { return }
-            self.flushStaticSVGReplacementsNow()
-        }
-    }
-
-    private func flushStaticSVGReplacementsNow() {
-        staticSVGFlushTask?.cancel()
-        staticSVGFlushTask = nil
-        guard !isTornDown, freezeState == .active, !pendingStaticSVGReplacements.isEmpty else { return }
-        let batch = pendingStaticSVGReplacements
-        pendingStaticSVGReplacements.removeAll()
-        webView.callAsyncJavaScript(
-            AnimatedSVGImageGuard.applyReplacementsScript,
-            arguments: ["replacements": batch],
-            in: nil,
-            in: .page,
-            completionHandler: nil
         )
     }
 }

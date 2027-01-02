@@ -65,6 +65,13 @@ Declared in `project.yml` and linked into the app (or Debug builds).
 
 - **[scinfu/SwiftSoup](https://github.com/scinfu/SwiftSoup)** (`2.15.1`, MIT) — HTML5 DOM parser used by `FaviconFinder`
 
+### DuckDuckGo TrackerRadarKit
+
+- Project: [duckduckgo/TrackerRadarKit](https://github.com/duckduckgo/TrackerRadarKit)
+- Version: `4.1.0` (constraint `from: 4.1.0`)
+- Use: compiles DuckDuckGo's entity-aware Tracker Radar dataset (`lino/Resources/AdBlock/macos-tds.json.gz`, fetched from `staticcdn.duckduckgo.com/trackerblocking/v6/current/macos-tds.json`) into a compact native WebKit `WKContentRuleList`
+- License: Apache-2.0
+
 ---
 
 ## Bundled native binary & static library

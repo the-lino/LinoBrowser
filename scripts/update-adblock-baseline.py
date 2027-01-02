@@ -25,6 +25,7 @@ FILTER_SOURCES = {
 
 SCRIPTLETS_URL = "https://cdn.jsdelivr.net/npm/@adguard/scriptlets@2.3.1/dist/scriptlets.corelibs.json"
 EXTENDED_CSS_URL = "https://cdn.jsdelivr.net/npm/@adguard/extended-css@2.1.1/dist/extended-css.min.js"
+DDG_TDS_URL = "https://staticcdn.duckduckgo.com/trackerblocking/v6/current/macos-tds.json"
 
 
 def download_bytes(url: str) -> bytes:
@@ -77,6 +78,18 @@ def main() -> None:
     ext_css_path = OUT_DIR / "extended-css.min.js"
     ext_css_path.write_bytes(ext_css_raw)
     print(f"  -> {ext_css_path.name}: {len(ext_css_raw) / 1024:.1f} KB")
+
+    print(f"Downloading DuckDuckGo Tracker Radar TDS from {DDG_TDS_URL}...")
+    tds_raw = download_bytes(DDG_TDS_URL)
+    tds_gz = OUT_DIR / "macos-tds.json.gz"
+    tds_gz_size = write_gzip(tds_gz, tds_raw)
+    manifest["trackerRadar"] = {
+        "url": DDG_TDS_URL,
+        "sha256": hashlib.sha256(tds_raw).hexdigest(),
+        "rawBytes": len(tds_raw),
+        "gzipBytes": tds_gz_size,
+    }
+    print(f"  -> {tds_gz.name}: {tds_gz_size / 1024:.1f} KB")
 
     manifest_path = OUT_DIR / "baseline-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

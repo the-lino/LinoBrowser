@@ -115,6 +115,9 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     }
 
     func prewarm(for privacySettingsList: [SpacePrivacySettings]) {
+        if privacySettingsList.contains(where: \.blockThirdPartyTrackers) {
+            TrackerRadarEngine.shared.prewarm()
+        }
         var masks: [AdBlockCategoryMask] = []
         var advancedMasks: [AdBlockCategoryMask] = []
         for settings in privacySettingsList {
@@ -134,6 +137,9 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     }
 
     func prewarm(for privacySettings: SpacePrivacySettings) {
+        if privacySettings.blockThirdPartyTrackers {
+            TrackerRadarEngine.shared.prewarm()
+        }
         guard privacySettings.adBlock.enabled else { return }
         let mask = AdBlockCategoryMask(privacySettings: privacySettings)
         guard !mask.isEmpty else { return }
@@ -207,6 +213,7 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
         let targetMasks = Self.activeMasks(from: resolvedPrivacySettings, fallbackMetadata: priorMetadata)
 
         let outcome = await updater.performUpdate(force: force)
+        await TrackerRadarEngine.shared.updateIfNeeded(force: force)
         var latestMetadata = outcome.metadata
 
         if !outcome.changedBuckets.isEmpty {
@@ -266,20 +273,25 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     }
 
     func activeRuleCount(for privacySettings: SpacePrivacySettings) -> Int {
+        let trackerCount = privacySettings.blockThirdPartyTrackers ? TrackerRadarEngine.shared.ruleCount : 0
+        guard privacySettings.adBlock.enabled else { return trackerCount }
         let mask = AdBlockCategoryMask(privacySettings: privacySettings)
         let buckets = mask.buckets
         let perBucketSafari = buckets.reduce(0) { $0 + (bucketSafariRuleCounts[$1] ?? 0) }
         let safariCount = maskSafariRuleCounts[mask.storageKey] ?? perBucketSafari
-        let advancedCount = buckets.reduce(0) { $0 + (bucketAdvancedRuleCounts[$1] ?? 0) }
-        return safariCount + advancedCount
+        let advancedCount = privacySettings.adBlock.advancedBlocking
+            ? buckets.reduce(0) { $0 + (bucketAdvancedRuleCounts[$1] ?? 0) }
+            : 0
+        return trackerCount + safariCount + advancedCount
     }
 
     func cachedRuleListsIfReady(
         for privacySettings: SpacePrivacySettings,
-        url: URL?
+        url: URL?,
+        ignoreDomainAllowlist: Bool = false
     ) -> [WKContentRuleList]? {
         guard privacySettings.adBlock.enabled,
-              !privacySettings.adBlock.isDomainAllowed(for: url)
+              ignoreDomainAllowlist || !privacySettings.adBlock.isDomainAllowed(for: url)
         else {
             return []
         }
@@ -317,9 +329,14 @@ final class AdBlockEngine: ObservableObject, @unchecked Sendable {
     func ruleLists(
         for privacySettings: SpacePrivacySettings,
         url: URL?,
+        ignoreDomainAllowlist: Bool = false,
         completion: @escaping ([WKContentRuleList]) -> Void
     ) {
-        if let fast = cachedRuleListsIfReady(for: privacySettings, url: url) {
+        if let fast = cachedRuleListsIfReady(
+            for: privacySettings,
+            url: url,
+            ignoreDomainAllowlist: ignoreDomainAllowlist
+        ) {
             completion(fast)
             return
         }
